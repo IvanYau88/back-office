@@ -133,12 +133,14 @@ class AdminService:
         log_path: Path,
         max_steps: int,
         decisions: DecisionStore,
+        lead_name: str,
         demo: bool = False,
     ) -> None:
         self._state_dir = state_dir
         self._logs = LogIndex(log_path)
         self._max_steps = max_steps
         self._decisions = decisions
+        self._lead_name = lead_name
         self._demo = demo
 
     # ---- reads -------------------------------------------------------------------------
@@ -177,6 +179,7 @@ class AdminService:
             "unreadable_log_lines": self._logs.unreadable_count(),
             "unreadable_decision_lines": decided.unreadable_lines,
             "max_steps": self._max_steps,
+            "lead_name": self._lead_name,
             "demo": self._demo,
         }
 

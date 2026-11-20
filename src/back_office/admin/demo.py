@@ -18,6 +18,7 @@ from back_office.tasks import TaskStatus, render_result
 
 DEMO_MAX_STEPS = 8
 DEMO_MODEL = "demo-model"
+DEMO_LEAD_NAME = "Hugo"
 
 
 @dataclass(frozen=True)
@@ -318,6 +319,15 @@ def _records(task_id: str, task: _Task, now: datetime) -> list[LogRecord]:
     return _timed(out, task, now)
 
 
+_DURATION_MS = {
+    StepType.MODEL_CALL: 1840.0,
+    StepType.TOOL_VALIDATION: 0.4,
+    StepType.TOOL_CALL: 3.2,
+    StepType.DONE_CHECK: 0.6,
+    StepType.TERMINAL: 0.1,
+}
+
+
 def _timed(records: list[LogRecord], task: _Task, now: datetime) -> list[LogRecord]:
     """Spread the records evenly over the task's run, so the last one is `ended_ago_s` old."""
     last = max(len(records) - 1, 1)
@@ -327,7 +337,10 @@ def _timed(records: list[LogRecord], task: _Task, now: datetime) -> list[LogReco
         ago = task.ended_ago_s + (len(records) - 1 - index) * span / last
         return _stamp(now - timedelta(seconds=ago))
 
-    return [replace(r, timestamp=stamp(i)) for i, r in enumerate(records)]
+    return [
+        replace(r, timestamp=stamp(i), duration_ms=_DURATION_MS[r.step_type])
+        for i, r in enumerate(records)
+    ]
 
 
 def _write_damaged(paths: DemoPaths, now: datetime) -> None:

@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from back_office.admin.decisions import DecisionStore
-from back_office.admin.demo import DEMO_MAX_STEPS, build_demo
+from back_office.admin.demo import DEMO_LEAD_NAME, DEMO_MAX_STEPS, build_demo
 from back_office.admin.server import DEFAULT_PORT, AdminServer, BindAddressError
 from back_office.admin.service import AdminService
 from back_office.config import ConfigError, load_config
@@ -67,6 +67,7 @@ def admin_server(args: argparse.Namespace) -> Iterator[tuple[AdminServer, list[s
                 log_path=paths.log_path,
                 max_steps=DEMO_MAX_STEPS,
                 decisions=DecisionStore(paths.decisions_path),
+                lead_name=DEMO_LEAD_NAME,
                 demo=True,
             )
             notes = ["demo mode: sample data in a temporary folder, removed on exit"]
@@ -80,6 +81,7 @@ def admin_server(args: argparse.Namespace) -> Iterator[tuple[AdminServer, list[s
         log_path=config.paths.log_path,
         max_steps=config.limits.max_steps,
         decisions=DecisionStore(decisions),
+        lead_name=config.lead.display_name,
     )
     yield from _serve(service, args.port, [f"decisions are recorded in {decisions}"])
 

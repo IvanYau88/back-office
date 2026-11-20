@@ -38,6 +38,36 @@ def test_repo_config_loads_and_defaults_to_qwen3() -> None:
     assert config.read_text_file.root == (REPO_ROOT / "examples" / "docs")
 
 
+def test_repo_config_names_the_lead_hugo() -> None:
+    assert load_config(REPO_ROOT / "back-office.toml").lead.display_name == "Hugo"
+
+
+def test_lead_table_is_optional_and_defaults_to_a_plain_name(tmp_path: Path) -> None:
+    assert parse_config(raw_config(), base_dir=tmp_path).lead.display_name == "Lead"
+
+
+def test_lead_display_name_is_read_and_trimmed(tmp_path: Path) -> None:
+    raw = {**raw_config(), "lead": {"display_name": "  Hugo "}}
+    assert parse_config(raw, base_dir=tmp_path).lead.display_name == "Hugo"
+
+
+@pytest.mark.parametrize(
+    "lead",
+    [
+        {},
+        {"display_name": ""},
+        {"display_name": "   "},
+        {"display_name": 7},
+        {"display_name": "a" * 41},
+        {"display_name": "Hu\ngo"},
+        {"display_name": "Hugo", "role": "boss"},
+    ],
+)
+def test_bad_lead_table_is_refused(tmp_path: Path, lead: dict[str, object]) -> None:
+    with pytest.raises(ConfigError, match="lead"):
+        parse_config({**raw_config(), "lead": lead}, base_dir=tmp_path)
+
+
 def test_relative_paths_resolve_against_the_base_dir(tmp_path: Path) -> None:
     config = parse_config(raw_config(), base_dir=tmp_path)
     assert config.paths.state_dir == tmp_path / "state"
