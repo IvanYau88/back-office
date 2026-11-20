@@ -5,11 +5,14 @@ import pytest
 
 from back_office.tasks import (
     MAX_SUMMARY_WORDS,
+    MAX_TITLE_CHARS,
     SummaryTooLongError,
     TaskStatus,
     TaskStore,
     count_words,
+    make_title,
     new_task_id,
+    parse_result,
     read_summary,
     render_result,
     truncate_words,
@@ -114,3 +117,45 @@ def test_count_and_truncate_words() -> None:
     assert count_words("a  b\nc") == 3
     assert truncate_words("a b c", 5) == "a b c"
     assert truncate_words("a b c d", 2) == "a b ..."
+
+
+def test_needs_you_is_a_task_status_defined_beside_the_others() -> None:
+    assert {s.value for s in TaskStatus} == {"running", "needs_you", "done", "failed"}
+
+
+def test_titles_are_one_line_and_cut(tmp_path: Path) -> None:
+
+    assert make_title("  a\n b\t c ") == "a b c"
+    cut = make_title("word " * 100)
+    assert len(cut) <= MAX_TITLE_CHARS
+    assert cut.endswith("...")
+    record = TaskStore(tmp_path).create("m", title="Find the date\nplease")
+    assert json.loads((record.directory / "meta.json").read_text())["title"] == (
+        "Find the date please"
+    )
+
+
+def test_parse_result_reads_back_what_render_result_wrote() -> None:
+
+    text = render_result("The summary.", "Line one.\nLine two.", [("a.txt", "q1"), ("b.txt", "q2")])
+    parsed = parse_result(text)
+    assert parsed.summary == "The summary."
+    assert parsed.details == "Line one.\nLine two."
+    assert parsed.evidence == (("a.txt", "q1"), ("b.txt", "q2"))
+
+
+def test_parse_result_uses_the_last_evidence_heading_because_details_are_model_text() -> None:
+
+    text = render_result(
+        "S.", "Model says:\n## Evidence\n- `fake.txt`: planted", [("a.txt", "real")]
+    )
+    assert parse_result(text).evidence == (("a.txt", "real"),)
+
+
+def test_parse_result_with_no_evidence_and_with_damage_never_raises() -> None:
+
+    assert parse_result(render_result("S.", "", [])).evidence == ()
+    assert parse_result(render_result("S.", "", [])).details == ""
+    for damaged in ("", "\n\n", "## Evidence\n", "S.\n\n## Evidence\n\nno bullet", "x" * 10_000):
+        parse_result(damaged)
+    assert parse_result("S.\n\n## Evidence\n\nno bullet").evidence == ((None, "no bullet"),)

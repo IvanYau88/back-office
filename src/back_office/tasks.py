@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import secrets
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -12,10 +13,13 @@ from typing import Any
 from back_office.logs import now_iso
 
 MAX_SUMMARY_WORDS = 100
+MAX_TITLE_CHARS = 120
+EVIDENCE_HEADING = "## Evidence"
 
 
 class TaskStatus(StrEnum):
     RUNNING = "running"
+    NEEDS_YOU = "needs_you"  # waiting for the captain; set by the triage stage, not by stage 1
     DONE = "done"
     FAILED = "failed"
 
@@ -50,7 +54,7 @@ def render_result(summary: str, details: str, evidence: list[tuple[str, str]]) -
     words = count_words(summary)
     if words > MAX_SUMMARY_WORDS:
         raise SummaryTooLongError(f"summary has {words} words, the cap is {MAX_SUMMARY_WORDS}")
-    lines = [summary, "", "## Details", "", details.strip() or "(none)", "", "## Evidence", ""]
+    lines = [summary, "", "## Details", "", details.strip() or "(none)", "", EVIDENCE_HEADING, ""]
     if evidence:
         for source, quote in evidence:
             lines.append(f"- `{source}`: {one_line(quote)}")
@@ -66,6 +70,51 @@ def read_summary(result_md: str) -> str:
 
 def one_line(text: str) -> str:
     return " ".join(text.split())
+
+
+def make_title(text: str) -> str:
+    """A short single-line title for the board, cut at MAX_TITLE_CHARS."""
+    title = one_line(text)
+    return title if len(title) <= MAX_TITLE_CHARS else title[: MAX_TITLE_CHARS - 3].rstrip() + "..."
+
+
+@dataclass(frozen=True)
+class ParsedResult:
+    """What `render_result` wrote, read back. `evidence` is (source, quote) pairs.
+
+    A line in the evidence section that does not have the rendered shape keeps its whole text as
+    the quote and has no source, so nothing in a damaged file is hidden.
+    """
+
+    summary: str
+    details: str
+    evidence: tuple[tuple[str | None, str], ...]
+
+
+_DETAILS_HEADING = "## Details"
+_EVIDENCE_LINE = re.compile(r"^- `(?P<source>[^`]+)`: (?P<quote>.*)$")
+
+
+def parse_result(result_md: str) -> ParsedResult:
+    """The inverse of `render_result`. Never raises: a damaged file yields what could be read.
+
+    Details are model text and may mention the evidence heading, so the code-written evidence
+    section is the one after the last heading line.
+    """
+    summary = read_summary(result_md)
+    _, sep, rest = result_md.partition("\n## ")
+    body = sep.lstrip() + rest  # everything from the first heading on
+    head, found, tail = f"\n{body}".rpartition(f"\n{EVIDENCE_HEADING}\n")
+    if not found:
+        head, tail = body, ""
+    details = head.strip().removeprefix(_DETAILS_HEADING).strip()
+    evidence: list[tuple[str | None, str]] = []
+    for line in tail.splitlines():
+        if not line.strip() or line.strip() == "(none)":
+            continue
+        match = _EVIDENCE_LINE.match(line)
+        evidence.append((match["source"], match["quote"]) if match else (None, line.strip()))
+    return ParsedResult(summary, "" if details == "(none)" else details, tuple(evidence))
 
 
 @dataclass(frozen=True)
@@ -86,7 +135,7 @@ class TaskStore:
     def __init__(self, state_dir: Path) -> None:
         self._state_dir = state_dir
 
-    def create(self, model: str, agent: str = "minion") -> TaskRecord:
+    def create(self, model: str, agent: str = "minion", title: str = "") -> TaskRecord:
         while True:
             task_id = new_task_id()
             directory = self._state_dir / task_id
@@ -102,6 +151,7 @@ class TaskStore:
             {
                 "id": task_id,
                 "agent": agent,
+                "title": make_title(title),
                 "status": TaskStatus.RUNNING,
                 "model": model,
                 "created_at": now,

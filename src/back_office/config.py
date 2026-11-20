@@ -70,6 +70,17 @@ class GmailConfig:
     request_timeout_s: float
 
 
+DEFAULT_LEAD_NAME = "Lead"
+MAX_LEAD_NAME_CHARS = 40
+
+
+@dataclass(frozen=True)
+class LeadConfig:
+    """How the lead agent is shown to the captain. Roles in code and logs stay "lead"."""
+
+    display_name: str = DEFAULT_LEAD_NAME
+
+
 @dataclass(frozen=True)
 class AppConfig:
     model: ModelConfig
@@ -77,6 +88,7 @@ class AppConfig:
     paths: PathsConfig
     read_text_file: ReadTextFileConfig
     gmail: GmailConfig
+    lead: LeadConfig = LeadConfig()
 
 
 def load_config(path: Path) -> AppConfig:
@@ -90,7 +102,7 @@ def load_config(path: Path) -> AppConfig:
 
 
 def parse_config(raw: dict[str, Any], *, base_dir: Path) -> AppConfig:
-    unknown = set(raw) - {"model", "limits", "paths", "tools", "gmail"}
+    unknown = set(raw) - {"model", "limits", "paths", "tools", "gmail", "lead"}
     if unknown:
         raise ConfigError(f"unknown top-level keys: {sorted(unknown)}")
     model = _section(raw, "model")
@@ -103,6 +115,7 @@ def parse_config(raw: dict[str, Any], *, base_dir: Path) -> AppConfig:
         raise ConfigError(f"unknown tools config: {sorted(set(tools) - {'read_text_file'})}")
 
     return AppConfig(
+        lead=_lead(raw),
         model=ModelConfig(
             name=_str(model, "name", "model"),
             base_url=_loopback_url(_str(model, "base_url", "model")),
@@ -177,6 +190,7 @@ _KNOWN_KEYS: dict[str, frozenset[str]] = {
             "request_timeout_s",
         }
     ),
+    "lead": frozenset({"display_name"}),
 }
 
 
@@ -189,6 +203,18 @@ def _section(raw: dict[str, Any], key: str, where: str = "") -> dict[str, Any]:
     if unknown:
         raise ConfigError(f"unknown keys in [{label}]: {sorted(unknown)}")
     return value
+
+
+def _lead(raw: dict[str, Any]) -> LeadConfig:
+    """The optional [lead] table. A display name is for people, so it is checked as plain text."""
+    if "lead" not in raw:
+        return LeadConfig()
+    name = _str(_section(raw, "lead"), "display_name", "lead").strip()
+    if len(name) > MAX_LEAD_NAME_CHARS or not name.isprintable():
+        raise ConfigError(
+            f"[lead] display_name must be printable text, at most {MAX_LEAD_NAME_CHARS} characters"
+        )
+    return LeadConfig(display_name=name)
 
 
 def _get(section: dict[str, Any], key: str, where: str) -> Any:
