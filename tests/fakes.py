@@ -19,7 +19,6 @@ DEFAULT_LIMITS = Limits(
     token_budget=10_000,
     max_retries=2,
     max_repeated_calls=1,
-    max_calls_per_step=4,
 )
 
 

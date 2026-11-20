@@ -34,7 +34,7 @@ def run_brief(
     minion = Minion(adapter=adapter, registry=registry, limits=config.limits, logger=logger)
     try:
         result = minion.run(brief, task_id=record.id)
-    except Exception as exc:
+    except BaseException as exc:
         store.finish(
             record,
             status=TaskStatus.FAILED,

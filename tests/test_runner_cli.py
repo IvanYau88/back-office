@@ -66,6 +66,31 @@ def test_internal_crash_marks_the_task_failed_and_reraises(config: AppConfig, br
 
 
 @pytest.mark.usefixtures("docs")
+def test_interrupt_marks_the_task_failed_and_reraises(config: AppConfig, brief: Brief) -> None:
+    class Interrupted(ScriptedAdapter):
+        def chat(self, messages, tools):  # type: ignore[no-untyped-def]
+            raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        run_brief(brief, config, adapter=Interrupted([]))
+    (task_dir,) = config.paths.state_dir.iterdir()
+    assert json.loads((task_dir / "meta.json").read_text())["status"] == "failed"
+    assert read_summary((task_dir / "result.md").read_text()).startswith("Task failed")
+
+
+@pytest.mark.usefixtures("docs")
+def test_blank_summary_never_reaches_the_task_record(config: AppConfig, brief: Brief) -> None:
+    blank = final_answer(" ", "notes.txt", "The launch is on Friday.")
+    adapter = ScriptedAdapter(
+        [reply(calls=[("read_text_file", {"path": "notes.txt"})])] + [blank] * 3
+    )
+    record, result = run_brief(brief, config, adapter=adapter)
+    assert not result.ok
+    assert json.loads(record.meta_path.read_text())["status"] == "failed"
+    assert read_summary(record.result_path.read_text()).startswith("Task failed")
+
+
+@pytest.mark.usefixtures("docs")
 def test_unknown_tool_in_brief_fails_before_any_task_exists(config: AppConfig) -> None:
     brief = Brief("g", (), ("send_email",), "done")
     with pytest.raises(ToolRegistrationError, match="unknown tools"):
@@ -134,7 +159,6 @@ max_steps = 3
 token_budget = 1000
 max_retries = 2
 max_repeated_calls = 1
-max_calls_per_step = 4
 
 [paths]
 state_dir = "{config.paths.state_dir}"

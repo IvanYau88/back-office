@@ -161,18 +161,6 @@ def test_wrongly_shaped_arguments_never_reach_the_tool(
     )
 
 
-def test_too_many_calls_in_one_step_are_rejected(
-    brief: Brief, registry: ToolRegistry, logger: MemoryLogger
-) -> None:
-    limits = replace(DEFAULT_LIMITS, max_calls_per_step=1)
-    calls = [READ, ("read_text_file", {"path": "other.txt"})]
-    result, adapter = run(brief, registry, logger, [reply(calls=calls), GOOD_FINAL], limits)
-    first, second = tool_replies(adapter, 1)
-    assert first["content"].startswith('{"ok": true')
-    assert json.loads(second["content"])["error"]["code"] == "too_many_calls"
-    assert result.ok
-
-
 # --- tool errors ---------------------------------------------------------------------------
 
 
@@ -317,13 +305,38 @@ def test_done_check_gives_up_after_two_retries(
     assert len(adapter.requests) == 4
 
 
-def test_fenced_json_is_accepted(
-    brief: Brief, registry: ToolRegistry, logger: MemoryLogger
+@pytest.mark.parametrize(
+    "wrap",
+    ["```json\n{}\n```", "Here is my answer: {}", "{} Hope that helps.", "[{}]"],
+)
+def test_only_a_bare_json_object_is_accepted(
+    brief: Brief, registry: ToolRegistry, logger: MemoryLogger, wrap: str
 ) -> None:
-    body = json.loads(GOOD_FINAL.content)
-    fenced = reply("```json\n" + json.dumps(body) + "\n```")
-    result, _ = run(brief, registry, logger, [reply(calls=[READ]), fenced])
+    wrapped = reply(wrap.format(GOOD_FINAL.content))
+    result, adapter = run(brief, registry, logger, [reply(calls=[READ]), wrapped, GOOD_FINAL])
     assert result.ok
+    assert "not a single JSON object" in adapter.requests[2][0][-1]["content"]
+
+
+@pytest.mark.parametrize("summary", ["", " ", "\n\t "])
+def test_blank_summary_is_rejected(
+    brief: Brief, registry: ToolRegistry, logger: MemoryLogger, summary: str
+) -> None:
+    blank = final_answer(summary, "notes.txt", "The launch is on Friday.")
+    result, adapter = run(brief, registry, logger, [reply(calls=[READ]), blank, GOOD_FINAL])
+    assert result.ok
+    assert result.summary == "The launch is on Friday."
+    assert len(adapter.requests) == 3
+
+
+@pytest.mark.parametrize("quote", [" ", "\n\t "])
+def test_blank_quote_is_rejected(
+    brief: Brief, registry: ToolRegistry, logger: MemoryLogger, quote: str
+) -> None:
+    blank = final_answer("Launch Friday.", "notes.txt", quote)
+    result, adapter = run(brief, registry, logger, [reply(calls=[READ]), blank, GOOD_FINAL])
+    assert result.ok
+    assert "is blank" in adapter.requests[2][0][-1]["content"]
 
 
 def test_summary_over_100_words_is_rejected(

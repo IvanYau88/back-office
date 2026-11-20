@@ -15,7 +15,6 @@ max_steps = 8
 token_budget = 40000
 max_retries = 2
 max_repeated_calls = 1
-max_calls_per_step = 4
 
 [paths]
 state_dir = "state"

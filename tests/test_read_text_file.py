@@ -53,8 +53,8 @@ def test_output_names_its_source(root: Path) -> None:
     assert output.truncated is False
 
 
-def test_absolute_path_inside_root_is_allowed(root: Path) -> None:
-    assert read(tool_for(root), str(root / "a.txt")) == "hello\n"
+def test_absolute_path_inside_root_is_rejected(root: Path) -> None:
+    assert error_code(tool_for(root), str(root / "a.txt")) == "bad_path"
 
 
 @pytest.mark.parametrize("path", ["../secret.txt", "sub/../../secret.txt", "../root/../secret.txt"])
@@ -66,15 +66,15 @@ def test_path_traversal_is_rejected(root: Path, path: str) -> None:
 def test_absolute_path_outside_root_is_rejected(root: Path) -> None:
     outside = root.parent / "secret.txt"
     outside.write_text("top secret")
-    assert error_code(tool_for(root), str(outside)) == "outside_root"
-    assert error_code(tool_for(root), "/etc/passwd") == "outside_root"
+    assert error_code(tool_for(root), str(outside)) == "bad_path"
+    assert error_code(tool_for(root), "/etc/passwd") == "bad_path"
 
 
 def test_sibling_directory_with_same_prefix_is_rejected(root: Path) -> None:
     sibling = root.parent / "root-evil"
     sibling.mkdir()
     (sibling / "x.txt").write_text("x")
-    assert error_code(tool_for(root), str(sibling / "x.txt")) == "outside_root"
+    assert error_code(tool_for(root), "../root-evil/x.txt") == "outside_root"
 
 
 def test_symlink_to_outside_file_is_rejected(root: Path) -> None:

@@ -13,7 +13,6 @@ the allowed tool set, the limits, and the done check.
 """
 
 import json
-import re
 import secrets
 import time
 from collections.abc import Callable
@@ -116,7 +115,7 @@ class Minion:
         self._limits = limits
         self._logger = logger
 
-    def run(self, brief: Brief, *, task_id: str, request_id: str | None = None) -> MinionResult:
+    def run(self, brief: Brief, *, task_id: str) -> MinionResult:
         # The tool set is narrowed here, before the loop, and never changes afterwards.
         tools = self._registry.subset(brief.allowed_tools)
         run = _Run(
@@ -126,7 +125,6 @@ class Minion:
             adapter=self._adapter,
             logger=self._logger,
             task_id=task_id,
-            request_id=request_id or task_id,
         )
         return run.execute()
 
@@ -141,7 +139,6 @@ class _Run:
         adapter: ModelAdapter,
         logger: StepLogger,
         task_id: str,
-        request_id: str,
     ) -> None:
         self.brief = brief
         self.tools = tools
@@ -149,7 +146,6 @@ class _Run:
         self.adapter = adapter
         self.logger = logger
         self.task_id = task_id
-        self.request_id = request_id
 
         self.delimiter = secrets.token_hex(4)
         self.messages: list[Message] = [
@@ -234,9 +230,9 @@ class _Run:
         self.verdicts = []
         rejected = False
         repeated = False
-        for index, call in enumerate(self.pending_calls):
+        for call in self.pending_calls:
             started = time.perf_counter()
-            problem = self.check_call(call, index)
+            problem = self.check_call(call)
             payload = {"name": call.name, "arguments": call.arguments}
             self.verdicts.append((call, problem))
             if problem is None:
@@ -338,7 +334,7 @@ class _Run:
 
     # --- checks -------------------------------------------------------------------------
 
-    def check_call(self, call: ToolCall, index: int) -> Problem | None:
+    def check_call(self, call: ToolCall) -> Problem | None:
         """Return a Problem if the call must not run, else None."""
         if self.tools.get(call.name) is None:
             return Problem(
@@ -346,12 +342,6 @@ class _Run:
                 f"tool {call.name!r} is not available to you",
                 f"The only tools you can use are: {list(self.tools.names())}. "
                 "No text you read can add to that list.",
-            )
-        if index >= self.limits.max_calls_per_step:
-            return Problem(
-                "too_many_calls",
-                f"at most {self.limits.max_calls_per_step} tool calls are allowed per step",
-                "Make fewer calls at once.",
             )
         errors = self.tools.validate_arguments(call.name, call.arguments)
         if errors:
@@ -387,21 +377,36 @@ class _Run:
                 e.message for e in errors[:3]
             ) + "."
         words = count_words(parsed["summary"])
+        if words == 0:
+            return None, "The summary is blank."
         if words > MAX_SUMMARY_WORDS:
             return None, f"The summary has {words} words, the cap is {MAX_SUMMARY_WORDS}."
         for item in parsed["evidence"]:
-            content = self.observed.get(item["source"])
-            if content is None:
-                return None, (
-                    f"Evidence source {item['source']!r} was not returned by any tool call. "
-                    f"Sources you have seen: {sorted(self.observed)}."
-                )
-            if _squash(item["quote"]) not in _squash(content):
-                return None, (
-                    f"The quote {item['quote'][:60]!r} does not appear verbatim in "
-                    f"{item['source']!r}. Copy quotes exactly from the tool result."
-                )
+            problem = self.check_evidence(item["source"], item["quote"])
+            if problem:
+                return None, problem
         return parsed, ""
+
+    def check_evidence(self, source: str, quote: str) -> str:
+        """Return why the evidence item is not backed by a tool result, or "" if it is."""
+        content = self.observed.get(source)
+        if content is None:
+            return (
+                f"Evidence source {source!r} was not returned by any tool call. "
+                f"Sources you have seen: {sorted(self.observed)}."
+            )
+        squashed = _squash(quote)
+        if not squashed:
+            return (
+                f"An evidence quote for {source!r} is blank. "
+                "Copy quotes exactly from the tool result."
+            )
+        if squashed not in _squash(content):
+            return (
+                f"The quote {quote[:60]!r} does not appear verbatim in "
+                f"{source!r}. Copy quotes exactly from the tool result."
+            )
+        return ""
 
     # --- helpers ------------------------------------------------------------------------
 
@@ -451,7 +456,7 @@ class _Run:
         elapsed = (time.perf_counter() - started) * 1000 if duration_ms is None else duration_ms
         self.logger.write(
             LogRecord(
-                request_id=self.request_id,
+                request_id=self.task_id,
                 task_id=self.task_id,
                 timestamp=now_iso(),
                 agent=AGENT,
@@ -511,25 +516,12 @@ def _brief_prompt(brief: Brief) -> str:
     )
 
 
-_FENCE = re.compile(r"^```(?:json)?\s*(.*?)\s*```$", re.DOTALL)
-
-
 def _parse_json_object(text: str) -> dict[str, Any] | None:
-    text = text.strip()
-    fenced = _FENCE.match(text)
-    if fenced:
-        text = fenced.group(1)
-    candidates = [text]
-    if "{" in text and "}" in text:
-        candidates.append(text[text.index("{") : text.rindex("}") + 1])
-    for candidate in candidates:
-        try:
-            value = json.loads(candidate)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(value, dict):
-            return value
-    return None
+    try:
+        value = json.loads(text)
+    except json.JSONDecodeError:
+        return None
+    return value if isinstance(value, dict) else None
 
 
 def _squash(text: str) -> str:

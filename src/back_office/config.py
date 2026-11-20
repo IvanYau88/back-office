@@ -32,7 +32,6 @@ class Limits:
     token_budget: int
     max_retries: int
     max_repeated_calls: int
-    max_calls_per_step: int
 
 
 @dataclass(frozen=True)
@@ -93,7 +92,6 @@ def parse_config(raw: dict[str, Any], *, base_dir: Path) -> AppConfig:
             token_budget=_pos_int(limits, "token_budget", "limits"),
             max_retries=_pos_int(limits, "max_retries", "limits", allow_zero=True),
             max_repeated_calls=_pos_int(limits, "max_repeated_calls", "limits", allow_zero=True),
-            max_calls_per_step=_pos_int(limits, "max_calls_per_step", "limits"),
         ),
         paths=PathsConfig(
             state_dir=_path(paths, "state_dir", "paths", base_dir),
@@ -119,9 +117,7 @@ _KNOWN_KEYS: dict[str, frozenset[str]] = {
             "request_timeout_s",
         }
     ),
-    "limits": frozenset(
-        {"max_steps", "token_budget", "max_retries", "max_repeated_calls", "max_calls_per_step"}
-    ),
+    "limits": frozenset({"max_steps", "token_budget", "max_retries", "max_repeated_calls"}),
     "paths": frozenset({"state_dir", "log_path"}),
     "tools.read_text_file": frozenset({"root", "max_file_bytes", "max_return_bytes"}),
 }
@@ -190,10 +186,15 @@ def _path(section: dict[str, Any], key: str, where: str, base_dir: Path) -> Path
 
 def _loopback_url(url: str) -> str:
     """Nothing leaves this machine, so the model endpoint must be a loopback address."""
-    parts = urlsplit(url)
-    if parts.scheme != "http" or parts.hostname not in LOOPBACK_HOSTS:
+    try:
+        parts = urlsplit(url)
+        _ = parts.port
+        valid = parts.scheme == "http" and parts.hostname in LOOPBACK_HOSTS
+    except ValueError:
+        valid = False
+    if not valid:
         raise ConfigError(
-            f"[model] base_url must be an http loopback URL (127.0.0.1, localhost or ::1), "
-            f"got {url!r}"
+            f"[model] base_url must be an http loopback URL (127.0.0.1, localhost or ::1) "
+            f"with a valid port, got {url!r}"
         )
     return url.rstrip("/")

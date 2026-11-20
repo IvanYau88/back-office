@@ -42,7 +42,6 @@ Loop controls, all set in `back-office.toml`:
   The default is 2, and the next failure marks the task failed.
 - `max_repeated_calls`: an identical tool call is never run twice.
   The model gets an error the first time it repeats, and the task fails if it keeps going.
-- `max_calls_per_step`: tool calls allowed in one model reply.
 
 Every tool call is validated against its JSON schema.
 Errors go back to the model as structured JSON with a code, a message, and a hint.
@@ -104,7 +103,7 @@ done_criteria = "A summary with the launch date and a quote as evidence."
 ```
 
 The `read_text_file` tool can only read under the `root` set in `[tools.read_text_file]`, which defaults to `examples/docs`.
-It rejects path traversal, symlink escapes, absolute paths outside the root, binary files, and files over the size limit, and it caps the bytes it returns.
+It rejects path traversal, symlink escapes, absolute paths, binary files, and files over the size limit, and it caps the bytes it returns.
 
 ## Where output goes
 

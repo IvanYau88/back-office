@@ -64,14 +64,17 @@ def read_text_file(root: Path, requested: str, config: ReadTextFileConfig) -> To
 def _resolve_inside(root: Path, requested: str) -> Path:
     if "\x00" in requested:
         raise ToolError("bad_path", "path contains a NUL byte", "Use a plain relative path.")
-    candidate = Path(requested)
-    if not candidate.is_absolute():
-        candidate = root / candidate
+    if Path(requested).is_absolute():
+        raise ToolError(
+            "bad_path",
+            f"absolute paths are not accepted: {requested}",
+            "Use a path relative to the allowed root, for example 'notes/a.txt'.",
+        )
     try:
         # Non-strict resolve follows symlinks as far as they exist, so containment is judged
         # before existence. That way a missing path outside the root cannot be told apart from
         # an existing one.
-        resolved = candidate.resolve()
+        resolved = (root / requested).resolve()
     except (OSError, RuntimeError) as exc:
         raise ToolError(
             "bad_path", f"cannot resolve path: {requested}", "Use another path."

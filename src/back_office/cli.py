@@ -38,8 +38,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (ConfigError, BriefError, ToolRegistrationError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_USAGE
-        print(f"error: {exc}", file=sys.stderr)
-        return EXIT_USAGE
     print(f"task: {record.id}")
     print(f"status: {'done' if result.ok else 'failed'}")
     print(f"summary: {result.summary}")

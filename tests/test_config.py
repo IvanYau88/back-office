@@ -23,7 +23,6 @@ def raw_config() -> dict[str, dict]:  # type: ignore[type-arg]
             "token_budget": 100,
             "max_retries": 2,
             "max_repeated_calls": 1,
-            "max_calls_per_step": 2,
         },
         "paths": {"state_dir": "state", "log_path": "logs/steps.jsonl"},
         "tools": {
@@ -65,6 +64,9 @@ def test_invalid_toml(tmp_path: Path) -> None:
         "http://192.168.1.5:11434",
         "http://127.0.0.1.evil.com:11434",
         "127.0.0.1:11434",
+        "http://127.0.0.1:abc",
+        "http://127.0.0.1:99999",
+        "http://[::1:11434",
     ],
 )
 def test_model_url_must_be_loopback_http(tmp_path: Path, url: str) -> None:
