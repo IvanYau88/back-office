@@ -298,7 +298,8 @@ What it shows:
   Older records without a title appear as "Untitled task".
 - A live subagents panel shows each running subagent's status, step count out of the configured maximum, and latest tool call.
 - Click a card to see evidence quotes and a timeline of up to the latest 500 steps for that task from `logs/steps.jsonl`.
-- Logs lists up to the newest 200 entries across all tasks.
+- Logs lists up to the newest 200 entries across all tasks, including the Gmail commands' HTTP request records.
+  A task id opens its task only when a `state/<id>/` folder exists, and otherwise shows as plain text.
 - Chats is an empty placeholder.
   The chat pane arrives with the lead stage.
 - The header shows the lead's display name, set in `back-office.toml` under `[lead]` as `display_name`.
