@@ -30,7 +30,7 @@ def run_brief(
     registry.subset(brief.allowed_tools)
 
     store = TaskStore(config.paths.state_dir)
-    record = store.create(model=adapter.model)
+    record = store.create(model=adapter.model, title=brief.goal)
     minion = Minion(adapter=adapter, registry=registry, limits=config.limits, logger=logger)
     try:
         result = minion.run(brief, task_id=record.id)
