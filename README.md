@@ -6,7 +6,7 @@ It is built in stages, with a stop for review after each stage.
 ## Stage 1: one worker loop, one read-only tool, structured logs
 
 This stage delivers a single worker, called a minion, that does one bounded job and reports back.
-The lead agent, called the Marshal, comes in a later stage.
+The lead agent comes in a later stage.
 
 A minion:
 
@@ -113,10 +113,11 @@ It rejects path traversal, symlink escapes, absolute paths, binary files, and fi
 
 Each task gets a unique id and its own folder:
 
-- `state/<id>/meta.json` holds the status, model, and timestamps.
+- `state/<id>/meta.json` holds the task title, status, model, and timestamps.
+  New tasks use a shortened, single-line version of the brief's goal as the title.
 - `state/<id>/result.md` starts with the summary, then details, then evidence.
 - `logs/steps.jsonl` has one JSON object per step.
-  Fields: `request_id`, `task_id`, `timestamp`, `agent`, `model`, `step`, `step_type`, `input`, `output`, `duration_ms`, `status`.
+  See [`LogRecord`](src/back_office/logs.py) for the record format.
 
 `data/` is for persistent memory between sessions: `backlog.md`, `learnings.md`, and `HANDOFF.md`.
 `state/`, `data/`, `logs/`, and `.env` are all gitignored.
@@ -125,7 +126,6 @@ Each task gets a unique id and its own folder:
 
 A local web page for watching the work and recording decisions.
 It never calls Ollama and never uses the GPU, so it is safe to open while a model run is going.
-The admin code has no import path to the model adapter, and a test proves it.
 
 Start it:
 
@@ -133,24 +133,27 @@ Start it:
 uv run back-office admin
 ```
 
-Then open http://127.0.0.1:8765/.
+Open the printed URL, which defaults to http://127.0.0.1:8765/.
 Use `--port` to pick another port.
-The page binds to 127.0.0.1 only, and the code refuses any other bind address.
+Use `--config` to select a config file other than `./back-office.toml`.
+The server binds to 127.0.0.1 and accepts requests addressed to that IP and its port.
 It has no login, so it must never be reachable from the network.
 
 What it shows:
 
-- A left rail with Chats, Board, and Logs, and a count of the items that need you.
+- A left rail with Chats, Board, and Logs, and a count of tasks awaiting a decision.
 - The Board has four columns: Working, Needs you, Done, and Failed.
-  Each card shows the title, task id, which subagent produced it, and a one-line summary.
-- A live subagents panel lists each running subagent with its step out of the maximum steps and its latest tool call.
-- Click a card to open the detail panel with the evidence quotes and a step-by-step timeline from `logs/steps.jsonl`.
-- Logs lists the newest steps across all tasks.
+  Each column shows up to 100 cards, newest first.
+  Each card shows the title, task id, subagent, and a one-line summary when available.
+  Older records without a title appear as "Untitled task".
+- A live subagents panel shows each running subagent's status, step count out of the configured maximum, and latest tool call.
+- Click a card to see evidence quotes and a timeline of up to the latest 500 steps for that task from `logs/steps.jsonl`.
+- Logs lists up to the newest 200 entries across all tasks.
 - Chats is an empty placeholder.
   The chat pane arrives with the lead stage.
 - The header shows the lead's display name, set in `back-office.toml` under `[lead]` as `display_name`.
   It is a display name only.
-  The role stays "lead" in code and logs.
+  Configs without a `[lead]` section display "Lead".
 
 The page polls every 2 seconds.
 A task folder, log line, or decision line that cannot be read is shown as unreadable, and the rest of the page keeps working.
@@ -167,7 +170,7 @@ It is defined in `tasks.py` beside the other statuses and arrives with the later
 
 ### Approve and Reject
 
-Approve and Reject appear on "Needs you" cards.
+Approve and Reject appear in the detail panel for an undecided "Needs you" task with a request id in the step log.
 They only record your decision with a timestamp.
 No action runs.
 
@@ -182,8 +185,8 @@ The server checks the Host and Origin headers, so another site open in your brow
 
 ### Untrusted content
 
-Everything from email, files, and model output is shown as text, never as HTML.
-The page builds its elements with `textContent`, the JSON it receives has `<`, `>`, and `&` escaped, and a strict Content-Security-Policy allows scripts and styles only from the page itself.
+Everything from email, files, and model output is shown as plain text.
+A Content Security Policy restricts scripts and styles to the page's own origin.
 No asset is fetched from the network.
 
 ### Demo mode
@@ -214,9 +217,9 @@ The integration tests in `tests/integration/` call the real local Ollama with th
 They skip themselves when Ollama is unreachable or the model is not installed.
 They use the GPU, so do not run them while another large model is loaded.
 The browser test in `tests/test_admin_browser.py` opens the admin page in headless Chromium against the demo data.
-It checks that hostile text is shown as text, that nothing is injected or run, and that no request leaves the page.
+It checks that hostile content stays visible as text, that nothing is injected or run, that all requests stay on the page's origin, and that the browser reports no Content Security Policy violations.
 It never calls Ollama and does not use the GPU.
-CI runs lint, format check, types, and the unit tests.
+CI runs lint, format and type checks, and the tests selected by `-m "not integration"`, including the browser test.
 
 ## Layout
 
@@ -236,11 +239,11 @@ src/back_office/
   tools/registry.py         tool registry, read-only enforcement
   tools/read_text_file.py   the one tool
 docs/                       admin page screenshots
-tests/                      offline unit tests
+tests/                      offline unit and browser tests
 tests/integration/          the real Ollama tests
 examples/                   a sample brief and files to read
 ```
 
 ## Later stages
 
-These are not built yet: morning email triage, the admin chat pane (part 2 of the admin page), the Marshal with dispatch and parallel minions, the watcher and watchdog, the project status workflow, scheduling, and model evals.
+These are not built yet: morning email triage, the admin chat pane (part 2 of the admin page), the lead with dispatch and parallel subagents, the watcher and watchdog, the project status workflow, scheduling, and model evals.

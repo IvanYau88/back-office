@@ -7,8 +7,7 @@ This file is the project's committed home for project-intrinsic agent knowledge:
 - The project is built in stages with a captain review after each one.
   Do not build later-stage features early.
   README lists what is out of scope.
-- Naming: the lead agent is the Marshal and workers are minions.
-  Every task has a unique id and a `state/<id>/` folder with `meta.json` and `result.md`.
+- Every task has a unique id and a `state/<id>/` folder with `meta.json` and `result.md`.
   `result.md` starts with a summary of at most 100 words, enforced in `tasks.py`.
 - Safety is enforced in code, not prompts: read-only tools only (`tools/registry.py`), loopback-only model URL (`config.py`), tool output delimited as untrusted data, and tool set and limits fixed before the loop starts (`minion.py`).
   `tests/test_untrusted_content.py` guards this, so keep it passing.
@@ -21,13 +20,10 @@ This file is the project's committed home for project-intrinsic agent knowledge:
 - Log record shape lives only in `logs.py` (`LogRecord`).
   The admin page reads it from there.
 - New code uses the names "lead" and "subagent".
-  The lead's display name comes from `[lead] display_name` in `back-office.toml`, never from code.
-- `src/back_office/admin/` is the local admin page.
-  It must never import the adapter, runner, or minion (`tests/test_admin_isolation.py`), and it binds to 127.0.0.1 only.
+- The [admin page](README.md#admin-page) must never import the adapter, runner, or minion (`tests/test_admin_isolation.py`).
   Only `admin/decisions.py` touches the append-only decisions file.
   The page shows record, log, and model text with `textContent` only, so never use `innerHTML` in `admin/static/`.
-  `tests/test_admin_browser.py` (marker `browser`) proves this in headless Chromium, so keep it passing.
-  Demo data (`back-office admin --demo`) lives in a temporary folder, never in the real `state/`, `logs/`, or `data/`.
+  See `tests/test_admin_browser.py` for the browser regression test.
 
 ## Maintaining this file
 

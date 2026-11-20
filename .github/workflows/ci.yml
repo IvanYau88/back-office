@@ -40,6 +40,6 @@ jobs:
       - name: Install the browser for the admin page test
         run: uv run playwright install --with-deps --only-shell chromium
 
-      # The integration test skips itself here: there is no Ollama on the runner.
+      # The integration tests require local Ollama and are excluded from this job.
       - name: Test
         run: uv run pytest -m "not integration"
