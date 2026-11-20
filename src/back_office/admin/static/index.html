@@ -3,33 +3,18 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="color-scheme" content="light dark" />
-    <title>Back office</title>
+    <meta name="color-scheme" content="light" />
+    <title>Back Office</title>
     <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/static/app.css" />
     <script src="/static/app.js" defer></script>
   </head>
   <body>
     <a class="skip-link" href="#main">Skip to content</a>
-    <header class="topbar" id="topbar">
-      <span class="brand">Back office</span>
-      <span class="lead" id="lead" hidden>Lead: <strong id="lead-name"></strong></span>
-    </header>
     <div class="shell" id="shell">
-      <nav class="rail" id="rail" aria-label="Admin">
-        <ul class="nav" id="nav">
-          <li><a class="nav-link" href="#/chats" data-view="chats">Chats</a></li>
-          <li>
-            <a class="nav-link" href="#/board" data-view="board">
-              Board
-              <span class="count" id="needs-count" hidden></span>
-            </a>
-          </li>
-          <li><a class="nav-link" href="#/logs" data-view="logs">Logs</a></li>
-        </ul>
-        <p class="rail-note" id="rail-note"></p>
-      </nav>
+      <nav class="rail" id="rail" aria-label="Back Office"></nav>
       <main class="main" id="main" tabindex="-1"></main>
+      <aside class="side" id="side" hidden></aside>
     </div>
     <aside class="panel" id="panel" role="dialog" aria-modal="false" aria-labelledby="panel-title" hidden></aside>
     <noscript><p class="noscript">The admin page needs JavaScript to show live data.</p></noscript>

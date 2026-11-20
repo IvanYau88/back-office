@@ -368,6 +368,9 @@ class AdminService:
                     "status": run.status.value,
                     "created_at": run.created_at,
                     "request_id": self._request_id(self._logs.for_task(run_id)),
+                    "decision": decision.choice.value
+                    if (decision := decided.by_task.get(run_id))
+                    else None,
                 }
                 for run_id, run in mine[:RECENT_RUNS]
             ],
@@ -696,7 +699,9 @@ def _request_steps(
             else f"you and {lead_name}"
         )
         count = f"{len(briefs)} brief{'' if len(briefs) == 1 else 's'}"
-        steps.append({"key": "briefs", "state": "done", "label": f"{count} from {who}"})
+        steps.append(
+            {"key": "briefs", "state": "done", "label": f"{count} from {who}", "detail": "sent"}
+        )
     for task_id, meta, entries in tasks:
         tool_calls = sum(1 for e in entries if e.step_type is StepType.TOOL_CALL)
         name = display_name(meta.agent)
