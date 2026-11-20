@@ -266,7 +266,7 @@ def test_next_decision_opens_the_oldest_task_waiting_on_you(watched: Watched) ->
     page = watched.page
     page.get_by_role("button", name="Next decision").click()
     panel = page.locator("#panel")
-    expect(panel.locator("#panel-title")).to_have_text(CATERING)
+    expect(panel.locator("#panel-title")).to_have_text(HOSTILE_TITLE)
     expect(panel.locator(".panel-meta .pill")).to_have_text("Waiting on you")
     expect(panel.get_by_role("button", name="Allow")).to_be_visible()
     expect(panel.get_by_role("button", name="Deny")).to_be_visible()
@@ -279,6 +279,7 @@ def test_next_decision_opens_the_oldest_task_waiting_on_you(watched: Watched) ->
     page.keyboard.press("Escape")
     expect(panel).to_be_hidden()
     expect(page.get_by_role("button", name="Next decision")).to_be_focused()
+    watched.assert_nothing_was_injected()
 
 
 # ---- the rail and the board ------------------------------------------------------------------
