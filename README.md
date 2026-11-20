@@ -21,8 +21,9 @@ Safety is enforced in code, not in prompts:
 - Only read-only tools can be registered or executed.
 - The tool set and the limits are fixed before the loop starts, so nothing in a file can widen or change them.
 - Tool output reaches the model as delimited data, never as instructions.
-- The model endpoint must be a loopback address, so nothing leaves this machine.
-- Secrets belong in a gitignored `.env`.
+- The model endpoint must be a loopback address, so no model traffic leaves this machine.
+  The only outbound calls are the Gmail sign-in's requests to Google (see [Where the secrets live](#where-the-secrets-live)).
+- Secrets stay in gitignored files: `.env`, and `secrets/` for Gmail.
 
 ### The loop
 
@@ -256,7 +257,7 @@ Gmail does not use `.env`, because Google's client file and the tokens are files
 
 - `secrets/` is created with mode 0700, and each file in it must be 0600.
 - Each account's token is `secrets/gmail-token-<label>.json`, written atomically with mode 0600.
-- A label is 1 to 32 lowercase letters, digits, `-` or `_`, so it can never point outside `secrets/`.
+- A label is 1 to 32 lowercase letters, digits, `-` or `_`, starting with a letter or digit, so it can never point outside `secrets/`.
 - The commands refuse to run when `secrets/` is tracked by git, is not gitignored, or is readable by other users.
 - No token, client secret, or authorization code is printed, logged, or put in an error message.
   The step log records only the method, host, path, and status of each request.
@@ -302,6 +303,8 @@ src/back_office/
   tools/registry.py         tool registry, read-only enforcement
   tools/read_text_file.py   the one tool
   gmail/policy.py           the one Gmail scope and the host allow-list
+  gmail/secret.py           the wrapper that keeps secret strings out of output and logs
+  gmail/errors.py           typed Gmail errors with messages that are safe to print
   gmail/http.py             the only Gmail network code
   gmail/oauth.py            installed-app OAuth with PKCE and a 127.0.0.1 redirect
   gmail/storage.py          secrets/: the client file and one token per account
