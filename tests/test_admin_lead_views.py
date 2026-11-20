@@ -280,6 +280,21 @@ def test_the_subagent_page_shows_its_latest_brief_work_result_and_history(world:
     ]
 
 
+def test_the_page_and_row_focus_the_task_waiting_on_you_not_a_newer_done_one(
+    world: World,
+) -> None:
+    world.add_task(NEEDS_YOU, TaskStatus.NEEDS_YOU, agent="mail", title="Send the reply")
+    world.add_task(DONE, agent="mail", title="Sort unread")
+    page = world.service.subagent("mail")
+    assert (page["state"], page["waiting"]) == ("waiting", 1)
+    assert page["latest_task_id"] == NEEDS_YOU
+    assert page["preview"] == "Send the reply"
+    assert page["latest"]["card"]["id"] == NEEDS_YOU
+    assert [run["id"] for run in page["recent_runs"]] == [DONE, NEEDS_YOU]
+    row = next(r for r in world.service.overview()["subagents"] if r["name"] == "mail")
+    assert (row["latest_task_id"], row["preview"]) == (NEEDS_YOU, "Send the reply")
+
+
 def test_a_task_from_before_briefs_were_stored_has_no_brief_and_no_tools(world: World) -> None:
     world.add_task(RUNNING, TaskStatus.RUNNING, agent="minion")
     page = world.service.subagent("minion")

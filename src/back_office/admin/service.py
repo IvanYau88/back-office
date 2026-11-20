@@ -334,7 +334,7 @@ class AdminService:
             raise NotFoundError(f"no subagent {name!r}")
         decided = self._decisions.read()
         row = self._subagent_row(name, mine, decided)
-        task_id, meta = mine[0]
+        task_id, meta = next((t, m) for t, m in mine if t == row["latest_task_id"])
         entries = [e for e in self._logs.for_task(task_id) if e.readable]
         checks = [e for e in entries if e.step_type is StepType.DONE_CHECK]
         result = None
@@ -457,14 +457,23 @@ class AdminService:
     def _subagent_row(
         self, name: str, mine: list[tuple[str, Meta]], decided: DecisionLog
     ) -> dict[str, Any]:
-        """Status, first match wins: waiting on you, working, then the latest task's outcome."""
+        """Status, first match wins: waiting on you, working, then the focus task's outcome.
+
+        The focus task is the oldest undecided needs-you task, else the newest running task,
+        else the newest task. The page and the row both describe it.
+        """
         waiting = sum(
             1
             for task_id, meta in mine
             if meta.status is TaskStatus.NEEDS_YOU and task_id not in decided.by_task
         )
         running = [(task_id, meta) for task_id, meta in mine if meta.status is TaskStatus.RUNNING]
-        latest_id, latest = (running or mine)[0]
+        undecided = [
+            (task_id, meta)
+            for task_id, meta in mine
+            if meta.status is TaskStatus.NEEDS_YOU and task_id not in decided.by_task
+        ]
+        latest_id, latest = undecided[-1] if undecided else (running or mine)[0]
         if waiting:
             state = "waiting"
         elif running:
