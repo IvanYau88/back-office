@@ -23,6 +23,7 @@ const STEP_TYPE_LABEL = {
   tool_call: "Tool call",
   done_check: "Done check",
   terminal: "Finished",
+  http_request: "HTTP request",
 };
 
 const EMPTY_COLUMN = {
@@ -415,9 +416,12 @@ function logsView() {
 
 function logRow(entry) {
   const bad = entry.problem !== null;
-  const task = entry.task_id
-    ? h("button", { class: "link mono task", type: "button", "data-key": `log-${entry.line_no}`, title: entry.task_id, onclick: (e) => openTask(entry.task_id, e.currentTarget) }, entry.task_id)
-    : h("span", { class: "muted task" }, "task unknown");
+  let task = h("span", { class: "muted task" }, "task unknown");
+  if (entry.task_exists) {
+    task = h("button", { class: "link mono task", type: "button", "data-key": `log-${entry.line_no}`, title: entry.task_id, onclick: (e) => openTask(entry.task_id, e.currentTarget) }, entry.task_id);
+  } else if (entry.task_id) {
+    task = h("span", { class: "mono task", title: entry.task_id }, entry.task_id);
+  }
   return h(
     "li",
     { class: bad ? "log-row bad" : "log-row" },

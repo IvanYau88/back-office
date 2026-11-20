@@ -185,7 +185,7 @@ class AdminService:
         }
 
     def task_detail(self, task_id: str) -> dict[str, Any]:
-        if not valid_task_id(task_id) or not (self._state_dir / task_id).is_dir():
+        if not self._task_exists(task_id):
             raise NotFoundError(f"no task {task_id!r}")
         try:
             meta = self._load_meta(task_id)
@@ -216,8 +216,10 @@ class AdminService:
 
     def logs(self) -> dict[str, Any]:
         entries = self._logs.latest(LOG_ROWS)
+        ids = {e.task_id for e in entries if e.task_id is not None}
+        existing = {task_id for task_id in ids if self._task_exists(task_id)}
         return {
-            "entries": [self._log_row(e) for e in entries],
+            "entries": [self._log_row(e, e.task_id in existing) for e in entries],
             "unreadable_total": self._logs.unreadable_count(),
         }
 
@@ -225,7 +227,7 @@ class AdminService:
 
     def decide(self, task_id: str, choice: Choice, request_id: str) -> Decision:
         """Record the captain's decision. It changes nothing else: no action runs."""
-        if not valid_task_id(task_id) or not (self._state_dir / task_id).is_dir():
+        if not self._task_exists(task_id):
             raise NotFoundError(f"no task {task_id!r}")
         try:
             meta = self._load_meta(task_id)
@@ -246,6 +248,9 @@ class AdminService:
             raise DecisionRefusedError(str(exc)) from None
 
     # ---- helpers -----------------------------------------------------------------------
+
+    def _task_exists(self, task_id: str) -> bool:
+        return valid_task_id(task_id) and (self._state_dir / task_id).is_dir()
 
     def _task_ids(self) -> list[str]:
         try:
@@ -328,10 +333,11 @@ class AdminService:
             return "No request id was found in the step log, so a decision cannot be recorded."
         return None
 
-    def _log_row(self, entry: Entry) -> dict[str, Any]:
+    def _log_row(self, entry: Entry, task_exists: bool) -> dict[str, Any]:
         return {
             "line_no": entry.line_no,
             "task_id": entry.task_id,
+            "task_exists": task_exists,  # False for a record with no task folder, such as Gmail's
             "problem": entry.problem,
             "timestamp": entry.timestamp,
             "agent": entry.agent,

@@ -21,8 +21,9 @@ Safety is enforced in code, not in prompts:
 - Only read-only tools can be registered or executed.
 - The tool set and the limits are fixed before the loop starts, so nothing in a file can widen or change them.
 - Tool output reaches the model as delimited data, never as instructions.
-- The model endpoint must be a loopback address, so nothing leaves this machine.
-- Secrets belong in a gitignored `.env`.
+- The model endpoint must be a loopback address, so no model traffic leaves this machine.
+  The only outbound calls are the Gmail sign-in's requests to Google (see [Where the secrets live](#where-the-secrets-live)).
+- Secrets stay in gitignored files: `.env`, and `secrets/` for Gmail.
 
 ### The loop
 
@@ -120,7 +121,156 @@ Each task gets a unique id and its own folder:
   See [`LogRecord`](src/back_office/logs.py) for the record format.
 
 `data/` is for persistent memory between sessions: `backlog.md`, `learnings.md`, and `HANDOFF.md`.
-`state/`, `data/`, `logs/`, and `.env` are all gitignored.
+`state/`, `data/`, `logs/`, `secrets/`, and `.env` are all gitignored.
+
+## Gmail sign-in (read-only)
+
+back-office signs in to one or more Gmail accounts with exactly one scope: `https://www.googleapis.com/auth/gmail.readonly`.
+That scope can read mail and settings, and it cannot send, delete, move, or edit anything.
+The code refuses to store or use a token with any other scope, and the Gmail client can only be built with this one (`src/back_office/gmail/policy.py`).
+This stage only sets up the sign-in: nothing reads or lists messages yet.
+
+Each mailbox gets a short label you pick, such as `personal` or `work`.
+All accounts share one OAuth client file, and each account has its own token file.
+
+### How long a sign-in lasts
+
+Read this before you create the Google Cloud project, because one option below has to be chosen at creation time.
+
+While the Google app is in "Testing" status, a sign-in lasts exactly 7 days from the moment you consent, then stops working.
+Google's documentation says a project with an External user type and a publishing status of "Testing" "is issued a refresh token expiring in 7 days", unless it only asks for basic profile scopes, which `gmail.readonly` is not ([Using OAuth 2.0 to Access Google APIs, Refresh token expiration](https://developers.google.com/identity/protocols/oauth2#expiration)).
+The Google Cloud help page puts it as: "Authorizations by a test user will expire seven days from the time of consent." ([Manage App Audience](https://support.google.com/cloud/answer/15549945)).
+Refreshing the access token does not extend those 7 days.
+
+A sign-in can also stop working earlier, in any status, when you revoke access, when it is unused for six months, when you change your Google password (it holds a Gmail scope), or when one account holds more than 100 sign-ins for the same client, which drops the oldest ([same page](https://developers.google.com/identity/protocols/oauth2#expiration)).
+
+If 7 days is too short, these are the options as Google documents them:
+
+1. Stay in Testing and sign in again each week.
+   Nothing to review or submit, and only the addresses you list as test users can sign in.
+   `back-office gmail-status` shows each account's age and warns 2 days before it expires.
+2. Publish the app ("In production") without verification.
+   Google says a project In production is "available to any user with a Google Account", and the 7 day expiry is a rule for test users in Testing ([Manage App Audience](https://support.google.com/cloud/answer/15549945)).
+   Because `gmail.readonly` is a restricted scope and the app is unverified, Google shows an unverified app screen at sign-in, and an unverified app has a cap of 100 users over the life of the project ([Unverified apps](https://support.google.com/cloud/answer/7454865)).
+   Google lists apps for fewer than 100 users as exempt from verification, with users clicking through the unverified app screen ([When is verification not needed](https://support.google.com/cloud/answer/13464323)).
+   Full verification for a restricted scope needs an annual security assessment by a Google approved assessor, which is not worth it for personal use ([Verification requirements](https://support.google.com/cloud/answer/13464321)).
+   Set `app_mode = "production"` in `[gmail]` after you publish.
+3. Create the project in "Personal mode".
+   Google says Personal mode apps "do not require OAuth app verification", "do not display the unverified app screen", and "are not subject to the OAuth user cap or 7-day test user token expiration" ([Manage App Audience](https://support.google.com/cloud/answer/15549945)).
+   The tradeoffs: only the one Google account that created the app can sign in, an existing External project cannot be switched to Personal, and a Personal project can never be switched to External later ([same page](https://support.google.com/cloud/answer/15549945)).
+   That means Personal mode does not work for two Gmail accounts sharing one client file: the second address would be refused.
+   You create it from the [Personal mode onboarding page](https://console.cloud.google.com/auth/overview/personal), choose Desktop app, and download the JSON ([Get started with the Google Auth Platform](https://support.google.com/cloud/answer/15544987)).
+   Set `app_mode = "production"` in `[gmail]`, the same value as option 2, because neither has a fixed expiry.
+
+For two Gmail accounts, use option 1 or 2.
+`app_mode` only changes what `gmail-status` says about expiry; Google decides how long a sign-in really lasts.
+
+### Create the Google Cloud credential
+
+These steps follow Google's [Gmail API Python quickstart](https://developers.google.com/workspace/gmail/api/quickstart/python), [Configure the OAuth consent screen](https://developers.google.com/workspace/guides/configure-oauth-consent), and [Create access credentials](https://developers.google.com/workspace/guides/create-credentials), with External chosen because a personal Gmail account is not part of a Google Workspace organization.
+Sign in to the Google Cloud console with the Google account that should own the project.
+
+1. Create a project.
+   1. Open [Create a Project](https://console.cloud.google.com/projectcreate).
+   2. In **Project Name**, enter `back-office`.
+   3. Leave **Location** as it is and click **Create**.
+   4. Make sure the new project is selected in the project picker at the top of the console.
+2. Enable the Gmail API.
+   1. Open [Enable the Gmail API](https://console.cloud.google.com/apis/enableflow;apiid=gmail.googleapis.com).
+   2. Check that the `back-office` project is selected, then follow the prompts to enable the API.
+3. Configure the consent screen.
+   1. Go to **Menu > Google Auth platform > Branding** ([direct link](https://console.cloud.google.com/auth/branding)) and click **Get Started**.
+   2. Under **App Information**, enter `back-office` as the **App name**, choose your address as the **User support email**, and click **Next**.
+   3. Under **Audience**, select **External** and click **Next**.
+      Internal is only for Google Workspace organizations.
+   4. Under **Contact Information**, enter your address and click **Next**.
+   5. Under **Finish**, check **I agree to the Google API Services: User Data Policy**, click **Continue**, then click **Create**.
+4. Add every Gmail address you will sign in with as a test user.
+   1. Click **Audience**.
+   2. Under **Test users**, click **Add users**.
+   3. Enter each address, for example both of your Gmail addresses, and click **Save**.
+   While the app is in Testing, an address that is not on this list cannot sign in.
+5. Optional: declare the scope, so the consent screen lists it.
+   1. Click **Data Access > Add or Remove Scopes**.
+   2. Find `https://www.googleapis.com/auth/gmail.readonly`, select it, and save.
+6. Create the Desktop app client.
+   1. Go to **Menu > Google Auth platform > Clients** ([direct link](https://console.cloud.google.com/auth/clients)) and click **Create Client**.
+   2. Under **Application type**, choose **Desktop app**.
+   3. In **Name**, enter `back-office cli` and click **Create**.
+   4. In the dialog that confirms the client, click **Download JSON** before you close it.
+      Google may not show the client secret again after the dialog closes.
+7. Put the file in place.
+   From WSL, copy it from your Windows Downloads folder, give it owner-only permissions, and delete the downloaded copy:
+
+   ```
+   mkdir -p -m 700 secrets
+   cp /mnt/c/Users/<windows-user>/Downloads/client_secret_*.json secrets/gmail-client.json
+   chmod 600 secrets/gmail-client.json
+   rm /mnt/c/Users/<windows-user>/Downloads/client_secret_*.json
+   ```
+
+One client file serves every account.
+
+### Sign in
+
+Sign in each account with its own label:
+
+```
+uv run back-office gmail-login --account personal
+uv run back-office gmail-login --account work
+```
+
+1. The command prints a Google URL and waits up to 5 minutes.
+2. Open the URL in your Windows browser and choose the Google account for that label.
+3. Google warns that it has not verified the app.
+   You created the app yourself, so continue.
+4. Allow read access to Gmail.
+   If you leave that box unticked, the sign-in is refused and nothing is saved.
+5. The browser page says the sign-in was received, and the terminal prints the address it opened.
+
+The redirect goes to `http://127.0.0.1:<port>/` inside WSL.
+WSL 2 forwards localhost ports to Windows by default; if the browser cannot reach the page, check that `localhostForwarding` is not turned off in your `.wslconfig`.
+
+The address that a token opens is checked through the read-only profile endpoint and saved beside its label.
+Signing in again with the same label must use the same address, and one address cannot be signed in under two labels.
+To point a label at a different mailbox, delete that label's token file first.
+Signing in one account never touches another account's token.
+
+### Check the sign-ins
+
+```
+uv run back-office gmail-status
+```
+
+For each account this shows whether it is signed in, the address, the granted scope, when the sign-in happened, and, in Testing, when it expires, with a warning from 2 days before.
+It only refreshes the token and calls the read-only Gmail profile endpoint.
+The exit code is 0 when every listed account is signed in and 1 otherwise.
+
+When a sign-in has expired or was revoked, when its token file is corrupt, or when its token opens a different mailbox than the one recorded, `gmail-status` names that account and the command to fix it, for example `back-office gmail-login --account work`.
+The accounts it lists are the token files that exist, so an account whose token file was deleted is not listed.
+With no token files at all it prints "Gmail: no accounts signed in." and exits 1.
+
+### Where the secrets live
+
+The client file and the tokens live in `secrets/`, which is gitignored.
+The directory is set in `[gmail]` in `back-office.toml`, which holds no secret values.
+Gmail does not use `.env`, because Google's client file and the tokens are files.
+
+- `secrets/` is created with mode 0700, and each file in it must be 0600.
+- Each account's token is `secrets/gmail-token-<label>.json`, written atomically with mode 0600.
+- A label is 1 to 32 lowercase letters, digits, `-` or `_`, starting with a letter or digit, so it can never point outside `secrets/`.
+- The commands refuse to run when `secrets/` is tracked by git, is not gitignored, or is readable by other users.
+- No token, client secret, or authorization code is printed, logged, or put in an error message.
+  The step log records only the method, host, path, and status of each request.
+- The code only connects to `oauth2.googleapis.com` and `gmail.googleapis.com`.
+  Your browser opens the consent page on `accounts.google.com`.
+
+### Revoke access
+
+1. Open [your Google Account's linked apps](https://myaccount.google.com/linkedapps), select `back-office`, choose **See details**, then **Remove access**, and confirm ([Google Account Help](https://support.google.com/accounts/answer/13533235)).
+   Do this once for each Gmail account you signed in.
+2. Delete the matching token file, for example `rm secrets/gmail-token-work.json`.
+3. To remove the client completely, delete it under **Google Auth platform > Clients** and delete `secrets/gmail-client.json`.
 
 ## Admin page
 
@@ -148,7 +298,8 @@ What it shows:
   Older records without a title appear as "Untitled task".
 - A live subagents panel shows each running subagent's status, step count out of the configured maximum, and latest tool call.
 - Click a card to see evidence quotes and a timeline of up to the latest 500 steps for that task from `logs/steps.jsonl`.
-- Logs lists up to the newest 200 entries across all tasks.
+- Logs lists up to the newest 200 entries across all tasks, including the Gmail commands' HTTP request records.
+  A task id opens its task only when a `state/<id>/` folder exists, and otherwise shows as plain text.
 - Chats is an empty placeholder.
   The chat pane arrives with the lead stage.
 - The header shows the lead's display name, set in `back-office.toml` under `[lead]` as `display_name`.
@@ -212,7 +363,7 @@ uv run pytest -m browser               # only the real browser test
 uv run ruff check . && uv run ruff format --check . && uv run mypy
 ```
 
-Unit tests use a fake model adapter and need no network.
+Unit tests use a fake model adapter and a fake Google, and need no network.
 The integration tests in `tests/integration/` call the real local Ollama with the configured model.
 They skip themselves when Ollama is unreachable or the model is not installed.
 They use the GPU, so do not run them while another large model is loaded.
@@ -238,6 +389,14 @@ src/back_office/
   admin/                    the admin page: server, read-only views, decisions, demo data, static files
   tools/registry.py         tool registry, read-only enforcement
   tools/read_text_file.py   the one tool
+  gmail/policy.py           the one Gmail scope and the host allow-list
+  gmail/secret.py           the wrapper that keeps secret strings out of output and logs
+  gmail/errors.py           typed Gmail errors with messages that are safe to print
+  gmail/http.py             the only Gmail network code
+  gmail/oauth.py            installed-app OAuth with PKCE and a 127.0.0.1 redirect
+  gmail/storage.py          secrets/: the client file and one token per account
+  gmail/client.py           the read-only Gmail client and the account check
+  gmail/commands.py         gmail-login and gmail-status
 docs/                       admin page screenshots
 tests/                      offline unit and browser tests
 tests/integration/          the real Ollama tests

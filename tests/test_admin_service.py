@@ -306,6 +306,24 @@ def test_the_needs_you_count_covers_tasks_beyond_the_cards_that_are_sent(world: 
     assert overview["needs_you_count"] == CARDS_PER_COLUMN + 4
 
 
+def test_gmail_log_rows_are_typed_and_marked_as_having_no_task(world: World) -> None:
+    task = "20260101-100000-aaaaaaaa"
+    world.add_task(task)
+    run_id = world.add_gmail_status_run()
+    world.append_raw_log('{"request_id": "r", "task_id": "gone", "step_type": "nope"}\n')
+    rows = list(reversed(world.service.logs()["entries"]))
+    assert [(r["task_id"], r["task_exists"], r["step_type"]) for r in rows] == [
+        (task, True, "tool_call"),
+        (run_id, False, "http_request"),
+        (run_id, False, "http_request"),
+        (run_id, False, "terminal"),
+        ("gone", False, None),
+    ]
+    assert all(r["problem"] is None for r in rows[:4])
+    with pytest.raises(NotFoundError):
+        world.service.task_detail(run_id)
+
+
 def test_a_missing_log_file_is_an_empty_log(world: World) -> None:
     assert world.service.logs() == {"entries": [], "unreadable_total": 0}
 

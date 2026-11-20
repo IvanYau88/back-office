@@ -2,6 +2,7 @@
 
 import tomllib
 from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -47,6 +48,24 @@ class ReadTextFileConfig:
     max_return_bytes: int
 
 
+class GmailAppMode(StrEnum):
+    """How the Google Cloud app is set up, which decides how long a sign-in lasts."""
+
+    TESTING = "testing"  # External app in Testing status: sign-ins expire after 7 days
+    PRODUCTION = "production"  # In production or Personal mode: no fixed expiry
+
+
+@dataclass(frozen=True)
+class GmailConfig:
+    """Where the Gmail sign-ins live. Paths only: no secret value is ever in the config.
+
+    `secrets_dir` holds the one client file every account shares and one token per account.
+    """
+
+    secrets_dir: Path
+    app_mode: GmailAppMode
+
+
 DEFAULT_LEAD_NAME = "Lead"
 MAX_LEAD_NAME_CHARS = 40
 
@@ -64,6 +83,7 @@ class AppConfig:
     limits: Limits
     paths: PathsConfig
     read_text_file: ReadTextFileConfig
+    gmail: GmailConfig
     lead: LeadConfig = LeadConfig()
 
 
@@ -78,7 +98,7 @@ def load_config(path: Path) -> AppConfig:
 
 
 def parse_config(raw: dict[str, Any], *, base_dir: Path) -> AppConfig:
-    unknown = set(raw) - {"model", "limits", "paths", "tools", "lead"}
+    unknown = set(raw) - {"model", "limits", "paths", "tools", "gmail", "lead"}
     if unknown:
         raise ConfigError(f"unknown top-level keys: {sorted(unknown)}")
     model = _section(raw, "model")
@@ -86,6 +106,7 @@ def parse_config(raw: dict[str, Any], *, base_dir: Path) -> AppConfig:
     paths = _section(raw, "paths")
     tools = _section(raw, "tools")
     read_file = _section(tools, "read_text_file", where="tools")
+    gmail = _section(raw, "gmail")
     if set(tools) - {"read_text_file"}:
         raise ConfigError(f"unknown tools config: {sorted(set(tools) - {'read_text_file'})}")
 
@@ -115,6 +136,17 @@ def parse_config(raw: dict[str, Any], *, base_dir: Path) -> AppConfig:
             max_file_bytes=_pos_int(read_file, "max_file_bytes", "tools.read_text_file"),
             max_return_bytes=_pos_int(read_file, "max_return_bytes", "tools.read_text_file"),
         ),
+        gmail=_gmail(gmail, base_dir),
+    )
+
+
+def _gmail(section: dict[str, Any], base_dir: Path) -> GmailConfig:
+    mode = _str(section, "app_mode", "gmail")
+    if mode not in set(GmailAppMode):
+        raise ConfigError(f"[gmail] app_mode must be one of {[m.value for m in GmailAppMode]}")
+    return GmailConfig(
+        secrets_dir=_path(section, "secrets_dir", "gmail", base_dir),
+        app_mode=GmailAppMode(mode),
     )
 
 
@@ -133,6 +165,7 @@ _KNOWN_KEYS: dict[str, frozenset[str]] = {
     "limits": frozenset({"max_steps", "token_budget", "max_retries", "max_repeated_calls"}),
     "paths": frozenset({"state_dir", "log_path"}),
     "tools.read_text_file": frozenset({"root", "max_file_bytes", "max_return_bytes"}),
+    "gmail": frozenset({"secrets_dir", "app_mode"}),
     "lead": frozenset({"display_name"}),
 }
 

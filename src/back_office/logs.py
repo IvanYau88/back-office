@@ -19,6 +19,7 @@ class StepType(StrEnum):
     TOOL_CALL = "tool_call"
     DONE_CHECK = "done_check"
     TERMINAL = "terminal"
+    HTTP_REQUEST = "http_request"  # an outbound call to an allow-listed Google host
 
 
 class StepStatus(StrEnum):

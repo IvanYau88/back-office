@@ -8,12 +8,15 @@ Ollama: the admin code has no adapter, and the test fails on any request off the
 import argparse
 import threading
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import pytest
 from playwright.sync_api import Browser, Dialog, Page, expect, sync_playwright
 
 from back_office.admin.launch import admin_server
+from tests.admin_world import make_world, serving
 
 pytestmark = pytest.mark.browser
 
@@ -83,8 +86,8 @@ def browser() -> Iterator[Browser]:
             chromium.close()
 
 
-@pytest.fixture
-def watched(browser: Browser, origin: str) -> Iterator[Watched]:
+@contextmanager
+def watching(browser: Browser, origin: str) -> Iterator[Watched]:
     context = browser.new_context(viewport={"width": 1440, "height": 900})
     context.add_init_script(WATCH_FOR_VIOLATIONS)
     page = context.new_page()
@@ -106,6 +109,12 @@ def watched(browser: Browser, origin: str) -> Iterator[Watched]:
         yield seen
     finally:
         context.close()
+
+
+@pytest.fixture
+def watched(browser: Browser, origin: str) -> Iterator[Watched]:
+    with watching(browser, origin) as seen:
+        yield seen
 
 
 def test_hostile_text_on_the_board_is_shown_as_text(watched: Watched) -> None:
@@ -137,3 +146,26 @@ def test_hostile_and_damaged_lines_in_the_logs_view_are_shown_as_text(watched: W
     expect(rows.locator(".gist", has_text=HOSTILE_SUMMARY)).to_be_visible()
     expect(rows.locator(".gist", has_text=DAMAGED_LOG_LINE)).to_be_visible()
     watched.assert_nothing_was_injected()
+
+
+def test_a_gmail_log_row_has_a_type_label_and_no_link_to_a_task_that_does_not_exist(
+    browser: Browser, tmp_path: Path
+) -> None:
+    world = make_world(tmp_path)
+    world.add_task("20260101-100000-aaaaaaaa", title="A real task")
+    run_id = world.add_gmail_status_run()
+    with serving(world) as client, watching(browser, client.origin) as watched:
+        page = watched.page
+        page.locator(".nav-link", has_text="Logs").click()
+        gmail_rows = page.locator(".log-row", has_text=run_id)
+        expect(gmail_rows).to_have_count(3)
+        expect(gmail_rows.locator(".type")).to_have_text(
+            ["Finished", "HTTP request", "HTTP request"]
+        )
+        expect(gmail_rows.locator("span.task")).to_have_text([run_id] * 3)
+        expect(gmail_rows.locator("button")).to_have_count(0)
+        links = page.locator(".log-row button.task")
+        expect(links).to_have_count(1)
+        links.click()
+        expect(page.locator("#panel-title")).to_have_text("A real task")
+        watched.assert_nothing_was_injected()

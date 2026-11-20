@@ -1,5 +1,6 @@
 """Builders for admin page tests: task folders, step logs, and a running server."""
 
+import io
 import json
 import threading
 from collections.abc import Iterator
@@ -12,8 +13,11 @@ from typing import Any
 from back_office.admin.decisions import DecisionStore
 from back_office.admin.server import AdminServer
 from back_office.admin.service import AdminService
+from back_office.gmail import commands as gmail
 from back_office.logs import JsonlLogger, LogRecord, StepStatus, StepType
 from back_office.tasks import TaskStatus, render_result
+from tests.fakes import make_gmail_config
+from tests.gmail_fakes import NOW, FakeGoogle, write_client, write_token
 
 HOSTILE = "<script>alert('x')</script><img src=x onerror=alert(1)> & \"quoted\""
 
@@ -95,6 +99,22 @@ class World:
                 status=StepStatus.OK,
             )
         )
+
+    def add_gmail_status_run(self) -> str:
+        """Run the real `gmail-status` against a fake Google, logging here. Returns its run id."""
+        config = make_gmail_config(self.root)
+        write_client(config)
+        write_token(config)
+        env = gmail.Env(
+            logger=JsonlLogger(self.log_path),
+            transport=FakeGoogle(),
+            out=io.StringIO(),
+            err=io.StringIO(),
+            clock=lambda: NOW,
+        )
+        assert gmail.status(config, env) == gmail.EXIT_OK
+        last = self.log_path.read_text(encoding="utf-8").splitlines()[-1]
+        return str(json.loads(last)["task_id"])
 
     def append_raw_log(self, text: str) -> None:
         self.log_path.parent.mkdir(parents=True, exist_ok=True)

@@ -13,6 +13,9 @@ This file is the project's committed home for project-intrinsic agent knowledge:
   `tests/test_untrusted_content.py` guards this, so keep it passing.
 - Only `adapter.py` may talk to Ollama.
   Unit tests use `tests/fakes.py` and must stay offline.
+- Gmail: the one scope (`gmail.readonly`) and the host allow-list live only in `gmail/policy.py`, and `gmail/http.py` is the only Gmail network code.
+  Tokens, client secrets, and codes travel as `gmail/secret.py` `Secret` values; `tests/test_gmail_no_secrets.py` and `tests/test_gmail_network.py` guard this, so keep them passing.
+  Gmail tests use `tests/gmail_fakes.py` and never call Google.
 - `tests/integration/` calls the real Ollama and uses the GPU.
   It skips itself when Ollama or the model is missing.
 - Never write the em dash character in any text.
