@@ -28,6 +28,13 @@ def raw_config() -> dict[str, dict]:  # type: ignore[type-arg]
         "tools": {
             "read_text_file": {"root": "docs", "max_file_bytes": 100, "max_return_bytes": 50}
         },
+        "gmail": {
+            "secrets_dir": "secrets",
+            "client_file": "client.json",
+            "app_mode": "testing",
+            "login_timeout_s": 300,
+            "request_timeout_s": 30,
+        },
     }
 
 

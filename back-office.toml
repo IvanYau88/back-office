@@ -24,3 +24,13 @@ log_path = "logs/steps.jsonl"
 root = "examples/docs"
 max_file_bytes = 1048576
 max_return_bytes = 8192
+
+# Gmail sign-in (read-only). These are paths, never secret values.
+# secrets_dir is gitignored and owner-only. It holds the one client file shared by every account
+# and one token per account, gmail-token-<label>.json, written by `back-office gmail-login`.
+[gmail]
+secrets_dir = "secrets"
+client_file = "gmail-client.json"  # the Desktop app client JSON downloaded from Google Cloud
+app_mode = "testing"               # testing, production, or personal; see README
+login_timeout_s = 300.0
+request_timeout_s = 30.0

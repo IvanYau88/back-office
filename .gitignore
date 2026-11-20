@@ -2,6 +2,8 @@
 .env
 .env.*
 !.env.example
+# The Gmail OAuth client file and token (see [gmail] in back-office.toml).
+secrets/
 
 # Runtime output stays local.
 state/

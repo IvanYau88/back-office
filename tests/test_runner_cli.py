@@ -181,6 +181,13 @@ log_path = "{config.paths.log_path}"
 root = "{config.read_text_file.root}"
 max_file_bytes = 1000
 max_return_bytes = 1000
+
+[gmail]
+secrets_dir = "{config.gmail.secrets_dir}"
+client_file = "gmail-client.json"
+app_mode = "testing"
+login_timeout_s = 5.0
+request_timeout_s = 1.0
 """
     )
     return path

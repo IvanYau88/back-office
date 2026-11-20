@@ -8,6 +8,8 @@ from typing import Any
 from back_office.adapter import ChatResult, Message, ToolCall, ToolSpec
 from back_office.config import (
     AppConfig,
+    GmailAppMode,
+    GmailConfig,
     Limits,
     ModelConfig,
     PathsConfig,
@@ -40,6 +42,18 @@ def make_config(
         limits=limits,
         paths=PathsConfig(state_dir=tmp_path / "state", log_path=tmp_path / "logs" / "steps.jsonl"),
         read_text_file=ReadTextFileConfig(root=docs, max_file_bytes=10_000, max_return_bytes=2_000),
+        gmail=make_gmail_config(tmp_path),
+    )
+
+
+def make_gmail_config(tmp_path: Path, *, mode: GmailAppMode = GmailAppMode.TESTING) -> GmailConfig:
+    secrets_dir = tmp_path / "secrets"
+    return GmailConfig(
+        secrets_dir=secrets_dir,
+        client_file=secrets_dir / "gmail-client.json",
+        app_mode=mode,
+        login_timeout_s=5.0,
+        request_timeout_s=1.0,
     )
 
 

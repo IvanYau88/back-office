@@ -46,7 +46,7 @@ def live_config(tmp_path_factory: pytest.TempPathFactory) -> AppConfig:
     # Keep the repo's examples as the read root, but write task output to a temp dir.
     base = tmp_path_factory.mktemp("live")
     paths = type(config.paths)(state_dir=base / "state", log_path=base / "logs" / "steps.jsonl")
-    return AppConfig(config.model, config.limits, paths, config.read_text_file)
+    return replace(config, paths=paths)
 
 
 def test_real_model_completes_a_brief_end_to_end(live_config: AppConfig) -> None:
