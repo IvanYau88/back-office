@@ -1,0 +1,65 @@
+"""Wiring: run one minion on one brief and record the task."""
+
+from back_office.adapter import ModelAdapter, OllamaAdapter
+from back_office.brief import Brief
+from back_office.config import AppConfig
+from back_office.logs import JsonlLogger, StepLogger
+from back_office.minion import Minion, MinionResult, State
+from back_office.tasks import TaskRecord, TaskStatus, TaskStore, render_result
+from back_office.tools.read_text_file import make_read_text_file
+from back_office.tools.registry import ToolRegistry
+
+
+def build_registry(config: AppConfig) -> ToolRegistry:
+    return ToolRegistry([make_read_text_file(config.read_text_file)])
+
+
+def run_brief(
+    brief: Brief,
+    config: AppConfig,
+    *,
+    adapter: ModelAdapter | None = None,
+    registry: ToolRegistry | None = None,
+    logger: StepLogger | None = None,
+) -> tuple[TaskRecord, MinionResult]:
+    """Run a minion on `brief`. Every dependency can be replaced, which is how tests run offline."""
+    adapter = adapter or OllamaAdapter(config.model)
+    registry = registry or build_registry(config)
+    logger = logger or JsonlLogger(config.paths.log_path)
+    # Fail on unknown tools before a task folder exists.
+    registry.subset(brief.allowed_tools)
+
+    store = TaskStore(config.paths.state_dir)
+    record = store.create(model=adapter.model)
+    minion = Minion(adapter=adapter, registry=registry, limits=config.limits, logger=logger)
+    try:
+        result = minion.run(brief, task_id=record.id)
+    except Exception as exc:
+        store.finish(
+            record,
+            status=TaskStatus.FAILED,
+            result_md=render_result(
+                f"Task failed (internal_error): {type(exc).__name__}",
+                f"The minion crashed: {exc!r}",
+                [],
+            ),
+            terminal_state=State.FAILED,
+            failure_reason="internal_error",
+            steps=0,
+            tokens_used=0,
+        )
+        raise
+    store.finish(
+        record,
+        status=TaskStatus.DONE if result.ok else TaskStatus.FAILED,
+        result_md=render_result(
+            result.summary,
+            result.details,
+            [(e.source, e.quote) for e in result.evidence],
+        ),
+        terminal_state=result.state,
+        failure_reason=result.failure_reason.value if result.failure_reason else None,
+        steps=result.steps,
+        tokens_used=result.tokens_used,
+    )
+    return record, result

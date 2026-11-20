@@ -1,0 +1,29 @@
+# Project agent memory
+
+This file is the project's committed home for project-intrinsic agent knowledge: build, test, release, architecture, and sharp-edge notes that should travel with the code.
+
+- Setup, run, test, and layout commands are in `README.md`.
+  CI runs the same lint, format, type, and offline test commands.
+- The project is built in stages with a captain review after each one.
+  Do not build later-stage features early.
+  README lists what is out of scope.
+- Naming: the lead agent is the Marshal and workers are minions.
+  Every task has a unique id and a `state/<id>/` folder with `meta.json` and `result.md`.
+  `result.md` starts with a summary of at most 100 words, enforced in `tasks.py`.
+- Safety is enforced in code, not prompts: read-only tools only (`tools/registry.py`), loopback-only model URL (`config.py`), tool output delimited as untrusted data, and tool set and limits fixed before the loop starts (`minion.py`).
+  `tests/test_untrusted_content.py` guards this, so keep it passing.
+- Only `adapter.py` may talk to Ollama.
+  Unit tests use `tests/fakes.py` and must stay offline.
+- `tests/integration/` calls the real Ollama and uses the GPU.
+  It skips itself when Ollama or the model is missing.
+- Never write the em dash character in any text.
+  Markdown has one sentence per line.
+- Log record shape lives only in `logs.py` (`LogRecord`).
+  The later admin page reads it from there.
+
+## Maintaining this file
+
+Keep this file for knowledge useful to almost every future agent session in this project.
+Do not repeat what the codebase already shows; point to the authoritative file or command instead.
+Prefer rewriting or pruning existing entries over appending new ones.
+When updating this file, preserve this bar for all agents and keep entries concise.

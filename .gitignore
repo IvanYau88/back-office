@@ -1,0 +1,22 @@
+# Secrets stay local. Commit only .env.example.
+.env
+.env.*
+!.env.example
+
+# Runtime output stays local.
+state/
+data/
+logs/
+*.log
+*.jsonl
+
+# Python tooling.
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+dist/
+build/
+*.egg-info/
