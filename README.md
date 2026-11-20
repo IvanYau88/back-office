@@ -314,7 +314,9 @@ The views:
   A card shows the title, subagent, and task id, then a progress bar and "Step N of M" while it runs, or a one-line summary when it has finished.
   Older records without a title appear as "Untitled task".
 - **Subagent pages** (`#/subagents/<name>`), opened from the rail, are read-only.
-  They show the brief of the subagent's latest task (goal, ids, allowed tools, done criteria, and who wrote it), its tool calls, the result with an evidence quote, and whether the done check passed.
+  They show one focus task: the oldest undecided task that needs you, otherwise the newest running task, otherwise the newest task.
+  The status in the rail row and the page header describe the same task.
+  The page shows its brief (goal, ids, allowed tools, done criteria, and who wrote it), its tool calls, the result with an evidence quote, and whether the done check passed.
   The side panel shows the model, step limit, and access, the allowed tools marked Read or "Write, needs your OK", recent runs, and the limits.
   There is no composer: you only talk to the lead.
 - **Logs** (`#/logs`) lists up to the newest 200 entries across all tasks, including the Gmail commands' HTTP request records.
