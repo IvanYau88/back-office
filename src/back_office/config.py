@@ -155,7 +155,7 @@ def _lead(raw: dict[str, Any]) -> LeadConfig:
     name = _str(_section(raw, "lead"), "display_name", "lead").strip()
     if len(name) > MAX_LEAD_NAME_CHARS or not name.isprintable():
         raise ConfigError(
-            f"[lead] display_name must be printable text of at most {MAX_LEAD_NAME_CHARS} characters"
+            f"[lead] display_name must be printable text, at most {MAX_LEAD_NAME_CHARS} characters"
         )
     return LeadConfig(display_name=name)
 
