@@ -116,7 +116,8 @@ def _run_admin(args: argparse.Namespace) -> int:
                 print("\n".join(lines), flush=True)
                 server.serve_forever()
             except KeyboardInterrupt:
-                print("\nstopped", flush=True)
+                # The controlling terminal may already be gone after SIGHUP.
+                pass
     except (AdminUsageError, ConfigError, BindAddressError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_USAGE

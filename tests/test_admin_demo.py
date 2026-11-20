@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import select
 import signal
 import subprocess
 import sys
@@ -173,7 +174,7 @@ def test_the_demo_log_is_in_time_order_like_a_real_one(tmp_path: Path) -> None:
 def test_stopping_the_demo_with_a_signal_removes_its_temporary_folder(
     tmp_path: Path, stop_signal: signal.Signals
 ) -> None:
-    """A plain `kill`, a closed terminal or a supervisor stop must clean up like Ctrl-C."""
+    """Direct stop signals must clean up like Ctrl-C."""
     process = subprocess.Popen(
         [sys.executable, "-m", "back_office", "admin", "--demo", "--port", "0"],
         cwd=tmp_path,
@@ -196,3 +197,43 @@ def test_stopping_the_demo_with_a_signal_removes_its_temporary_folder(
 
     assert process.returncode == 0, errors
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.skipif(not hasattr(os, "openpty"), reason="requires a controlling pseudo-terminal")
+def test_closing_the_demo_terminal_cleans_up_and_exits_successfully(tmp_path: Path) -> None:
+    master, slave = os.openpty()
+    with os.fdopen(master, "rb", buffering=0) as terminal, os.fdopen(slave, "wb") as output:
+        # Acquire the slave as the child's controlling terminal before starting the CLI.
+        start = (
+            "import fcntl, os, sys, termios\n"
+            "os.setsid()\n"
+            "fcntl.ioctl(1, termios.TIOCSCTTY, 0)\n"
+            "os.execv(sys.executable, [sys.executable, *sys.argv[1:]])\n"
+        )
+        with subprocess.Popen(
+            [sys.executable, "-c", start, "-m", "back_office", "admin", "--demo", "--port", "0"],
+            cwd=tmp_path,
+            env={**os.environ, "TMPDIR": str(tmp_path)},
+            stdin=output,
+            stdout=output,
+            stderr=subprocess.PIPE,
+        ) as process:
+            output.close()
+            try:
+                startup = b""
+                while startup.count(b"\n") < 2:
+                    assert select.select([terminal], [], [], 10)[0], "demo startup timed out"
+                    chunk = terminal.read(4096)
+                    assert chunk, "demo exited before startup"
+                    startup += chunk
+                assert startup.startswith(b"admin page: http://127.0.0.1:")
+                (demo_root,) = tmp_path.glob("back-office-demo-*")
+                assert (demo_root / "state").is_dir()
+
+                terminal.close()
+                _, errors = process.communicate(timeout=10)
+            finally:
+                process.kill()
+
+    assert list(tmp_path.iterdir()) == []
+    assert process.returncode == 0, errors.decode()
