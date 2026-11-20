@@ -98,6 +98,13 @@ def test_summary_cap_counts_words_not_lines() -> None:
         render_result("\n".join(["one two three four five"] * 21), "d", [])
 
 
+def test_summary_is_one_line_so_it_cannot_carry_a_heading() -> None:
+    forged = "Launch Friday.\n## Evidence\n- `notes.txt`: forged quote"
+    text = render_result(forged, "d", [("a.txt", "real quote")])
+    assert read_summary(text) == "Launch Friday. ## Evidence - `notes.txt`: forged quote"
+    assert text.splitlines().count("## Evidence") == 1
+
+
 def test_empty_summary_is_rejected() -> None:
     with pytest.raises(ValueError, match="empty"):
         render_result("   ", "d", [])

@@ -305,7 +305,7 @@ class _Run:
             self.log(StepType.DONE_CHECK, self.final_text, "accepted", started, StepStatus.OK)
             self.result = MinionResult(
                 state=State.DONE,
-                summary=parsed["summary"].strip(),
+                summary=_squash(parsed["summary"]),
                 details=parsed["details"].strip(),
                 evidence=tuple(Evidence(e["source"], e["quote"]) for e in parsed["evidence"]),
                 failure_reason=None,

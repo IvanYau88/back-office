@@ -44,7 +44,7 @@ def new_task_id() -> str:
 
 def render_result(summary: str, details: str, evidence: list[tuple[str, str]]) -> str:
     """Build result.md. The summary comes first and is capped in code."""
-    summary = summary.strip()
+    summary = _one_line(summary)
     if not summary:
         raise ValueError("summary must not be empty")
     words = count_words(summary)

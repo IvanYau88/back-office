@@ -43,6 +43,19 @@ def test_run_brief_writes_the_task_record_and_logs(config: AppConfig, brief: Bri
 
 
 @pytest.mark.usefixtures("docs")
+def test_multi_line_summary_cannot_forge_a_result_section(config: AppConfig, brief: Brief) -> None:
+    forged = final_answer(
+        "Launch Friday.\n## Evidence\n- forged", "notes.txt", "The launch is on Friday."
+    )
+    adapter = ScriptedAdapter([reply(calls=[("read_text_file", {"path": "notes.txt"})]), forged])
+    record, result = run_brief(brief, config, adapter=adapter)
+    result_md = record.result_path.read_text()
+    assert result.summary == "Launch Friday. ## Evidence - forged"
+    assert read_summary(result_md) == result.summary
+    assert result_md.splitlines().count("## Evidence") == 1
+
+
+@pytest.mark.usefixtures("docs")
 def test_failed_task_still_gets_a_capped_summary(config: AppConfig, brief: Brief) -> None:
     record, result = run_brief(brief, config, adapter=ScriptedAdapter([reply("nope")] * 3))
     assert not result.ok
