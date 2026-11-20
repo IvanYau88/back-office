@@ -1,0 +1,5 @@
+# Canonical checks. CI (.github/workflows/ci.yml) runs the same commands as separate steps.
+# The integration test needs a local Ollama and a GPU, so the gate and CI skip it.
+commands:
+  lint: "uv run ruff check . && uv run ruff format --check . && uv run mypy"
+  test: "uv run pytest -m 'not integration'"
