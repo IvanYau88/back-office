@@ -26,7 +26,7 @@ from back_office.adapter import AdapterError, ChatResult, Message, ModelAdapter,
 from back_office.brief import Brief
 from back_office.config import Limits
 from back_office.logs import LogRecord, StepLogger, StepStatus, StepType, now_iso
-from back_office.tasks import MAX_SUMMARY_WORDS, count_words, truncate_words
+from back_office.tasks import MAX_SUMMARY_WORDS, count_words, one_line, truncate_words
 from back_office.tools.registry import ToolError, ToolRegistry
 
 AGENT = "minion"
@@ -47,6 +47,7 @@ TERMINAL_STATES = frozenset({State.DONE, State.FAILED})
 class FailureReason(StrEnum):
     MAX_STEPS = "max_steps"
     TOKEN_BUDGET = "token_budget"
+    CONTEXT_OVERFLOW = "context_overflow"
     INVALID_TOOL_CALLS = "invalid_tool_calls"
     REPEATED_CALL = "repeated_call"
     DONE_CHECK_FAILED = "done_check_failed"
@@ -220,6 +221,13 @@ class _Run:
             StepStatus.OK,
             duration_ms=reply.duration_ms,
         )
+        if reply.prompt_tokens >= self.adapter.num_ctx:
+            return self.fail(
+                FailureReason.CONTEXT_OVERFLOW,
+                f"the prompt used {reply.prompt_tokens} tokens, which fills the model context "
+                f"window of {self.adapter.num_ctx} tokens, so the model may no longer see the "
+                "brief or earlier tool results",
+            )
         if reply.tool_calls:
             self.pending_calls = reply.tool_calls
             return State.VALIDATE_CALLS
@@ -305,7 +313,7 @@ class _Run:
             self.log(StepType.DONE_CHECK, self.final_text, "accepted", started, StepStatus.OK)
             self.result = MinionResult(
                 state=State.DONE,
-                summary=_squash(parsed["summary"]),
+                summary=one_line(parsed["summary"]),
                 details=parsed["details"].strip(),
                 evidence=tuple(Evidence(e["source"], e["quote"]) for e in parsed["evidence"]),
                 failure_reason=None,
@@ -395,13 +403,13 @@ class _Run:
                 f"Evidence source {source!r} was not returned by any tool call. "
                 f"Sources you have seen: {sorted(self.observed)}."
             )
-        squashed = _squash(quote)
+        squashed = one_line(quote)
         if not squashed:
             return (
                 f"An evidence quote for {source!r} is blank. "
                 "Copy quotes exactly from the tool result."
             )
-        if squashed not in _squash(content):
+        if squashed not in one_line(content):
             return (
                 f"The quote {quote[:60]!r} does not appear verbatim in "
                 f"{source!r}. Copy quotes exactly from the tool result."
@@ -522,7 +530,3 @@ def _parse_json_object(text: str) -> dict[str, Any] | None:
     except json.JSONDecodeError:
         return None
     return value if isinstance(value, dict) else None
-
-
-def _squash(text: str) -> str:
-    return " ".join(text.split())

@@ -55,6 +55,9 @@ class ModelAdapter(Protocol):
     @property
     def model(self) -> str: ...
 
+    @property
+    def num_ctx(self) -> int: ...
+
     def chat(self, messages: Sequence[Message], tools: Sequence[ToolSpec]) -> ChatResult: ...
 
 
@@ -70,6 +73,10 @@ class OllamaAdapter:
     @property
     def model(self) -> str:
         return self._config.name
+
+    @property
+    def num_ctx(self) -> int:
+        return self._config.num_ctx
 
     def chat(self, messages: Sequence[Message], tools: Sequence[ToolSpec]) -> ChatResult:
         body: dict[str, Any] = {

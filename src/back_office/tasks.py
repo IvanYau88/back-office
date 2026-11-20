@@ -44,7 +44,7 @@ def new_task_id() -> str:
 
 def render_result(summary: str, details: str, evidence: list[tuple[str, str]]) -> str:
     """Build result.md. The summary comes first and is capped in code."""
-    summary = _one_line(summary)
+    summary = one_line(summary)
     if not summary:
         raise ValueError("summary must not be empty")
     words = count_words(summary)
@@ -53,7 +53,7 @@ def render_result(summary: str, details: str, evidence: list[tuple[str, str]]) -
     lines = [summary, "", "## Details", "", details.strip() or "(none)", "", "## Evidence", ""]
     if evidence:
         for source, quote in evidence:
-            lines.append(f"- `{source}`: {_one_line(quote)}")
+            lines.append(f"- `{source}`: {one_line(quote)}")
     else:
         lines.append("(none)")
     return "\n".join(lines) + "\n"
@@ -64,7 +64,7 @@ def read_summary(result_md: str) -> str:
     return result_md.split("\n## ", 1)[0].strip()
 
 
-def _one_line(text: str) -> str:
+def one_line(text: str) -> str:
     return " ".join(text.split())
 
 
