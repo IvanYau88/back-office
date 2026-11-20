@@ -101,7 +101,7 @@ def login(config: GmailConfig, account: str, env: Env) -> int:
         store.save_token(token)
         run.say(f"Signed in account '{account}' as {email}.")
         run.say(f"Sign-in saved to {store.token_path(account)} (owner-only, mode 0600).")
-        for line in _lifetime_lines(config.app_mode, token, env.clock()):
+        for line in _lifetime_lines(config.app_mode, token, token.issued_at):
             run.say(line)
     except KeyboardInterrupt:
         run.fail("Sign-in cancelled. Nothing was saved.", "cancelled")
@@ -115,13 +115,13 @@ def login(config: GmailConfig, account: str, env: Env) -> int:
     return EXIT_OK
 
 
-def status(config: GmailConfig, env: Env, account: str | None = None) -> int:
-    """Report every account (or just `account`): its address, scope, and sign-in age."""
+def status(config: GmailConfig, env: Env) -> int:
+    """Report every account: its address, scope, and sign-in age."""
     run = _Run("gmail-status", env)
     try:
         store = _store(config)
         store.check()
-        accounts = [check_label(account)] if account is not None else store.accounts()
+        accounts = store.accounts()
     except GmailAuthError as exc:
         run.fail(str(exc), type(exc).__name__)
         return EXIT_FAILED

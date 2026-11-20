@@ -31,6 +31,6 @@ max_return_bytes = 8192
 [gmail]
 secrets_dir = "secrets"
 client_file = "gmail-client.json"  # the Desktop app client JSON downloaded from Google Cloud
-app_mode = "testing"               # testing, production, or personal; see README
+app_mode = "testing"               # testing or production; see README
 login_timeout_s = 300.0
 request_timeout_s = 30.0

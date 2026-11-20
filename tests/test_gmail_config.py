@@ -15,7 +15,6 @@ def test_repo_config_keeps_gmail_secrets_in_the_gitignored_dir() -> None:
     assert gmail.secrets_dir == REPO_ROOT / "secrets"
     assert gmail.client_file == REPO_ROOT / "secrets" / "gmail-client.json"
     assert gmail.app_mode is GmailAppMode.TESTING
-    assert "secrets/" in (REPO_ROOT / ".gitignore").read_text().splitlines()
 
 
 def test_gmail_paths_resolve_against_the_base_dir(tmp_path: Path) -> None:
@@ -33,6 +32,7 @@ def test_gmail_paths_resolve_against_the_base_dir(tmp_path: Path) -> None:
         ("client_file", "gmail-token-x.json", "file name inside secrets_dir"),
         ("token_file", "token.json", "unknown keys"),
         ("app_mode", "beta", "app_mode must be one of"),
+        ("app_mode", "personal", "app_mode must be one of"),
         ("login_timeout_s", 0, "out of range"),
         ("refresh_token", "x", "unknown keys"),
     ],

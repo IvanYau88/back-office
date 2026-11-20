@@ -27,7 +27,6 @@ def build_parser() -> argparse.ArgumentParser:
         "--account", required=True, help="a short label you pick for the mailbox, e.g. personal"
     )
     gmail_status = commands.add_parser("gmail-status", help="show every Gmail sign-in")
-    gmail_status.add_argument("--account", help="show only this account")
     for command in (run, gmail_login, gmail_status):
         command.add_argument(
             "--config",
@@ -65,4 +64,4 @@ def _gmail(args: argparse.Namespace) -> int:
     env = gmail.Env(logger=JsonlLogger(config.paths.log_path))
     if args.command == "gmail-login":
         return gmail.login(config.gmail, args.account, env)
-    return gmail.status(config.gmail, env, args.account)
+    return gmail.status(config.gmail, env)

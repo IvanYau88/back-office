@@ -52,8 +52,7 @@ class GmailAppMode(StrEnum):
     """How the Google Cloud app is set up, which decides how long a sign-in lasts."""
 
     TESTING = "testing"  # External app in Testing status: sign-ins expire after 7 days
-    PRODUCTION = "production"  # External app In production
-    PERSONAL = "personal"  # Personal mode app
+    PRODUCTION = "production"  # In production or Personal mode: no fixed expiry
 
 
 @dataclass(frozen=True)

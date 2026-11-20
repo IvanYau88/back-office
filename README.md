@@ -158,7 +158,7 @@ If 7 days is too short, these are the options as Google documents them:
    The tradeoffs: only the one Google account that created the app can sign in, an existing External project cannot be switched to Personal, and a Personal project can never be switched to External later ([same page](https://support.google.com/cloud/answer/15549945)).
    That means Personal mode does not work for two Gmail accounts sharing one client file: the second address would be refused.
    You create it from the [Personal mode onboarding page](https://console.cloud.google.com/auth/overview/personal), choose Desktop app, and download the JSON ([Get started with the Google Auth Platform](https://support.google.com/cloud/answer/15544987)).
-   Set `app_mode = "personal"` in `[gmail]`.
+   Set `app_mode = "production"` in `[gmail]`, the same value as option 2, because neither has a fixed expiry.
 
 For two Gmail accounts, use option 1 or 2.
 `app_mode` only changes what `gmail-status` says about expiry; Google decides how long a sign-in really lasts.
@@ -237,8 +237,7 @@ Signing in one account never touches another account's token.
 ### Check the sign-ins
 
 ```
-uv run back-office gmail-status                  # every account
-uv run back-office gmail-status --account work   # just one
+uv run back-office gmail-status
 ```
 
 For each account this shows whether it is signed in, the address, the granted scope, when the sign-in happened, and, in Testing, when it expires, with a warning from 2 days before.

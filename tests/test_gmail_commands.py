@@ -1,6 +1,7 @@
 """gmail-login and gmail-status end to end, against a fake Google and a simulated browser."""
 
 import io
+import itertools
 import json
 import stat
 from dataclasses import replace
@@ -155,6 +156,21 @@ def test_signing_in_again_preselects_the_recorded_address(gmail: GmailConfig) ->
     assert browser.consent_query["login_hint"] == EMAIL
     assert f"sign in as {EMAIL}:" in browser.getvalue()
     assert json.loads(token_path(gmail).read_text())["issued_at"] == NOW.isoformat()
+
+
+def test_login_reports_the_full_seven_days_while_the_clock_keeps_running(
+    gmail: GmailConfig,
+) -> None:
+    write_client(gmail)
+    browser = BrowserTerminal()
+    env, _ = make_env(FakeGoogle(), browser)
+    ticks = itertools.count()
+    env.clock = lambda: NOW + timedelta(milliseconds=next(ticks))
+
+    assert commands.login(gmail, ACCOUNT, env) == EXIT_OK
+    browser.join()
+
+    assert "(in 7 days)" in browser.getvalue()
 
 
 def test_login_refuses_to_switch_a_label_to_another_mailbox(gmail: GmailConfig) -> None:
@@ -387,18 +403,6 @@ def test_status_lists_every_account_with_its_own_state(gmail: GmailConfig) -> No
     assert accounts == [ACCOUNT, "work", "work"]
 
 
-def test_status_for_one_account(gmail: GmailConfig) -> None:
-    write_client(gmail)
-    write_token(gmail)
-    write_token(gmail, account="work", email=WORK_EMAIL, refresh_token=WORK_REFRESH_TOKEN)
-    google = two_accounts(FakeGoogle())
-    env, _ = make_env(google)
-    assert commands.status(gmail, env, "work") == EXIT_OK
-    assert text(env.out).splitlines()[0] == f"work: signed in as {WORK_EMAIL}"
-    assert ACCOUNT not in text(env.out)
-    assert google.requests[0].form["refresh_token"] == WORK_REFRESH_TOKEN
-
-
 def test_status_refuses_a_token_that_opens_another_mailbox(gmail: GmailConfig) -> None:
     write_client(gmail)
     write_token(gmail)
@@ -460,9 +464,8 @@ def test_status_does_not_warn_early(gmail: GmailConfig) -> None:
     assert "warning" not in text(env.out)
 
 
-@pytest.mark.parametrize("mode", [GmailAppMode.PRODUCTION, GmailAppMode.PERSONAL])
-def test_status_has_no_seven_day_limit_outside_testing(tmp_path: Path, mode: GmailAppMode) -> None:
-    gmail = make_gmail_config(tmp_path, mode=mode)
+def test_status_has_no_seven_day_limit_outside_testing(tmp_path: Path) -> None:
+    gmail = make_gmail_config(tmp_path, mode=GmailAppMode.PRODUCTION)
     write_client(gmail)
     write_token(gmail, issued_at=NOW - timedelta(days=30))
     env, _ = make_env(FakeGoogle())
@@ -483,24 +486,6 @@ def test_status_when_no_account_is_signed_in(gmail: GmailConfig) -> None:
     )
     assert google.requests == []
     assert logger.records[-1].output["outcome"] == "not_signed_in"
-
-
-def test_status_for_an_account_that_never_signed_in(gmail: GmailConfig) -> None:
-    write_client(gmail)
-    env, logger = make_env(FakeGoogle())
-    assert commands.status(gmail, env, "work") == EXIT_FAILED
-    assert text(env.out).splitlines() == [
-        "work: not signed in",
-        "  Gmail account 'work': This account is not signed in yet. "
-        "Run `back-office gmail-login --account work` to sign in.",
-    ]
-    assert logger.records[-1].output == {"accounts": {"work": "TokenMissingError"}}
-
-
-def test_status_refuses_a_bad_account_label(gmail: GmailConfig) -> None:
-    env, _ = make_env(FakeGoogle())
-    assert commands.status(gmail, env, "../x") == EXIT_FAILED
-    assert "is not allowed" in text(env.err)
 
 
 @pytest.mark.parametrize(
