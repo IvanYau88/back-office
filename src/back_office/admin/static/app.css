@@ -303,10 +303,13 @@ h3 {
 
 .subagents {
   list-style: none;
-  margin: 0;
-  padding: 0;
+  margin: -2px; /* the padding leaves room for the focus ring inside the scroll area */
+  padding: 2px;
   display: grid;
   gap: 8px;
+  max-height: 300px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .subagent {
@@ -428,6 +431,11 @@ h3 {
 }
 
 .column-head {
+  position: sticky;
+  top: var(--topbar-h);
+  z-index: 1;
+  border-radius: var(--radius) var(--radius) 0 0;
+  background: var(--surface-2);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -481,6 +489,12 @@ h3 {
   text-align: center;
   font-size: 0.875rem;
   color: var(--muted);
+}
+
+.empty.box {
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
 }
 
 .more {
@@ -613,7 +627,7 @@ h3 {
 
 .log-row {
   display: grid;
-  grid-template-columns: 96px minmax(0, 150px) 52px 140px 84px minmax(0, 1fr);
+  grid-template-columns: 124px minmax(0, 200px) 48px 124px 104px minmax(0, 1fr);
   gap: 4px 14px;
   align-items: center;
   padding: 8px 14px;
@@ -623,6 +637,10 @@ h3 {
 
 .log-row:last-child {
   border-bottom: 0;
+}
+
+.log-row .chip {
+  justify-self: start;
 }
 
 .log-row.head {
@@ -985,7 +1003,7 @@ details.raw pre {
   }
 
   .log-row {
-    grid-template-columns: 96px minmax(0, 1fr) 52px 120px 84px;
+    grid-template-columns: 124px minmax(0, 1fr) 48px 124px 104px;
   }
 
   .log-row .gist {
@@ -1004,12 +1022,36 @@ details.raw pre {
   }
 
   .log-row {
-    grid-template-columns: minmax(0, 1fr) 52px 84px;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      "time time status"
+      "task step type"
+      "gist gist gist";
   }
 
-  .log-row .time,
+  .log-row .time {
+    grid-area: time;
+  }
+
+  .log-row .task {
+    grid-area: task;
+  }
+
+  .log-row .step {
+    grid-area: step;
+  }
+
   .log-row .type {
-    grid-column: auto;
+    grid-area: type;
+  }
+
+  .log-row > .chip {
+    grid-area: status;
+    justify-self: end;
+  }
+
+  .log-row .gist {
+    grid-area: gist;
   }
 
   .log-row.head {

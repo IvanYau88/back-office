@@ -121,7 +121,8 @@ def _input_preview(record: LogRecord) -> str:
     if record.step_type is StepType.MODEL_CALL and isinstance(payload, dict):
         messages = payload.get("messages")
         if isinstance(messages, list) and messages:
-            return f"{len(messages)} messages in context. The last one:\n{_preview(messages[-1])}"
+            count = f"{len(messages)} message{'' if len(messages) == 1 else 's'}"
+            return f"{count} in context. The last one:\n{_preview(messages[-1])}"
     return _preview(payload)
 
 

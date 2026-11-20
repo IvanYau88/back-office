@@ -372,3 +372,25 @@ def test_deciding_runs_no_action_and_changes_no_task_record(world: World) -> Non
     world.service.decide(task, Choice.APPROVE, task)
     assert {p.name: p.read_bytes() for p in folder.iterdir()} == before
     assert world.log_path.read_bytes() == log_before
+
+
+def test_a_model_call_shows_the_context_size_and_only_the_last_message(world: World) -> None:
+    task = "20260101-100000-aaaaaaaa"
+    world.add_task(task, steps=False)
+    world.add_step(
+        task,
+        step_type=StepType.MODEL_CALL,
+        input={"messages": [{"role": "user", "content": "first"}]},
+        output={"content": "ok"},
+    )
+    world.add_step(
+        task,
+        step_type=StepType.MODEL_CALL,
+        input={"messages": [{"role": "user", "content": "a"}, {"role": "tool", "content": "b"}]},
+        output={"content": "ok"},
+    )
+    one, two = world.service.task_detail(task)["timeline"]
+    assert one["input"].startswith("1 message in context.")
+    assert two["input"].startswith("2 messages in context.")
+    assert '"content": "b"' in two["input"]
+    assert '"content": "a"' not in two["input"]

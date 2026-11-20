@@ -19,7 +19,14 @@ This file is the project's committed home for project-intrinsic agent knowledge:
 - Never write the em dash character in any text.
   Markdown has one sentence per line.
 - Log record shape lives only in `logs.py` (`LogRecord`).
-  The later admin page reads it from there.
+  The admin page reads it from there.
+- New code uses the names "lead" and "subagent".
+  The lead's display name comes from `[lead] display_name` in `back-office.toml`, never from code.
+- `src/back_office/admin/` is the local admin page.
+  It must never import the adapter, runner, or minion (`tests/test_admin_isolation.py`), and it binds to 127.0.0.1 only.
+  Only `admin/decisions.py` touches the append-only decisions file.
+  The page shows record, log, and model text with `textContent` only, so never use `innerHTML` in `admin/static/`.
+  Demo data (`back-office admin --demo`) lives in a temporary folder, never in the real `state/`, `logs/`, or `data/`.
 
 ## Maintaining this file
 

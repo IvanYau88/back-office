@@ -25,6 +25,13 @@ const STEP_TYPE_LABEL = {
   terminal: "Finished",
 };
 
+const EMPTY_COLUMN = {
+  working: "No task is running.",
+  needs_you: "Nothing needs you right now.",
+  done: "No task has finished yet.",
+  failed: "No task has failed.",
+};
+
 const app = {
   view: "board",
   openId: null,
@@ -75,10 +82,14 @@ function ago(iso) {
   return `${Math.floor(s / 86400)}d ago`;
 }
 
-function clock(iso) {
+/** The time of day, with the date too when it is not today. */
+function stamp(iso) {
   const ms = parseDate(iso);
   if (ms === null) return "unknown time";
-  return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  const when = new Date(ms);
+  const time = when.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+  if (when.toDateString() === new Date().toDateString()) return time;
+  return `${when.toLocaleDateString([], { month: "short", day: "numeric" })} ${time}`;
 }
 
 function absolute(iso) {
@@ -205,13 +216,18 @@ function render() {
   tick();
 }
 
-/** Re-render `parent`'s content but keep keyboard focus on the same control. */
+/** Re-render `root`'s content but keep keyboard focus, scroll positions and open sections. */
 function keepFocus(root, build) {
   const active = document.activeElement;
   const key = active && root.contains(active) ? active.dataset.key : null;
-  const scrollTop = root.scrollTop;
+  const body = root.querySelector(".panel-body");
+  const scrolls = [root.scrollTop, body ? body.scrollTop : 0];
+  const open = new Set([...root.querySelectorAll("details[open]")].map((el) => el.dataset.key));
   build();
-  root.scrollTop = scrollTop;
+  root.scrollTop = scrolls[0];
+  const freshBody = root.querySelector(".panel-body");
+  if (freshBody) freshBody.scrollTop = scrolls[1];
+  for (const el of root.querySelectorAll("details")) el.open = open.has(el.dataset.key);
   if (key) {
     const again = [...root.querySelectorAll("[data-key]")].find((el) => el.dataset.key === key);
     if (again) again.focus({ preventScroll: true });
@@ -300,8 +316,8 @@ function subagentsSection(overview) {
     { class: "section", "aria-labelledby": "subagents-title" },
     h("div", { class: "section-head" }, h("h2", { id: "subagents-title" }, "Live subagents"), h("span", { class: "muted" }, `${list.length} running`)),
     list.length
-      ? h("ul", { class: "subagents" }, list.map((s) => h("li", null, subagentRow(s))))
-      : h("p", { class: "empty banner" }, "No subagent is running right now.")
+      ? h("ul", { class: "subagents", tabindex: "0", "aria-label": "Running subagents" }, list.map((s) => h("li", null, subagentRow(s))))
+      : h("p", { class: "empty box" }, "No subagent is running right now.")
   );
 }
 
@@ -331,7 +347,7 @@ function subagentRow(s) {
 }
 
 function columnView(column) {
-  const empty = `Nothing is ${column.key === "needs_you" ? "waiting for you" : column.label.toLowerCase()}.`;
+  const empty = EMPTY_COLUMN[column.key] || "Nothing here.";
   return h(
     "section",
     { class: "column", "aria-labelledby": `col-${column.key}` },
@@ -375,8 +391,8 @@ function logsView() {
   const logs = app.logs;
   if (!logs) return [...out, h("p", { class: "muted" }, "Loading...")];
   if (logs.unreadable_total)
-    out.push(h("p", { class: "banner", role: "status" }, `${logs.unreadable_total} unreadable ${logs.unreadable_total === 1 ? "line" : "lines"} in the log are shown as unreadable.`));
-  if (!logs.entries.length) return [...out, h("p", { class: "empty banner" }, "The step log is empty.")];
+    out.push(h("p", { class: "banner", role: "status" }, `${logs.unreadable_total} unreadable ${logs.unreadable_total === 1 ? "line is" : "lines are"} marked Unreadable below. The other lines are not affected.`));
+  if (!logs.entries.length) return [...out, h("p", { class: "empty box" }, "The step log is empty.")];
   out.push(
     h(
       "ul",
@@ -400,14 +416,14 @@ function logsView() {
 function logRow(entry) {
   const bad = entry.problem !== null;
   const task = entry.task_id
-    ? h("button", { class: "link mono", type: "button", "data-key": `log-${entry.line_no}`, title: entry.task_id, onclick: (e) => openTask(entry.task_id, e.currentTarget) }, entry.task_id)
-    : h("span", { class: "muted" }, `line ${entry.line_no}`);
+    ? h("button", { class: "link mono task", type: "button", "data-key": `log-${entry.line_no}`, title: entry.task_id, onclick: (e) => openTask(entry.task_id, e.currentTarget) }, entry.task_id)
+    : h("span", { class: "muted task" }, "task unknown");
   return h(
     "li",
     { class: bad ? "log-row bad" : "log-row" },
-    h("span", { class: "time mono", title: absolute(entry.timestamp) }, bad ? `line ${entry.line_no}` : clock(entry.timestamp)),
+    h("span", { class: "time mono", title: absolute(entry.timestamp) }, bad ? `line ${entry.line_no}` : stamp(entry.timestamp)),
     task,
-    h("span", { class: "mono" }, bad ? "" : String(entry.step)),
+    h("span", { class: "mono step" }, bad ? "" : String(entry.step)),
     h("span", { class: "type" }, bad ? "" : STEP_TYPE_LABEL[entry.step_type] || entry.step_type),
     bad ? chip("unreadable", "Unreadable") : chip(entry.status),
     h("span", { class: "gist mono", title: bad ? entry.problem : null }, bad ? `${entry.problem}: ${entry.gist}` : entry.gist)
@@ -547,7 +563,7 @@ function timelineStep(step) {
       { class: "step-head" },
       h("span", { class: "step-type" }, `${step.step}. ${STEP_TYPE_LABEL[step.step_type] || step.step_type}`),
       chip(step.status),
-      h("span", { class: "step-time", title: absolute(step.timestamp) }, `${clock(step.timestamp)} - ${duration(step.duration_ms)}`)
+      h("span", { class: "step-time", title: absolute(step.timestamp) }, `${stamp(step.timestamp)} - ${duration(step.duration_ms)}`)
     ),
     step.gist ? h("p", { class: "step-gist mono" }, step.gist) : null,
     rawBlock("Input and output", [["Input", step.input], ["Output", step.output]], `step-${step.line_no}`)
@@ -622,7 +638,9 @@ function tick() {
 
 function onHashChange() {
   app.lastClosed = app.openId;
+  const before = app.view;
   readRoute();
+  if (app.view !== before) window.scrollTo(0, 0);
   app.mainView = null;
   app.panelNeedsRender = true;
   refresh();

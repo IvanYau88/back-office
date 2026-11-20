@@ -197,13 +197,15 @@ def build_demo(directory: Path, *, now: datetime | None = None) -> DemoPaths:
     paths.state_dir.mkdir(parents=True)
     logger = JsonlLogger(paths.log_path)
     store = DecisionStore(paths.decisions_path)
+    records: list[LogRecord] = []
     for task in TASKS:
         task_id = f"{now - timedelta(seconds=task.started_ago_s):%Y%m%d-%H%M%S}-{task.suffix}"
         _write_task(paths.state_dir / task_id, task_id, task, now)
-        for record in _records(task_id, task, now):
-            logger.write(record)
+        records.extend(_records(task_id, task, now))
         if task.decision is not None:
             store.record(task_id, task_id, task.decision)
+    for record in sorted(records, key=lambda r: r.timestamp):  # a real log is in time order
+        logger.write(record)
     _write_damaged(paths, now)
     return paths
 

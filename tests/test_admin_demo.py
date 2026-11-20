@@ -149,3 +149,14 @@ def test_a_real_session_reads_the_configured_folders_and_records_next_to_the_con
         assert server.service.overview()["demo"] is False
         assert str(tmp_path / "data" / "decisions.jsonl") in "\n".join(lines)
     assert not (tmp_path / "data").exists()  # nothing is written until a decision is made
+
+
+def test_the_demo_log_is_in_time_order_like_a_real_one(tmp_path: Path) -> None:
+    paths = build_demo(tmp_path)
+    stamps = []
+    for line in paths.log_path.read_text().splitlines():
+        try:
+            stamps.append(LogRecord.from_json(line).timestamp)
+        except ValueError, KeyError:
+            continue
+    assert stamps == sorted(stamps)

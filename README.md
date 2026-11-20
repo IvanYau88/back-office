@@ -121,6 +121,83 @@ Each task gets a unique id and its own folder:
 `data/` is for persistent memory between sessions: `backlog.md`, `learnings.md`, and `HANDOFF.md`.
 `state/`, `data/`, `logs/`, and `.env` are all gitignored.
 
+## Admin page
+
+A local web page for watching the work and recording decisions.
+It never calls Ollama and never uses the GPU, so it is safe to open while a model run is going.
+The admin code has no import path to the model adapter, and a test proves it.
+
+Start it:
+
+```
+uv run back-office admin
+```
+
+Then open http://127.0.0.1:8765/.
+Use `--port` to pick another port.
+The page binds to 127.0.0.1 only, and the code refuses any other bind address.
+It has no login, so it must never be reachable from the network.
+
+What it shows:
+
+- A left rail with Chats, Board, and Logs, and a count of the items that need you.
+- The Board has four columns: Working, Needs you, Done, and Failed.
+  Each card shows the title, task id, which subagent produced it, and a one-line summary.
+- A live subagents panel lists each running subagent with its step out of the maximum steps and its latest tool call.
+- Click a card to open the detail panel with the evidence quotes and a step-by-step timeline from `logs/steps.jsonl`.
+- Logs lists the newest steps across all tasks.
+- Chats is an empty placeholder.
+  The chat pane arrives with the lead stage.
+- The header shows the lead's display name, set in `back-office.toml` under `[lead]` as `display_name`.
+  It is a display name only.
+  The role stays "lead" in code and logs.
+
+The page polls every 2 seconds.
+A task folder, log line, or decision line that cannot be read is shown as unreadable, and the rest of the page keeps working.
+Nothing in stage 1 produces the `needs_you` status yet.
+It is defined in `tasks.py` beside the other statuses and arrives with the later triage stage.
+
+![The board in demo mode](docs/admin-board.png)
+
+![The detail panel with evidence and a timeline](docs/admin-detail.png)
+
+![The logs view](docs/admin-logs.png)
+
+![The board at phone width](docs/admin-board-narrow.png)
+
+### Approve and Reject
+
+Approve and Reject appear on "Needs you" cards.
+They only record your decision with a timestamp.
+No action runs.
+
+Each decision is one JSON line in `data/decisions.jsonl` next to the config file, with the task id, the request id, your choice, and a UTC timestamp.
+`data/` is gitignored.
+Use `--decisions PATH` to keep the file somewhere else.
+The file is only ever opened for appending, and the code has no way to edit or delete a line.
+A second decision on the same task is refused with a message.
+The request id is read from the step log records, so the page keeps working when a request id and a task id are no longer the same.
+
+State-changing requests accept only POST from the page's own origin.
+The server checks the Host and Origin headers, so another site open in your browser cannot record a decision.
+
+### Untrusted content
+
+Everything from email, files, and model output is shown as text, never as HTML.
+The page builds its elements with `textContent`, the JSON it receives has `<`, `>`, and `&` escaped, and a strict Content-Security-Policy allows scripts and styles only from the page itself.
+No asset is fetched from the network.
+
+### Demo mode
+
+```
+uv run back-office admin --demo
+```
+
+Demo mode shows made-up tasks in all four columns, two running subagents, and a few damaged records.
+The data is built in a temporary folder that is removed when the page stops.
+It is never written into the real `state/`, `logs/`, or `data/` folders, and decisions made in demo mode stay in that temporary folder.
+`--demo` cannot be combined with `--config` or `--decisions`.
+
 ## Run the tests
 
 ```
@@ -150,8 +227,10 @@ src/back_office/
   tasks.py                  state/<id>/ records and the 100 word cap
   logs.py                   the one definition of a log record
   cli.py                    the back-office command
+  admin/                    the admin page: server, read-only views, decisions, demo data, static files
   tools/registry.py         tool registry, read-only enforcement
   tools/read_text_file.py   the one tool
+docs/                       admin page screenshots
 tests/                      offline unit tests
 tests/integration/          the real Ollama tests
 examples/                   a sample brief and files to read
@@ -159,4 +238,4 @@ examples/                   a sample brief and files to read
 
 ## Later stages
 
-These are not built yet: morning email triage, the admin page, the Marshal with dispatch and parallel minions, the watcher and watchdog, the project status workflow, scheduling, and model evals.
+These are not built yet: morning email triage, the admin chat pane (part 2 of the admin page), the Marshal with dispatch and parallel minions, the watcher and watchdog, the project status workflow, scheduling, and model evals.
