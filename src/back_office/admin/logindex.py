@@ -9,6 +9,7 @@ from the file by offset when a task's timeline is opened. A line that cannot be 
 import json
 import math
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -130,6 +131,7 @@ class LogIndex:
     def _reset(self) -> None:
         self._entries: list[Entry] = []
         self._by_task: dict[str, list[int]] = {}
+        self._by_request: dict[str, list[int]] = {}
         self._unreadable = 0
         self._offset = 0
         self._line_no = 0
@@ -190,12 +192,34 @@ class LogIndex:
             )
         if task_id is not None:
             self._by_task.setdefault(task_id, []).append(len(self._entries))
+        if record is not None and record.request_id:
+            self._by_request.setdefault(record.request_id, []).append(len(self._entries))
         self._entries.append(entry)
 
     def for_task(self, task_id: str) -> list[Entry]:
         with self._lock:
             self._refresh()
             return [self._entries[i] for i in self._by_task.get(task_id, [])]
+
+    def for_request(self, request_id: str) -> list[Entry]:
+        """Every readable entry logged under `request_id`, in file order."""
+        with self._lock:
+            self._refresh()
+            return [self._entries[i] for i in self._by_request.get(request_id, [])]
+
+    def latest_request(self, has_task: Callable[[str], bool]) -> str | None:
+        """The request id of the newest readable entry whose task passes `has_task`."""
+        with self._lock:
+            self._refresh()
+            newest = reversed(self._entries)
+            return next(
+                (
+                    e.request_id
+                    for e in newest
+                    if e.readable and e.request_id and e.task_id and has_task(e.task_id)
+                ),
+                None,
+            )
 
     def latest(self, limit: int) -> list[Entry]:
         """The newest `limit` entries across all tasks, newest first."""

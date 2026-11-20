@@ -36,7 +36,7 @@ def test_a_second_decision_on_the_same_task_is_refused_and_changes_nothing(
     store.record("t1", "t1", Choice.APPROVE)
     before = store.path.read_bytes()
     for choice in Choice:
-        with pytest.raises(AlreadyDecidedError, match="already approved"):
+        with pytest.raises(AlreadyDecidedError, match="already allowed"):
             store.record("t1", "t1", choice)
     assert store.path.read_bytes() == before
 

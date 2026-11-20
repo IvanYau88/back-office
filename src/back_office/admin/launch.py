@@ -14,7 +14,7 @@ from types import FrameType
 from typing import Any
 
 from back_office.admin.decisions import DecisionStore
-from back_office.admin.demo import DEMO_LEAD_NAME, DEMO_MAX_STEPS, build_demo
+from back_office.admin.demo import DEMO_LEAD_NAME, DEMO_LIMITS, DEMO_MODEL, build_demo
 from back_office.admin.server import DEFAULT_PORT, AdminServer, BindAddressError
 from back_office.admin.service import AdminService
 from back_office.config import ConfigError, load_config
@@ -61,9 +61,11 @@ def admin_server(args: argparse.Namespace) -> Iterator[tuple[AdminServer, list[s
             service = AdminService(
                 state_dir=paths.state_dir,
                 log_path=paths.log_path,
-                max_steps=DEMO_MAX_STEPS,
+                limits=DEMO_LIMITS,
                 decisions=DecisionStore(paths.decisions_path),
                 lead_name=DEMO_LEAD_NAME,
+                subagent_model=DEMO_MODEL,
+                chat_path=paths.chat_path,
                 demo=True,
             )
             notes = ["demo mode: sample data in a temporary folder, removed on exit"]
@@ -75,9 +77,12 @@ def admin_server(args: argparse.Namespace) -> Iterator[tuple[AdminServer, list[s
     service = AdminService(
         state_dir=config.paths.state_dir,
         log_path=config.paths.log_path,
-        max_steps=config.limits.max_steps,
+        limits=config.limits,
         decisions=DecisionStore(decisions),
         lead_name=config.lead.display_name,
+        subagent_model=config.model.name,
+        lead_model=None,  # the config has no lead model until the lead stage adds one
+        chat_path=None,  # the lead does not exist yet, so there is no conversation to read
     )
     yield from _serve(service, args.port, [f"decisions are recorded in {decisions}"])
 

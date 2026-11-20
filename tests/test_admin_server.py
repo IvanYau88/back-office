@@ -163,7 +163,7 @@ def test_a_second_decision_gets_a_409_with_a_clear_message_and_writes_nothing(
         before = world.decisions_path.read_bytes()
         again = _decide(client, {"choice": "reject", "request_id": NEEDS_YOU})
         assert again.status == 409
-        assert "already approved" in again.json()["error"]
+        assert "already allowed" in again.json()["error"]
     assert world.decisions_path.read_bytes() == before
 
 

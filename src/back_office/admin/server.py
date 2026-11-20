@@ -12,7 +12,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from back_office.admin.decisions import Choice
 from back_office.admin.service import (
@@ -54,6 +54,7 @@ CONTENT_TYPES = {
 }
 _DECISION_PATH = re.compile(r"^/api/tasks/(?P<task_id>[^/]+)/decision$")
 _TASK_PATH = re.compile(r"^/api/tasks/(?P<task_id>[^/]+)$")
+_SUBAGENT_PATH = re.compile(r"^/api/subagents/(?P<name>[^/]+)$")
 
 
 class BindAddressError(ValueError):
@@ -193,6 +194,13 @@ class AdminHandler(BaseHTTPRequestHandler):
             self._json(service.task_detail(match["task_id"]))
         elif path == "/api/logs":
             self._json(service.logs())
+        elif path == "/api/chat":
+            self._json(service.chat())
+        elif path == "/api/activity":
+            self._json(service.activity())
+        elif match := _SUBAGENT_PATH.match(path):
+            # The name is only compared with names in the task records, never used as a path.
+            self._json(service.subagent(unquote(match["name"])))
         elif path == "/":
             self._static("index.html")
         elif path.startswith("/static/"):
@@ -223,7 +231,8 @@ class AdminHandler(BaseHTTPRequestHandler):
         except KeyError, ValueError, TypeError:
             self._error(
                 HTTPStatus.BAD_REQUEST,
-                'send {"choice": "approve" or "reject", "request_id": "<the request id>"}',
+                'send {"choice": "approve" (Allow) or "reject" (Deny), '
+                '"request_id": "<the request id>"}',
             )
             return
         try:

@@ -26,7 +26,10 @@ This file is the project's committed home for project-intrinsic agent knowledge:
 - The [admin page](README.md#admin-page) must never import the adapter, runner, or minion (`tests/test_admin_isolation.py`).
   Only `admin/decisions.py` touches the append-only decisions file.
   The page shows record, log, and model text with `textContent` only, so never use `innerHTML` in `admin/static/`.
-  See `tests/test_admin_browser.py` for the browser regression test.
+  See `tests/test_admin_browser.py` for the browser regression test, which also checks phone width and 44px targets.
+- A task's `meta.json` keeps its brief, who wrote it, and its allowed tools with their read-only flags, written at creation (`tasks.py` `brief_fields`).
+  The admin page reads tool access from there because it may not import the registry.
+  The lead chat is a shell: only demo mode has a chat file (`admin/chat.py`).
 
 ## Maintaining this file
 

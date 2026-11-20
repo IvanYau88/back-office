@@ -1,4 +1,4 @@
-"""The captain's Approve and Reject decisions: an append-only JSON Lines file.
+"""The captain's Allow and Deny decisions: an append-only JSON Lines file.
 
 One line per decision: task id, request id, choice, and a timestamp. This module is the only
 code that touches the file. It opens the file for appending and offers no way to update or delete
@@ -16,6 +16,8 @@ from back_office.logs import now_iso
 
 
 class Choice(StrEnum):
+    """The stored values. The page labels them Allow and Deny."""
+
     APPROVE = "approve"
     REJECT = "reject"
 
@@ -50,7 +52,7 @@ class AlreadyDecidedError(Exception):
     """The task already has a decision. Decisions are final."""
 
     def __init__(self, decision: Decision) -> None:
-        past = "approved" if decision.choice is Choice.APPROVE else "rejected"
+        past = "allowed" if decision.choice is Choice.APPROVE else "denied"
         super().__init__(f"task {decision.task_id} was already {past} at {decision.timestamp}")
         self.decision = decision
 
