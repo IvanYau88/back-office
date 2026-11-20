@@ -956,7 +956,6 @@ body[data-view="subagents"] .main > .banner.error {
   max-width: 560px;
   padding: 14px 16px 6px;
   border: 1px solid var(--needs-line);
-  border-left: 4px solid var(--needs);
   border-radius: var(--radius-card);
   background: var(--surface);
   color: var(--body);
@@ -964,12 +963,11 @@ body[data-view="subagents"] .main > .banner.error {
 
 .approval.decided {
   border-color: var(--line);
-  border-left-color: var(--line-strong);
 }
 
 .approval.broken {
   padding-bottom: 14px;
-  border-left-color: var(--failed);
+  border-color: var(--failed-line);
 }
 
 .approval-head {
@@ -1407,8 +1405,9 @@ body[data-view="subagents"] .main > .banner.error {
 
 .evidence-quote {
   margin: 10px 0 0;
-  padding: 2px 0 2px 12px;
-  border-left: 3px solid var(--line-strong);
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--inset);
   color: var(--body);
 }
 
@@ -1848,8 +1847,7 @@ body.panel-open.has-side .shell {
 
 .evidence li {
   padding: 10px 14px;
-  border-left: 3px solid var(--line-strong);
-  border-radius: 0 var(--radius-card) var(--radius-card) 0;
+  border-radius: var(--radius-card);
   background: var(--inset);
 }
 
