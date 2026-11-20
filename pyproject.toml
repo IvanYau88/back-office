@@ -18,6 +18,7 @@ back-office = "back_office.cli:main"
 [dependency-groups]
 dev = [
     "mypy==2.4.1",
+    "playwright==1.65.2",
     "pytest==9.2.0",
     "ruff==0.17.6",
     "types-jsonschema==4.26.0.20261006",
@@ -31,6 +32,7 @@ testpaths = ["tests"]
 addopts = "-ra --strict-markers --strict-config"
 markers = [
     "integration: calls the real local Ollama; skipped when Ollama is unreachable",
+    "browser: drives the admin page in a real headless Chromium; never calls Ollama",
 ]
 
 [tool.ruff]

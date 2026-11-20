@@ -173,7 +173,6 @@ No action runs.
 
 Each decision is one JSON line in `data/decisions.jsonl` next to the config file, with the task id, the request id, your choice, and a UTC timestamp.
 `data/` is gitignored.
-Use `--decisions PATH` to keep the file somewhere else.
 The file is only ever opened for appending, and the code has no way to edit or delete a line.
 A second decision on the same task is refused with a message.
 The request id is read from the step log records, so the page keeps working when a request id and a task id are no longer the same.
@@ -196,14 +195,17 @@ uv run back-office admin --demo
 Demo mode shows made-up tasks in all four columns, two running subagents, and a few damaged records.
 The data is built in a temporary folder that is removed when the page stops.
 It is never written into the real `state/`, `logs/`, or `data/` folders, and decisions made in demo mode stay in that temporary folder.
-`--demo` cannot be combined with `--config` or `--decisions`.
+`--demo` cannot be combined with `--config`.
 
 ## Run the tests
 
 ```
+uv run playwright install --only-shell chromium   # once, for the browser test
 uv run pytest                          # everything
-uv run pytest -m "not integration"     # offline unit tests only
+uv run pytest -m "not integration"     # everything that needs no Ollama
+uv run pytest -m "not integration and not browser"   # offline unit tests only
 uv run pytest -m integration -s        # only the real Ollama tests
+uv run pytest -m browser               # only the real browser test
 uv run ruff check . && uv run ruff format --check . && uv run mypy
 ```
 
@@ -211,6 +213,9 @@ Unit tests use a fake model adapter and need no network.
 The integration tests in `tests/integration/` call the real local Ollama with the configured model.
 They skip themselves when Ollama is unreachable or the model is not installed.
 They use the GPU, so do not run them while another large model is loaded.
+The browser test in `tests/test_admin_browser.py` opens the admin page in headless Chromium against the demo data.
+It checks that hostile text is shown as text, that nothing is injected or run, and that no request leaves the page.
+It never calls Ollama and does not use the GPU.
 CI runs lint, format check, types, and the unit tests.
 
 ## Layout

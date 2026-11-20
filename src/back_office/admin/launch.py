@@ -39,12 +39,6 @@ def add_admin_parser(commands: Any) -> None:
         help="path to the config file (default: ./back-office.toml)",
     )
     admin.add_argument(
-        "--decisions",
-        type=Path,
-        default=None,
-        help="decisions file (default: data/decisions.jsonl next to the config file)",
-    )
-    admin.add_argument(
         "--port", type=int, default=DEFAULT_PORT, help=f"port (default: {DEFAULT_PORT})"
     )
     admin.add_argument(
@@ -58,8 +52,8 @@ def add_admin_parser(commands: Any) -> None:
 def admin_server(args: argparse.Namespace) -> Iterator[tuple[AdminServer, list[str]]]:
     """A bound server and the lines to tell the user. Demo files are removed on exit."""
     if args.demo:
-        if args.config is not None or args.decisions is not None:
-            raise AdminUsageError("--demo cannot be combined with --config or --decisions")
+        if args.config is not None:
+            raise AdminUsageError("--demo cannot be combined with --config")
         with tempfile.TemporaryDirectory(prefix="back-office-demo-") as folder:
             paths = build_demo(Path(folder))
             service = AdminService(
@@ -75,7 +69,7 @@ def admin_server(args: argparse.Namespace) -> Iterator[tuple[AdminServer, list[s
         return
     config_path = args.config or DEFAULT_CONFIG
     config = load_config(config_path)
-    decisions = args.decisions or config_path.resolve().parent / DECISIONS_FILE
+    decisions = config_path.resolve().parent / DECISIONS_FILE
     service = AdminService(
         state_dir=config.paths.state_dir,
         log_path=config.paths.log_path,

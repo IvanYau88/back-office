@@ -1,6 +1,5 @@
 """The admin page must have no import path to the Ollama adapter, so it can never call a model."""
 
-import ast
 import subprocess
 import sys
 from pathlib import Path
@@ -17,6 +16,7 @@ FORBIDDEN = {
     "back_office.cli",
     "back_office.tools",
 }
+HTTP_CLIENTS = {"ollama", "httpx", "requests"}
 ADMIN_MODULES = sorted(p.stem for p in ADMIN_DIR.glob("*.py") if p.stem != "__init__")
 
 
@@ -43,24 +43,9 @@ def test_the_check_can_see_the_adapter_when_it_is_imported() -> None:
 def test_importing_an_admin_module_never_loads_the_adapter(module: str) -> None:
     loaded = loaded_after_importing(f"back_office.admin.{module}")
     assert not loaded & FORBIDDEN, sorted(loaded & FORBIDDEN)
-    assert "ollama" not in loaded
+    assert not loaded & HTTP_CLIENTS, sorted(loaded & HTTP_CLIENTS)
 
 
 def test_the_launch_command_module_loads_no_model_code() -> None:
     loaded = loaded_after_importing("back_office.admin.launch")
     assert not {m for m in loaded if m.startswith(tuple(FORBIDDEN))}
-
-
-@pytest.mark.parametrize("module", ADMIN_MODULES)
-def test_no_admin_source_file_names_the_adapter(module: str) -> None:
-    tree = ast.parse((ADMIN_DIR / f"{module}.py").read_text(encoding="utf-8"))
-    imported: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            imported.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom):
-            base = node.module or ""
-            imported.add(base)
-            imported.update(f"{base}.{alias.name}" for alias in node.names)
-    assert not {name for name in imported if name.startswith(tuple(FORBIDDEN))}
-    assert not {name for name in imported if name.split(".")[0] in {"ollama", "httpx", "requests"}}

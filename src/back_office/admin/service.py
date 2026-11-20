@@ -25,6 +25,7 @@ COLUMNS: tuple[tuple[str, str, TaskStatus], ...] = (
 )
 
 CARDS_PER_COLUMN = 100
+LOG_ROWS = 200
 SUMMARY_CHARS = 240
 MAX_FILE_BYTES = 1_048_576
 MAX_TIMELINE_STEPS = 500
@@ -51,7 +52,6 @@ class Meta:
     status: TaskStatus
     created_at: str
     finished_at: str | None
-    steps: int
     failure_reason: str | None
 
 
@@ -70,20 +70,17 @@ def parse_meta(raw: Any) -> Meta:
     text_fields = {key: raw.get(key) for key in ("title", "agent", "created_at")}
     if any(value is not None and not isinstance(value, str) for value in text_fields.values()):
         raise UnreadableError("meta.json has a field of the wrong type")
-    finished_at, reason, steps = raw.get("finished_at"), raw.get("failure_reason"), raw.get("steps")
+    finished_at, reason = raw.get("finished_at"), raw.get("failure_reason")
     if finished_at is not None and not isinstance(finished_at, str):
         raise UnreadableError("finished_at is not text")
     if reason is not None and not isinstance(reason, str):
         raise UnreadableError("failure_reason is not text")
-    if isinstance(steps, bool) or not isinstance(steps, int | type(None)):
-        raise UnreadableError("steps is not an integer")
     return Meta(
         title=make_title(text_fields["title"] or "") or "Untitled task",
         agent=text_fields["agent"] or "unknown",
         status=status,
         created_at=text_fields["created_at"] or "",
         finished_at=finished_at,
-        steps=steps or 0,
         failure_reason=reason,
     )
 
@@ -148,29 +145,32 @@ class AdminService:
 
     def overview(self) -> dict[str, Any]:
         decided = self._decisions.read()
-        tasks: dict[TaskStatus, list[dict[str, Any]]] = {status: [] for _, _, status in COLUMNS}
+        tasks: dict[TaskStatus, list[tuple[str, Meta]]] = {status: [] for _, _, status in COLUMNS}
         unreadable: list[dict[str, str]] = []
-        subagents: list[dict[str, Any]] = []
         for task_id in self._task_ids():
             try:
                 meta = self._load_meta(task_id)
             except UnreadableError as exc:
                 unreadable.append({"id": task_id, "problem": str(exc)})
                 continue
-            tasks[meta.status].append(self._card(task_id, meta, decided.by_task.get(task_id)))
-            if meta.status is TaskStatus.RUNNING:
-                subagents.append(self._subagent(task_id, meta))
+            tasks[meta.status].append((task_id, meta))
         columns = [
             {
                 "key": key,
                 "label": label,
                 "status": status.value,
                 "total": len(tasks[status]),
-                "cards": tasks[status][:CARDS_PER_COLUMN],
+                "cards": [
+                    self._card(task_id, meta, decided.by_task.get(task_id))
+                    for task_id, meta in tasks[status][:CARDS_PER_COLUMN]
+                ],
             }
             for key, label, status in COLUMNS
         ]
-        needs_you = sum(1 for c in tasks[TaskStatus.NEEDS_YOU] if c["decision"] is None)
+        subagents = [self._subagent(task_id, meta) for task_id, meta in tasks[TaskStatus.RUNNING]]
+        needs_you = sum(
+            1 for task_id, _ in tasks[TaskStatus.NEEDS_YOU] if task_id not in decided.by_task
+        )
         return {
             "generated_at": now_iso(),
             "columns": columns,
@@ -214,8 +214,8 @@ class AdminService:
             "max_steps": self._max_steps,
         }
 
-    def logs(self, limit: int) -> dict[str, Any]:
-        entries = self._logs.latest(limit)
+    def logs(self) -> dict[str, Any]:
+        entries = self._logs.latest(LOG_ROWS)
         return {
             "entries": [self._log_row(e) for e in entries],
             "unreadable_total": self._logs.unreadable_count(),

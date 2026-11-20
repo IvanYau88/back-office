@@ -12,7 +12,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import urlsplit
 
 from back_office.admin.decisions import Choice
 from back_office.admin.service import (
@@ -25,8 +25,6 @@ LOOPBACK_ADDRESS = "127.0.0.1"
 DEFAULT_PORT = 8765
 STATIC_DIR = Path(__file__).parent / "static"
 MAX_BODY_BYTES = 4096
-DEFAULT_LOG_LIMIT = 200
-MAX_LOG_LIMIT = 500
 
 CONTENT_SECURITY_POLICY = "; ".join(
     [
@@ -74,7 +72,7 @@ def check_bind_address(host: str) -> str:
 
 def dumps_json(data: Any) -> bytes:
     """JSON as ASCII with `<`, `>` and `&` escaped, so a body can never read as markup."""
-    text = json.dumps(data, ensure_ascii=True, separators=(",", ":"))
+    text = json.dumps(data, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
     return (
         text.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026").encode("ascii")
     )
@@ -103,9 +101,9 @@ class AdminServer(ThreadingHTTPServer):
         return int(self.server_address[1])
 
     @property
-    def allowed_hosts(self) -> frozenset[str]:
-        """The Host values a browser sends when it really reached this server."""
-        return frozenset({f"{LOOPBACK_ADDRESS}:{self.port}", f"localhost:{self.port}"})
+    def expected_host(self) -> str:
+        """The Host value a browser sends when it really reached this server."""
+        return f"{LOOPBACK_ADDRESS}:{self.port}"
 
 
 class AdminHandler(BaseHTTPRequestHandler):
@@ -140,7 +138,7 @@ class AdminHandler(BaseHTTPRequestHandler):
 
     def _host_ok(self) -> bool:
         """Refusing unknown Host values defeats DNS rebinding for reads as well as writes."""
-        return self.headers.get("Host", "") in self.server.allowed_hosts
+        return self.headers.get("Host", "") == self.server.expected_host
 
     def _origin_ok(self) -> bool:
         origin = self.headers.get("Origin")
@@ -187,28 +185,20 @@ class AdminHandler(BaseHTTPRequestHandler):
     # ---- routes ------------------------------------------------------------------------
 
     def _route_get(self) -> None:
-        url = urlsplit(self.path)
-        path = url.path
+        path = urlsplit(self.path).path
         service = self.server.service
         if path == "/api/overview":
             self._json(service.overview())
         elif match := _TASK_PATH.match(path):
             self._json(service.task_detail(match["task_id"]))
         elif path == "/api/logs":
-            self._route_logs(parse_qs(url.query))
+            self._json(service.logs())
         elif path == "/":
             self._static("index.html")
         elif path.startswith("/static/"):
             self._static(path.removeprefix("/static/"))
         else:
             self._error(HTTPStatus.NOT_FOUND, "not found")
-
-    def _route_logs(self, query: dict[str, list[str]]) -> None:
-        raw = query.get("limit", [str(DEFAULT_LOG_LIMIT)])[0]
-        if not raw.isascii() or not raw.isdigit() or not 1 <= int(raw) <= MAX_LOG_LIMIT:
-            self._error(HTTPStatus.BAD_REQUEST, f"limit must be between 1 and {MAX_LOG_LIMIT}")
-            return
-        self._json(self.server.service.logs(int(raw)))
 
     def _static(self, name: str) -> None:
         file = self.server.files.get(name)  # a fixed set of names: no path is ever joined

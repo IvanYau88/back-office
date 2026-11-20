@@ -7,6 +7,7 @@ from the file by offset when a task's timeline is opened. A line that cannot be 
 """
 
 import json
+import math
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -57,6 +58,12 @@ def check_record(record: LogRecord) -> str | None:
         return "step is not an integer"
     if isinstance(record.duration_ms, bool) or not isinstance(record.duration_ms, int | float):
         return "duration_ms is not a number"
+    try:
+        finite = math.isfinite(record.duration_ms)
+    except OverflowError:
+        finite = False
+    if not finite:
+        return "duration_ms is not a finite number"
     return None
 
 
@@ -123,6 +130,7 @@ class LogIndex:
     def _reset(self) -> None:
         self._entries: list[Entry] = []
         self._by_task: dict[str, list[int]] = {}
+        self._unreadable = 0
         self._offset = 0
         self._line_no = 0
         self._identity: tuple[int, int] | None = None
@@ -163,6 +171,7 @@ class LogIndex:
         record, problem, task_id = parse_line(text)
         if record is None:
             entry = Entry(line_no, offset, length, task_id, problem or "unreadable")
+            self._unreadable += 1
         else:
             entry = Entry(
                 line_no,
@@ -199,7 +208,7 @@ class LogIndex:
     def unreadable_count(self) -> int:
         with self._lock:
             self._refresh()
-            return sum(1 for entry in self._entries if not entry.readable)
+            return self._unreadable
 
     def read_raw(self, entry: Entry) -> str | None:
         """The original text of a line, or None when the file no longer has it."""

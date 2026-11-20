@@ -148,7 +148,7 @@ async function loadOverview() {
 }
 
 async function loadLogs() {
-  const data = await getJson("/api/logs?limit=200");
+  const data = await getJson("/api/logs");
   app.logsChanged = JSON.stringify(data) !== app.logsJson;
   app.logsJson = JSON.stringify(data);
   app.logs = data;

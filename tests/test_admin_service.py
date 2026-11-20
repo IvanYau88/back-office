@@ -6,7 +6,14 @@ from pathlib import Path
 import pytest
 
 from back_office.admin.decisions import Choice
-from back_office.admin.service import COLUMNS, DecisionRefusedError, NotFoundError
+from back_office.admin.server import dumps_json
+from back_office.admin.service import (
+    CARDS_PER_COLUMN,
+    COLUMNS,
+    LOG_ROWS,
+    DecisionRefusedError,
+    NotFoundError,
+)
 from back_office.logs import StepType
 from back_office.tasks import TaskStatus
 from tests.admin_world import World, make_world
@@ -170,7 +177,6 @@ def test_detail_of_an_unknown_or_dangerous_id_is_not_found(world: World) -> None
         '{"status": "exploded"}',
         '{"status": 5}',
         '{"status": "done", "title": 12}',
-        '{"status": "done", "steps": "many"}',
         '{"status": "done", "finished_at": 3}',
         '{"status": "done", "failure_reason": []}',
     ],
@@ -264,13 +270,44 @@ def test_bad_log_lines_are_unreadable_entries_not_errors(world: World) -> None:
     flags = [s["readable"] for s in detail["timeline"]]
     assert flags.count(True) == 1
     assert flags.count(False) == 2  # the two bad lines that name this task
-    logs = world.service.logs(50)
+    logs = world.service.logs()
     assert len(logs["entries"]) == 6
     assert logs["unreadable_total"] == 5
 
 
+@pytest.mark.parametrize("duration", ["1" + "0" * 400, "NaN", "Infinity", "-Infinity", "1e999"])
+def test_a_log_line_with_an_impossible_duration_is_unreadable_not_an_error(
+    world: World, duration: str
+) -> None:
+    task = "20260101-100000-aaaaaaaa"
+    world.add_task(task)
+    world.append_raw_log(
+        '{"request_id": "r", "task_id": "' + task + '", "timestamp": "t", "agent": "a", '
+        '"model": "m", "step": 2, "step_type": "tool_call", "input": null, "output": null, '
+        f'"duration_ms": {duration}, "status": "ok"}}\n'
+    )
+    world.add_step(task, step=3)
+    assert world.service.overview()["unreadable_log_lines"] == 1
+    logs = world.service.logs()
+    assert [e["problem"] is None for e in logs["entries"]] == [True, False, True]
+    assert "duration_ms" in logs["entries"][1]["problem"]
+    flags = [s["readable"] for s in world.service.task_detail(task)["timeline"]]
+    assert flags == [True, False, True]
+    for view in (world.service.overview(), logs, world.service.task_detail(task)):
+        json.loads(dumps_json(view))
+
+
+def test_the_needs_you_count_covers_tasks_beyond_the_cards_that_are_sent(world: World) -> None:
+    for i in range(CARDS_PER_COLUMN + 5):
+        world.add_task(f"20260101-100000-{i:08d}", TaskStatus.NEEDS_YOU)
+    world.service.decide("20260101-100000-00000000", Choice.APPROVE, "20260101-100000-00000000")
+    overview = world.service.overview()
+    assert len(column(overview, "needs_you")["cards"]) == CARDS_PER_COLUMN
+    assert overview["needs_you_count"] == CARDS_PER_COLUMN + 4
+
+
 def test_a_missing_log_file_is_an_empty_log(world: World) -> None:
-    assert world.service.logs(10) == {"entries": [], "unreadable_total": 0}
+    assert world.service.logs() == {"entries": [], "unreadable_total": 0}
 
 
 def test_a_partial_last_log_line_waits_until_it_is_complete(world: World) -> None:
@@ -286,10 +323,10 @@ def test_a_partial_last_log_line_waits_until_it_is_complete(world: World) -> Non
 def test_log_records_come_back_newest_first_and_are_limited(world: World) -> None:
     task = "20260101-100000-aaaaaaaa"
     world.add_task(task, steps=False)
-    for step in range(1, 6):
+    for step in range(1, LOG_ROWS + 4):
         world.add_step(task, step=step)
-    steps = [e["step"] for e in world.service.logs(3)["entries"]]
-    assert steps == [5, 4, 3]
+    steps = [e["step"] for e in world.service.logs()["entries"]]
+    assert steps == list(range(LOG_ROWS + 3, 3, -1))
 
 
 def test_a_log_file_that_is_replaced_is_read_again_from_the_start(world: World) -> None:
@@ -297,10 +334,10 @@ def test_a_log_file_that_is_replaced_is_read_again_from_the_start(world: World) 
     world.add_task(task, steps=False)
     world.add_step(task, step=1)
     world.add_step(task, step=2)
-    assert len(world.service.logs(10)["entries"]) == 2
+    assert len(world.service.logs()["entries"]) == 2
     world.log_path.unlink()
     world.add_step(task, step=7)
-    assert [e["step"] for e in world.service.logs(10)["entries"]] == [7]
+    assert [e["step"] for e in world.service.logs()["entries"]] == [7]
 
 
 # ---- request ids and decisions --------------------------------------------------------------

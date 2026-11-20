@@ -9,7 +9,6 @@ import pytest
 
 from back_office.admin.server import (
     CONTENT_SECURITY_POLICY,
-    STATIC_DIR,
     AdminServer,
     BindAddressError,
     check_bind_address,
@@ -101,15 +100,7 @@ def test_the_overview_and_detail_endpoints_return_json(world: World) -> None:
         assert client.get(f"/api/tasks/{NEEDS_YOU}").json()["readable"] is True
         assert client.get("/api/tasks/missing").status == 404
         assert client.get("/api/tasks/..%2f..%2fetc").status == 404
-        assert client.get("/api/logs?limit=5").json()["unreadable_total"] == 0
-
-
-@pytest.mark.parametrize("limit", ["0", "-1", "abc", "501", "1.5", "%EF%BC%91"])
-def test_log_limits_outside_the_range_are_a_clear_400(world: World, limit: str) -> None:
-    with serving(world) as client:
-        reply = client.get(f"/api/logs?limit={limit}")
-        assert reply.status == 400
-        assert "limit" in reply.json()["error"]
+        assert client.get("/api/logs").json()["unreadable_total"] == 0
 
 
 def test_a_bug_in_a_route_is_a_500_and_the_server_keeps_serving(
@@ -138,9 +129,10 @@ def test_requests_with_a_foreign_host_header_are_refused_against_dns_rebinding(
             "evil.example:80",
             "127.0.0.1",
             f"evil.test:{client.server.port}",
+            f"localhost:{client.server.port}",
         ):
             assert client.get("/api/overview", headers={"Host": host}).status == 403, host
-        ok = f"localhost:{client.server.port}"
+        ok = f"127.0.0.1:{client.server.port}"
         assert client.get("/api/overview", headers={"Host": ok}).status == 200
 
 
@@ -348,35 +340,7 @@ def test_dumps_json_escapes_markup_characters_and_round_trips() -> None:
     assert json.loads(raw) == data
 
 
-def test_the_shipped_javascript_never_builds_html_from_strings() -> None:
-    source = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
-    code = "\n".join(
-        line for line in source.splitlines() if not line.lstrip().startswith(("*", "/*", "//"))
-    )
-    for forbidden in (
-        "innerHTML",
-        "outerHTML",
-        "insertAdjacentHTML",
-        "document.write",
-        "eval(",
-        "new Function",
-        'setAttribute("style"',
-        "srcdoc",
-        "DOMParser",
-        "createContextualFragment",
-    ):
-        assert forbidden not in code, forbidden
-
-
-def test_the_page_loads_nothing_from_the_network_and_has_no_inline_code() -> None:
-    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
-    for name in ("app.js", "app.css", "index.html"):
-        text = (STATIC_DIR / name).read_text(encoding="utf-8")
-        assert "http://" not in text.replace("http://www.w3.org", ""), name
-        assert "https://" not in text, name
-        assert "@import" not in text, name
-    assert "<style" not in html
-    assert " style=" not in html
-    assert "onclick=" not in html
-    assert html.count("<script") == 1
-    assert 'src="/static/app.js"' in html
+def test_dumps_json_refuses_values_that_are_not_json() -> None:
+    for value in (float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="JSON compliant"):
+            dumps_json({"duration_ms": value})

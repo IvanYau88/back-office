@@ -26,6 +26,7 @@ This file is the project's committed home for project-intrinsic agent knowledge:
   It must never import the adapter, runner, or minion (`tests/test_admin_isolation.py`), and it binds to 127.0.0.1 only.
   Only `admin/decisions.py` touches the append-only decisions file.
   The page shows record, log, and model text with `textContent` only, so never use `innerHTML` in `admin/static/`.
+  `tests/test_admin_browser.py` (marker `browser`) proves this in headless Chromium, so keep it passing.
   Demo data (`back-office admin --demo`) lives in a temporary folder, never in the real `state/`, `logs/`, or `data/`.
 
 ## Maintaining this file

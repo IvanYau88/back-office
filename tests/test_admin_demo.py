@@ -26,7 +26,7 @@ def tree(root: Path) -> dict[str, bytes | None]:
 
 
 def demo_args(**overrides: object) -> argparse.Namespace:
-    values: dict[str, object] = {"demo": True, "config": None, "decisions": None, "port": 0}
+    values: dict[str, object] = {"demo": True, "config": None, "port": 0}
     return argparse.Namespace(**{**values, **overrides})
 
 
@@ -114,10 +114,10 @@ def test_a_demo_session_leaves_the_real_folders_untouched(
     assert not demo_root.exists()  # the temporary folder is removed on exit
 
 
-def test_demo_mode_refuses_to_mix_with_real_paths(tmp_path: Path) -> None:
-    for extra in ({"config": tmp_path / "c.toml"}, {"decisions": tmp_path / "d.jsonl"}):
-        with pytest.raises(AdminUsageError, match="--demo"), admin_server(demo_args(**extra)):
-            pass
+def test_demo_mode_refuses_to_mix_with_a_real_config(tmp_path: Path) -> None:
+    args = demo_args(config=tmp_path / "c.toml")
+    with pytest.raises(AdminUsageError, match="--demo"), admin_server(args):
+        pass
 
 
 def test_the_command_reports_a_demo_misuse_with_exit_code_2(
