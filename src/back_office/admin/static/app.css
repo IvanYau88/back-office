@@ -825,8 +825,9 @@ body[data-view="subagents"] .main > .banner.error {
   color: var(--done);
 }
 
-.chat > .banner {
-  margin: 16px var(--pad-x) 0;
+.thread > .banner {
+  max-width: 820px;
+  margin: 0 auto 20px;
 }
 
 .chat-loading {

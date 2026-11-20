@@ -563,10 +563,10 @@ function chatView() {
     section.append(h("p", { class: "muted chat-loading" }, "Loading..."));
     return section;
   }
-  if (overview && overview.demo) section.append(h("p", { class: "banner demo" }, icon("info"), "Demo mode: a sample conversation and made-up tasks from a temporary folder. Decisions are kept there and removed when the page stops."));
-  if (chat.problem) section.append(h("p", { class: "banner error" }, `The chat file could not be read: ${chat.problem}`));
-  if (chat.unreadable_lines) section.append(h("p", { class: "banner", role: "status" }, `${plural(chat.unreadable_lines, "chat line")} could not be read and ${chat.unreadable_lines === 1 ? "is" : "are"} left out.`));
   const thread = h("div", { class: "thread", "data-scroll": "thread", tabindex: "0", "aria-label": `Conversation with ${name}` });
+  if (overview && overview.demo) thread.append(h("p", { class: "banner demo" }, icon("info"), "Demo mode: a sample conversation and made-up tasks from a temporary folder. Decisions are kept there and removed when the page stops."));
+  if (chat.problem) thread.append(h("p", { class: "banner error" }, `The chat file could not be read: ${chat.problem}`));
+  if (chat.unreadable_lines) thread.append(h("p", { class: "banner", role: "status" }, `${plural(chat.unreadable_lines, "chat line")} could not be read and ${chat.unreadable_lines === 1 ? "is" : "are"} left out.`));
   if (!chat.available) thread.append(emptyChat(name, chat.waiting));
   else if (!chat.messages.length) thread.append(h("p", { class: "muted empty-thread" }, `No messages with ${name} yet.`));
   else thread.append(h("ol", { class: "messages" }, chat.messages.map((m, i) => messageView(m, i, name))));
