@@ -1,6 +1,7 @@
 """The HTTP layer: loopback only, same-origin POST only, escaped output, restrictive headers."""
 
 import json
+import re
 import socket
 from pathlib import Path
 from typing import Any
@@ -344,3 +345,16 @@ def test_dumps_json_refuses_values_that_are_not_json() -> None:
     for value in (float("nan"), float("inf")):
         with pytest.raises(ValueError, match="JSON compliant"):
             dumps_json({"duration_ms": value})
+
+
+def test_the_page_code_never_parses_text_as_html() -> None:
+    """Records, logs and chat text reach the page only as text nodes."""
+    static = Path(__file__).parent.parent / "src" / "back_office" / "admin" / "static"
+    for path in static.glob("*.js"):
+        code = re.sub(r"/\*.*?\*/|//[^\n]*", "", path.read_text(encoding="utf-8"), flags=re.S)
+        for api in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval("):
+            assert api not in code, (path.name, api)
+    for path in static.glob("*"):
+        text = path.read_text(encoding="utf-8")
+        assert "http://" not in text.replace("http://www.w3.org/2000/svg", "")
+        assert "https://" not in text

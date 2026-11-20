@@ -116,6 +116,7 @@ Each task gets a unique id and its own folder:
 
 - `state/<id>/meta.json` holds the task title, status, model, and timestamps.
   New tasks use a shortened, single-line version of the brief's goal as the title.
+  It also keeps the whole brief, who wrote it (`captain` for `back-office run`, `lead` later), and each tool the brief allowed with its read-only flag, all written when the task is created.
 - `state/<id>/result.md` starts with the summary, then details, then evidence.
 - `logs/steps.jsonl` has one JSON object per step.
   See [`LogRecord`](src/back_office/logs.py) for the record format.
@@ -289,43 +290,65 @@ Use `--config` to select a config file other than `./back-office.toml`.
 The server binds to 127.0.0.1 and accepts requests addressed to that IP and its port.
 It has no login, so it must never be reachable from the network.
 
-What it shows:
+The page has three columns on a wide window: a left rail, the main view, and a side panel.
+On a narrower window the side panel moves under the main view, and on a phone everything stacks in one column.
 
-- A left rail with Chats, Board, and Logs, and a count of tasks awaiting a decision.
-- The Board has four columns: Working, Needs you, Done, and Failed.
+The left rail:
+
+- "Back Office", the Board with the count of tasks waiting on you, and Logs.
+- The lead, shown by the display name set in `back-office.toml` under `[lead]` as `display_name`.
+  Configs without a `[lead]` section show "Lead".
+- "Working for <lead>": one row per subagent found in the task records, with its latest task and a status.
+  The status is "N waiting on you" when it has undecided tasks that need you, then Working, then the outcome of its latest task (Done or Failed), and otherwise Idle.
+- The subagent model, from `[model] name`, and the lead model, which says "not set" because the config has no lead model yet.
+
+The views:
+
+- **Chat with the lead** (`#/lead`, the default).
+  The lead does not exist yet, so the chat is a shell: it says that chat arrives with the lead stage, the composer is disabled, and tasks that need you are listed as "Needs your OK" cards.
+  The side panel, Activity, shows how the newest request in the step log ran (briefs, each subagent's task, the done check, and your OK), the guardrails from the config, and the request id they are logged under.
+  A step that nothing records yet, such as the lead's plan, is left out rather than made up.
+  "Next decision" opens the oldest undecided task that needs you.
+- **Board** (`#/board`), with four columns: Working, Needs you, Done, and Failed.
   Each column shows up to 100 cards, newest first.
-  Each card shows the title, task id, subagent, and a one-line summary when available.
+  A card shows the title, subagent, and task id, then a progress bar and "Step N of M" while it runs, or a one-line summary when it has finished.
   Older records without a title appear as "Untitled task".
-- A live subagents panel shows each running subagent's status, step count out of the configured maximum, and latest tool call.
-- Click a card to see evidence quotes and a timeline of up to the latest 500 steps for that task from `logs/steps.jsonl`.
-- Logs lists up to the newest 200 entries across all tasks, including the Gmail commands' HTTP request records.
+- **Subagent pages** (`#/subagents/<name>`), opened from the rail, are read-only.
+  They show the brief of the subagent's latest task (goal, ids, allowed tools, done criteria, and who wrote it), its tool calls, the result with an evidence quote, and whether the done check passed.
+  The side panel shows the model, step limit, and access, the allowed tools marked Read or "Write, needs your OK", recent runs, and the limits.
+  There is no composer: you only talk to the lead.
+- **Logs** (`#/logs`) lists up to the newest 200 entries across all tasks, including the Gmail commands' HTTP request records.
   A task id opens its task only when a `state/<id>/` folder exists, and otherwise shows as plain text.
-- Chats is an empty placeholder.
-  The chat pane arrives with the lead stage.
-- The header shows the lead's display name, set in `back-office.toml` under `[lead]` as `display_name`.
-  It is a display name only.
-  Configs without a `[lead]` section display "Lead".
+- **Task details** open from a card, a run, a log row, or a chat card.
+  They show the request and task ids, the subagent, model, steps and time, the summary, evidence quotes, and a timeline of up to the latest 500 steps for that task from `logs/steps.jsonl`.
 
 The page polls every 2 seconds.
-A task folder, log line, or decision line that cannot be read is shown as unreadable, and the rest of the page keeps working.
+A task folder, log line, chat line, or decision line that cannot be read is shown as unreadable, and the rest of the page keeps working.
 Nothing in stage 1 produces the `needs_you` status yet.
 It is defined in `tasks.py` beside the other statuses and arrives with the later triage stage.
 
-![The board in demo mode](docs/admin-board.png)
+![The chat with the lead and the Activity panel, in demo mode](docs/admin-chat.png)
 
-![The detail panel with evidence and a timeline](docs/admin-detail.png)
+![The board](docs/admin-board.png)
+
+![A task waiting on you, with Allow and Deny](docs/admin-detail.png)
+
+![A read-only subagent page](docs/admin-subagent.png)
 
 ![The logs view](docs/admin-logs.png)
 
-![The board at phone width](docs/admin-board-narrow.png)
+![The chat at phone width](docs/admin-chat-phone.png)
 
-### Approve and Reject
+![The board at phone width](docs/admin-board-phone.png)
 
-Approve and Reject appear in the detail panel for an undecided "Needs you" task with a request id in the step log.
+### Allow and Deny
+
+Allow and Deny appear in a "Needs your OK" card in the chat and in the task details, for an undecided task that needs you and has a request id in the step log.
 They only record your decision with a timestamp.
 No action runs.
 
 Each decision is one JSON line in `data/decisions.jsonl` next to the config file, with the task id, the request id, your choice, and a UTC timestamp.
+The stored choice is `approve` for Allow and `reject` for Deny.
 `data/` is gitignored.
 The file is only ever opened for appending, and the code has no way to edit or delete a line.
 A second decision on the same task is refused with a message.
@@ -346,7 +369,7 @@ No asset is fetched from the network.
 uv run back-office admin --demo
 ```
 
-Demo mode shows made-up tasks in all four columns, two running subagents, and a few damaged records.
+Demo mode shows a sample conversation with the lead, three subagents (Mail, Projects, and Files) in different states, made-up tasks in all four columns, two inline approvals, and a few damaged records.
 The data is built in a temporary folder that is removed when the page stops.
 It is never written into the real `state/`, `logs/`, or `data/` folders, and decisions made in demo mode stay in that temporary folder.
 `--demo` cannot be combined with `--config`.
@@ -368,7 +391,8 @@ The integration tests in `tests/integration/` call the real local Ollama with th
 They skip themselves when Ollama is unreachable or the model is not installed.
 They use the GPU, so do not run them while another large model is loaded.
 The browser test in `tests/test_admin_browser.py` opens the admin page in headless Chromium against the demo data.
-It checks that hostile content stays visible as text, that nothing is injected or run, that all requests stay on the page's origin, and that the browser reports no Content Security Policy violations.
+It checks that hostile content stays visible as text on the board, the chat, and the subagent pages, that nothing is injected or run, that all requests stay on the page's origin, and that the browser reports no Content Security Policy violations.
+It also checks every screen at desktop and phone width for horizontal scrolling and for buttons and links shorter than 44px.
 It never calls Ollama and does not use the GPU.
 CI runs lint, format and type checks, and the tests selected by `-m "not integration"`, including the browser test.
 
@@ -405,4 +429,4 @@ examples/                   a sample brief and files to read
 
 ## Later stages
 
-These are not built yet: morning email triage, the admin chat pane (part 2 of the admin page), the lead with dispatch and parallel subagents, the watcher and watchdog, the project status workflow, scheduling, and model evals.
+These are not built yet: morning email triage, a working chat with the lead (the admin page has the chat shell), the lead with dispatch and parallel subagents, the watcher and watchdog, the project status workflow, scheduling, and model evals.

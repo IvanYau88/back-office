@@ -422,6 +422,17 @@ function renderRail() {
   });
   const needs = overview ? overview.needs_you_count : 0;
   document.title = needs ? `(${needs}) Back Office` : "Back Office";
+  announceCount(overview);
+}
+
+/** Say a changed "needs you" count once, politely, without moving focus. */
+function announceCount(overview) {
+  if (!overview) return;
+  const needs = overview.needs_you_count;
+  if (app.announced !== undefined && app.announced !== needs) {
+    $("live").textContent = needs ? `${needs} ${needs === 1 ? "task needs" : "tasks need"} your OK.` : "Nothing needs your OK now.";
+  }
+  app.announced = needs;
 }
 
 function navLinks(overview) {
@@ -453,7 +464,7 @@ function leadSection(overview) {
       "span",
       { class: "agent-text" },
       h("span", { class: "agent-line" }, h("span", { class: "agent-name" }, name), lead.latest_at ? h("time", { class: "agent-time", datetime: lead.latest_at, title: absolute(lead.latest_at) }, shortStamp(lead.latest_at)) : null),
-      h("span", { class: "agent-preview" }, preview)
+      h("span", { class: "agent-preview", title: preview }, preview)
     )
   );
   const rows = overview.subagents.map(subagentRow);
@@ -498,7 +509,7 @@ function subagentRow(row) {
         "span",
         { class: "agent-text" },
         h("span", { class: "agent-line" }, h("span", { class: "agent-name" }, row.display_name), subagentState(row)),
-        h("span", { class: "agent-preview" }, row.preview)
+        h("span", { class: "agent-preview", title: row.preview }, row.preview)
       )
     )
   );
@@ -631,7 +642,7 @@ function approvalCard(approval) {
   );
   const body = [
     head,
-    h("h3", { class: "approval-title" }, card.title),
+    h("h2", { class: "approval-title" }, card.title),
     card.summary ? h("p", { class: "approval-summary" }, card.summary) : null,
   ];
   if (decided) {
@@ -659,7 +670,7 @@ function decisionButtons(card, blocked, keyPrefix) {
     h("button", { class: primary ? "btn primary" : "btn", type: "button", disabled, "data-key": `${keyPrefix}-${choice}`, onclick: () => decide(card, choice) }, icon(choice === "approve" ? "check" : "cross"), text);
   return h(
     "div",
-    { class: "decision-actions" },
+    { class: "decision-actions", "aria-busy": busy ? "true" : null },
     blocked ? h("p", { class: "form-error", role: "alert" }, blocked) : null,
     h("div", { class: "actions" }, button("approve", "Allow", true), button("reject", "Deny", false)),
     error ? h("p", { class: "form-error", role: "alert" }, error) : null
@@ -847,7 +858,7 @@ function subagentView() {
       "div",
       { class: "sub-head-text" },
       h("h1", { id: "view-title" }, `${page.display_name} subagent`),
-      h("p", { class: "muted" }, `Ran ${plural(page.runs, "task")} for ${leadName}. Latest `, timeAgo(card.created_at), "."),
+      h("p", { class: "muted" }, `Ran ${plural(page.runs, "task")}. Latest started `, timeAgo(card.created_at), "."),
       h("p", { class: "sub-status" }, status, h("span", { class: "muted" }, stepText))
     )
   );
