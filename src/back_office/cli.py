@@ -5,6 +5,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from back_office.admin.launch import add_admin_parser, run_admin
 from back_office.brief import BriefError, load_brief
 from back_office.config import ConfigError, load_config
 from back_office.runner import run_brief
@@ -26,11 +27,14 @@ def build_parser() -> argparse.ArgumentParser:
         default=Path("back-office.toml"),
         help="path to the config file (default: ./back-office.toml)",
     )
+    add_admin_parser(commands)
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.command == "admin":
+        return run_admin(args)
     try:
         config = load_config(args.config)
         brief = load_brief(args.brief)
