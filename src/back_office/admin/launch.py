@@ -4,11 +4,13 @@ This module and the rest of `back_office.admin` must not import the model adapte
 """
 
 import argparse
+import signal
 import sys
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from types import FrameType
 from typing import Any
 
 from back_office.admin.decisions import DecisionStore
@@ -90,11 +92,25 @@ def _serve(
         server.server_close()
 
 
+def _stop_like_ctrl_c(signum: int, frame: FrameType | None) -> None:
+    raise KeyboardInterrupt
+
+
 def run_admin(args: argparse.Namespace) -> int:
+    # A plain `kill`, a closed terminal or a supervisor stop must unwind like Ctrl-C,
+    # so the server closes and the demo's temporary folder is removed.
+    previous = signal.signal(signal.SIGTERM, _stop_like_ctrl_c)
+    try:
+        return _run_admin(args)
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
+def _run_admin(args: argparse.Namespace) -> int:
     try:
         with admin_server(args) as (server, lines):
-            print("\n".join(lines), flush=True)
             try:
+                print("\n".join(lines), flush=True)
                 server.serve_forever()
             except KeyboardInterrupt:
                 print("\nstopped", flush=True)

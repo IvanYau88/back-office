@@ -2,6 +2,10 @@
 
 import argparse
 import json
+import os
+import signal
+import subprocess
+import sys
 import threading
 from pathlib import Path
 
@@ -160,3 +164,29 @@ def test_the_demo_log_is_in_time_order_like_a_real_one(tmp_path: Path) -> None:
         except ValueError, KeyError:
             continue
     assert stamps == sorted(stamps)
+
+
+def test_stopping_the_demo_with_sigterm_removes_its_temporary_folder(tmp_path: Path) -> None:
+    """A plain `kill`, a closed terminal or a supervisor stop must clean up like Ctrl-C."""
+    process = subprocess.Popen(
+        [sys.executable, "-m", "back_office", "admin", "--demo", "--port", "0"],
+        cwd=tmp_path,
+        env={**os.environ, "TMPDIR": str(tmp_path)},
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert process.stdout is not None
+        assert process.stdout.readline().startswith("admin page: http://127.0.0.1:")
+        (demo_root,) = tmp_path.glob("back-office-demo-*")
+        assert (demo_root / "state").is_dir()
+
+        process.send_signal(signal.SIGTERM)
+        _, errors = process.communicate(timeout=10)
+    finally:
+        process.kill()
+        process.wait()
+
+    assert process.returncode == 0, errors
+    assert list(tmp_path.iterdir()) == []
