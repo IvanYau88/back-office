@@ -101,34 +101,65 @@ def test_only_this_many_cards_are_sent_per_column_but_the_total_is_true(world: W
     assert done["cards"][0]["id"] == "20260101-100000-00000129"  # newest first
 
 
-def test_running_tasks_become_live_subagents_with_step_and_latest_tool_call(world: World) -> None:
-    task = "20260101-100000-aaaaaaaa"
-    world.add_task(task, TaskStatus.RUNNING, agent="file-reader", steps=False)
+def test_each_subagent_in_the_records_gets_one_row_with_its_latest_task(world: World) -> None:
+    task = "20260101-100002-aaaaaaaa"
+    world.add_task("20260101-100000-cccccccc", agent="files", title="Older")
+    world.add_task(task, TaskStatus.RUNNING, agent="files", title="Newest", steps=False)
     world.add_step(task, step=1, step_type=StepType.MODEL_CALL, output={"content": "hi"})
-    world.add_step(
-        task,
-        step=2,
-        input={"name": "read_text_file", "arguments": {"path": "a.txt"}},
-        output={"source": "a.txt"},
-    )
-    (agent,) = world.service.overview()["subagents"]
-    assert agent["task_id"] == task
-    assert agent["agent"] == "file-reader"
-    assert agent["status"] == "running"
-    assert (agent["step"], agent["max_steps"]) == (2, 8)
-    assert agent["latest_tool"]["summary"].startswith('read_text_file({"path": "a.txt"})')
+    world.add_step(task, step=2)
+    world.add_task("20260101-100001-bbbbbbbb", agent="mail")
+    rows = world.service.overview()["subagents"]
+    assert [r["name"] for r in rows] == ["files", "mail"]  # the most recently started first
+    files = rows[0]
+    assert files["display_name"] == "Files"
+    assert files["state"] == "working"
+    assert files["preview"] == "Newest"
+    assert files["latest_task_id"] == task
+    assert (files["step"], files["max_steps"]) == (2, 8)
 
 
-def test_a_subagent_that_has_not_called_a_tool_yet_has_no_latest_tool(world: World) -> None:
-    world.add_task("20260101-100000-aaaaaaaa", TaskStatus.RUNNING, steps=False)
-    (agent,) = world.service.overview()["subagents"]
-    assert agent["latest_tool"] is None
-    assert agent["step"] == 0
+@pytest.mark.parametrize(
+    ("statuses", "decided", "state", "waiting"),
+    [
+        ([TaskStatus.DONE], False, "done", 0),
+        ([TaskStatus.FAILED], False, "failed", 0),
+        ([TaskStatus.DONE, TaskStatus.RUNNING], False, "working", 0),
+        ([TaskStatus.RUNNING, TaskStatus.NEEDS_YOU, TaskStatus.NEEDS_YOU], False, "waiting", 2),
+        ([TaskStatus.NEEDS_YOU], True, "idle", 0),
+        ([TaskStatus.RUNNING, TaskStatus.NEEDS_YOU], True, "working", 0),
+    ],
+)
+def test_a_subagents_status_puts_you_first_then_work_then_its_latest_outcome(
+    world: World, statuses: list[TaskStatus], decided: bool, state: str, waiting: int
+) -> None:
+    for number, status in enumerate(statuses):
+        task = f"20260101-10000{number}-aaaaaaaa"
+        world.add_task(task, status, agent="mail")
+        if decided and status is TaskStatus.NEEDS_YOU:
+            world.service.decide(task, Choice.APPROVE, task)
+    (row,) = world.service.overview()["subagents"]
+    assert (row["state"], row["waiting"]) == (state, waiting)
 
 
-def test_finished_tasks_are_not_in_the_live_subagents_panel(world: World) -> None:
+def test_next_decision_is_the_oldest_undecided_task_that_needs_you(world: World) -> None:
+    assert world.service.overview()["next_decision"] is None
+    world.add_task("20260101-100003-dddddddd", TaskStatus.NEEDS_YOU)
+    world.add_task("20260101-100001-bbbbbbbb", TaskStatus.NEEDS_YOU)
     world.add_task("20260101-100000-aaaaaaaa", TaskStatus.DONE)
-    assert world.service.overview()["subagents"] == []
+    assert world.service.overview()["next_decision"] == "20260101-100001-bbbbbbbb"
+    world.service.decide("20260101-100001-bbbbbbbb", Choice.REJECT, "20260101-100001-bbbbbbbb")
+    assert world.service.overview()["next_decision"] == "20260101-100003-dddddddd"
+
+
+def test_the_overview_names_the_lead_and_both_models(world: World) -> None:
+    overview = world.service.overview()
+    assert overview["lead"] == {
+        "name": "Hugo",
+        "chat_available": False,
+        "latest_at": None,
+        "preview": None,
+    }
+    assert overview["models"] == {"subagent": "m", "lead": None}
 
 
 # ---- the detail panel ---------------------------------------------------------------------
@@ -414,7 +445,7 @@ def test_a_decision_is_final_and_leaves_the_needs_you_count(world: World) -> Non
     assert overview["needs_you_count"] == 1
     decided = next(c for c in column(overview, "needs_you")["cards"] if c["id"] == task)
     assert decided["decision"]["choice"] == "reject"
-    with pytest.raises(DecisionRefusedError, match="already rejected"):
+    with pytest.raises(DecisionRefusedError, match="already denied"):
         world.service.decide(task, Choice.APPROVE, task)
     assert len(world.decisions_path.read_text().splitlines()) == 1
 

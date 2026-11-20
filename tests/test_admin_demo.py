@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from back_office.admin.decisions import DecisionStore
-from back_office.admin.demo import DEMO_MAX_STEPS, build_demo
+from back_office.admin.demo import DEMO_LIMITS, DEMO_MAX_STEPS, build_demo
 from back_office.admin.launch import AdminUsageError, admin_server
 from back_office.admin.service import COLUMNS, AdminService
 from back_office.cli import main
@@ -69,9 +69,11 @@ def test_the_demo_shows_how_damaged_records_look(tmp_path: Path) -> None:
     service = AdminService(
         state_dir=paths.state_dir,
         log_path=paths.log_path,
-        max_steps=DEMO_MAX_STEPS,
+        limits=DEMO_LIMITS,
         decisions=DecisionStore(paths.decisions_path),
         lead_name="Hugo",
+        subagent_model="demo-model",
+        chat_path=paths.chat_path,
         demo=True,
     )
     overview = service.overview()
@@ -237,3 +239,37 @@ def test_closing_the_demo_terminal_cleans_up_and_exits_successfully(tmp_path: Pa
 
     assert list(tmp_path.iterdir()) == []
     assert process.returncode == 0, errors.decode()
+
+
+def test_the_demo_fills_every_screen(tmp_path: Path) -> None:
+    paths = build_demo(tmp_path / "demo")
+    service = AdminService(
+        state_dir=paths.state_dir,
+        log_path=paths.log_path,
+        limits=DEMO_LIMITS,
+        decisions=DecisionStore(paths.decisions_path),
+        lead_name="Hugo",
+        subagent_model="demo-model",
+        chat_path=paths.chat_path,
+        demo=True,
+    )
+    overview = service.overview()
+    states = {row["display_name"]: row["state"] for row in overview["subagents"]}
+    assert states == {"Mail": "waiting", "Projects": "working", "Files": "done"}
+    assert overview["next_decision"] is not None
+    chat = service.chat()
+    assert chat["available"] is True
+    assert chat["unreadable_lines"] == 0
+    approvals = [m["approval"] for m in chat["messages"] if m["approval"]]
+    assert approvals
+    assert all(a["readable"] and a["decision_block"] is None for a in approvals)
+    dispatches = [d for m in chat["messages"] for d in m["dispatches"]]
+    assert {d["status"] for d in dispatches} >= {"done", "running"}
+    assert all(d["task_exists"] for d in dispatches)
+    activity = service.activity()
+    assert {s["state"] for s in activity["steps"]} >= {"done", "waiting"}
+    for row in overview["subagents"]:
+        page = service.subagent(row["name"])
+        assert page["latest"]["brief"] is not None
+        assert page["allowed_tools"] == [{"name": "read_text_file", "read_only": True}]
+    assert paths.chat_path.parent == paths.decisions_path.parent  # inside the temporary folder

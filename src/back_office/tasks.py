@@ -4,12 +4,14 @@ import json
 import os
 import re
 import secrets
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
+from back_office.brief import Brief
 from back_office.logs import now_iso
 
 MAX_SUMMARY_WORDS = 100
@@ -117,6 +119,86 @@ def parse_result(result_md: str) -> ParsedResult:
     return ParsedResult(summary, "" if details == "(none)" else details, tuple(evidence))
 
 
+class BriefAuthor(StrEnum):
+    """Who wrote a task's brief. Stored with the brief when the task is created."""
+
+    CAPTAIN = "captain"  # a brief file run with `back-office run`
+    LEAD = "lead"  # handed out by the lead (a later stage)
+
+
+@dataclass(frozen=True)
+class ToolAccess:
+    """One tool a brief allowed, with its read-only flag from the registry at creation time."""
+
+    name: str
+    read_only: bool
+
+
+@dataclass(frozen=True)
+class StoredBrief:
+    """The brief as `meta.json` keeps it, read back. Older records have none."""
+
+    goal: str
+    ids: tuple[str, ...]
+    allowed_tools: tuple[str, ...]
+    done_criteria: str
+    written_by: BriefAuthor
+    tools: tuple[ToolAccess, ...]
+
+
+def brief_fields(
+    brief: Brief, written_by: BriefAuthor, tools: Sequence[ToolAccess]
+) -> dict[str, Any]:
+    """The `brief` and `tools` fields of `meta.json`. `tools` must match the brief's tools."""
+    if tuple(t.name for t in tools) != brief.allowed_tools:
+        raise ValueError("tools must list exactly the brief's allowed tools, in order")
+    return {
+        "brief": {
+            "goal": brief.goal,
+            "ids": list(brief.ids),
+            "allowed_tools": list(brief.allowed_tools),
+            "done_criteria": brief.done_criteria,
+            "written_by": written_by.value,
+        },
+        "tools": [{"name": t.name, "read_only": t.read_only} for t in tools],
+    }
+
+
+def read_stored_brief(meta: Any) -> StoredBrief | None:
+    """The brief stored in a `meta.json` object, or None when it is missing or damaged."""
+    try:
+        return _parse_stored_brief(meta)
+    except ValueError:
+        return None
+
+
+def _parse_stored_brief(meta: Any) -> StoredBrief:
+    raw = meta.get("brief") if isinstance(meta, dict) else None
+    raw_tools = meta.get("tools") if isinstance(meta, dict) else None
+    if not isinstance(raw, dict) or not isinstance(raw_tools, list):
+        raise ValueError("no stored brief")
+    goal, criteria, author = raw.get("goal"), raw.get("done_criteria"), raw.get("written_by")
+    ids, allowed = raw.get("ids"), raw.get("allowed_tools")
+    if not (isinstance(goal, str) and isinstance(criteria, str) and isinstance(author, str)):
+        raise ValueError("a brief text field has the wrong type")
+    if not (_all_strings(ids) and _all_strings(allowed)):
+        raise ValueError("brief ids and allowed_tools must be lists of text")
+    tools = tuple(_tool_access(item) for item in raw_tools)
+    return StoredBrief(goal, tuple(ids), tuple(allowed), criteria, BriefAuthor(author), tools)
+
+
+def _tool_access(item: Any) -> ToolAccess:
+    name = item.get("name") if isinstance(item, dict) else None
+    read_only = item.get("read_only") if isinstance(item, dict) else None
+    if not isinstance(name, str) or not isinstance(read_only, bool):
+        raise ValueError("a stored tool needs a name and a read_only flag")
+    return ToolAccess(name, read_only)
+
+
+def _all_strings(value: Any) -> TypeGuard[list[str]]:
+    return isinstance(value, list) and all(isinstance(v, str) for v in value)
+
+
 @dataclass(frozen=True)
 class TaskRecord:
     id: str
@@ -135,7 +217,22 @@ class TaskStore:
     def __init__(self, state_dir: Path) -> None:
         self._state_dir = state_dir
 
-    def create(self, model: str, agent: str = "minion", title: str = "") -> TaskRecord:
+    def create(
+        self,
+        model: str,
+        agent: str = "minion",
+        title: str = "",
+        *,
+        brief: Brief | None = None,
+        brief_by: BriefAuthor = BriefAuthor.CAPTAIN,
+        tools: Sequence[ToolAccess] = (),
+    ) -> TaskRecord:
+        """Claim a task folder and write its running `meta.json`.
+
+        With a brief, the record keeps it in full, who wrote it, and the tools it allowed with
+        their read-only flags, so the admin page can show them without importing the registry.
+        """
+        stored = brief_fields(brief, brief_by, tools) if brief is not None else {}
         while True:
             task_id = new_task_id()
             directory = self._state_dir / task_id
@@ -160,6 +257,7 @@ class TaskStore:
                 "failure_reason": None,
                 "steps": 0,
                 "tokens_used": 0,
+                **stored,
             },
         )
         return record

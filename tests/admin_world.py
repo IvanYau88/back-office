@@ -13,10 +13,11 @@ from typing import Any
 from back_office.admin.decisions import DecisionStore
 from back_office.admin.server import AdminServer
 from back_office.admin.service import AdminService
+from back_office.brief import Brief
 from back_office.gmail import commands as gmail
 from back_office.logs import JsonlLogger, LogRecord, StepStatus, StepType
-from back_office.tasks import TaskStatus, render_result
-from tests.fakes import make_gmail_config
+from back_office.tasks import BriefAuthor, TaskStatus, ToolAccess, brief_fields, render_result
+from tests.fakes import DEFAULT_LIMITS, make_gmail_config
 from tests.gmail_fakes import NOW, FakeGoogle, write_client, write_token
 
 HOSTILE = "<script>alert('x')</script><img src=x onerror=alert(1)> & \"quoted\""
@@ -52,20 +53,25 @@ class World:
         evidence: tuple[tuple[str, str], ...] = (("notes.txt", "a quote"),),
         steps: bool = True,
         request_id: str | None = None,
+        brief_by: BriefAuthor | None = None,
+        created_at: str = "2026-01-01T10:00:00.000+00:00",
     ) -> Path:
         directory = self.state_dir / task_id
         directory.mkdir(parents=True)
-        meta = {
+        meta: dict[str, Any] = {
             "id": task_id,
             "agent": agent,
             "title": title,
             "status": status.value,
             "model": "m",
-            "created_at": "2026-01-01T10:00:00.000+00:00",
+            "created_at": created_at,
             "finished_at": None,
             "failure_reason": None,
             "steps": 1,
         }
+        if brief_by is not None:
+            brief = Brief(title or "goal", ("notes.txt",), ("read_text_file",), "A quote.")
+            meta |= brief_fields(brief, brief_by, [ToolAccess("read_text_file", True)])
         (directory / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
         if status is not TaskStatus.RUNNING:
             result = render_result(summary, details, list(evidence))
@@ -83,6 +89,7 @@ class World:
         step_type: StepType = StepType.TOOL_CALL,
         input: Any = None,
         output: Any = "ok",
+        status: StepStatus = StepStatus.OK,
     ) -> None:
         JsonlLogger(self.log_path).write(
             LogRecord(
@@ -96,7 +103,7 @@ class World:
                 input=input if input is not None else {"name": "read_text_file", "arguments": {}},
                 output=output,
                 duration_ms=2.5,
-                status=StepStatus.OK,
+                status=status,
             )
         )
 
@@ -122,13 +129,15 @@ class World:
             handle.write(text)
 
 
-def make_world(root: Path, *, lead_name: str = "Hugo") -> World:
+def make_world(root: Path, *, lead_name: str = "Hugo", chat_path: Path | None = None) -> World:
     service = AdminService(
         state_dir=root / "state",
         log_path=root / "logs" / "steps.jsonl",
-        max_steps=8,
+        limits=DEFAULT_LIMITS,
         decisions=DecisionStore(root / "data" / "decisions.jsonl"),
         lead_name=lead_name,
+        subagent_model="m",
+        chat_path=chat_path,
     )
     (root / "state").mkdir(parents=True, exist_ok=True)
     return World(root, service)

@@ -5,7 +5,14 @@ from back_office.brief import Brief
 from back_office.config import AppConfig
 from back_office.logs import JsonlLogger, StepLogger
 from back_office.minion import Minion, MinionResult, State
-from back_office.tasks import TaskRecord, TaskStatus, TaskStore, render_result
+from back_office.tasks import (
+    BriefAuthor,
+    TaskRecord,
+    TaskStatus,
+    TaskStore,
+    ToolAccess,
+    render_result,
+)
 from back_office.tools.read_text_file import make_read_text_file
 from back_office.tools.registry import ToolRegistry
 
@@ -27,10 +34,22 @@ def run_brief(
     registry = registry or build_registry(config)
     logger = logger or JsonlLogger(config.paths.log_path)
     # Fail on unknown tools before a task folder exists.
-    registry.subset(brief.allowed_tools)
+    allowed = registry.subset(brief.allowed_tools)
+    # Only the tools this brief allowed, with their read-only flags as they are right now.
+    tools = [
+        ToolAccess(name, tool.read_only)
+        for name in brief.allowed_tools
+        if (tool := allowed.get(name)) is not None
+    ]
 
     store = TaskStore(config.paths.state_dir)
-    record = store.create(model=adapter.model, title=brief.goal)
+    record = store.create(
+        model=adapter.model,
+        title=brief.goal,
+        brief=brief,
+        brief_by=BriefAuthor.CAPTAIN,
+        tools=tools,
+    )
     minion = Minion(adapter=adapter, registry=registry, limits=config.limits, logger=logger)
     try:
         result = minion.run(brief, task_id=record.id)
