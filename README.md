@@ -43,7 +43,7 @@ Loop controls, all set in `back-office.toml`:
   The task then fails with `context_overflow`.
   A reply that runs past the window while it is being generated is not detected.
 - `max_retries`: how often the model may retry after invalid tool calls or a rejected final answer.
-  The default is 2, and the next failure marks the task failed.
+  The shipped value is 2, and the next failure marks the task failed.
 - `max_repeated_calls`: an identical tool call is never run twice.
   The model gets an error the first time it repeats, and the task fails if it keeps going.
 
@@ -106,7 +106,7 @@ allowed_tools = ["read_text_file"]
 done_criteria = "A summary with the launch date and a quote as evidence."
 ```
 
-The `read_text_file` tool can only read under the `root` set in `[tools.read_text_file]`, which defaults to `examples/docs`.
+The `read_text_file` tool can only read under the `root` set in `[tools.read_text_file]`, which is `examples/docs` in the shipped config.
 It rejects path traversal, symlink escapes, absolute paths, binary files, and files over the size limit, and it caps the bytes it returns.
 
 ## Where output goes
@@ -126,14 +126,14 @@ Each task gets a unique id and its own folder:
 ```
 uv run pytest                          # everything
 uv run pytest -m "not integration"     # offline unit tests only
-uv run pytest -m integration -s        # only the real Ollama test
+uv run pytest -m integration -s        # only the real Ollama tests
 uv run ruff check . && uv run ruff format --check . && uv run mypy
 ```
 
 Unit tests use a fake model adapter and need no network.
-The integration test in `tests/integration/` calls the real local Ollama with the configured model.
-It skips itself when Ollama is unreachable or the model is not installed.
-It uses the GPU, so do not run it while another large model is loaded.
+The integration tests in `tests/integration/` call the real local Ollama with the configured model.
+They skip themselves when Ollama is unreachable or the model is not installed.
+They use the GPU, so do not run them while another large model is loaded.
 CI runs lint, format check, types, and the unit tests.
 
 ## Layout
@@ -153,7 +153,7 @@ src/back_office/
   tools/registry.py         tool registry, read-only enforcement
   tools/read_text_file.py   the one tool
 tests/                      offline unit tests
-tests/integration/          the real Ollama test
+tests/integration/          the real Ollama tests
 examples/                   a sample brief and files to read
 ```
 
