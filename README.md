@@ -242,9 +242,11 @@ uv run back-office gmail-status
 
 For each account this shows whether it is signed in, the address, the granted scope, when the sign-in happened, and, in Testing, when it expires, with a warning from 2 days before.
 It only refreshes the token and calls the read-only Gmail profile endpoint.
-The exit code is 0 when every account is signed in and 1 otherwise.
+The exit code is 0 when every listed account is signed in and 1 otherwise.
 
-When a sign-in has expired or was revoked, when its token file is missing or corrupt, or when its token opens a different mailbox than the one recorded, `gmail-status` names that account and the command to fix it, for example `back-office gmail-login --account work`.
+When a sign-in has expired or was revoked, when its token file is corrupt, or when its token opens a different mailbox than the one recorded, `gmail-status` names that account and the command to fix it, for example `back-office gmail-login --account work`.
+The accounts it lists are the token files that exist, so an account whose token file was deleted is not listed.
+With no token files at all it prints "Gmail: no accounts signed in." and exits 1.
 
 ### Where the secrets live
 

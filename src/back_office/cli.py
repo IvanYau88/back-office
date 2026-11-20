@@ -1,4 +1,4 @@
-"""Command-line entry point: run one minion on a brief file, or sign in to Gmail."""
+"""Command-line entry point: run one subagent on a brief file, or sign in to Gmail."""
 
 import argparse
 import sys
