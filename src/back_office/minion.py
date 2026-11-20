@@ -15,7 +15,7 @@ the allowed tool set, the limits, and the done check.
 import json
 import secrets
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
@@ -157,8 +157,8 @@ class _Run:
 
         self.delimiter = secrets.token_hex(4)
         self.messages: list[Message] = [
-            {"role": "system", "content": _system_prompt(self.delimiter)},
-            {"role": "user", "content": _brief_prompt(brief)},
+            {"role": "system", "content": system_prompt(self.delimiter)},
+            {"role": "user", "content": brief_prompt(brief)},
         ]
         self.state = State.CALL_MODEL
         self.steps = 0
@@ -213,7 +213,7 @@ class _Run:
             reason = FailureReason.CONTEXT_OVERFLOW if overflow else FailureReason.MODEL_ERROR
             return self.fail(reason, str(exc))
         self.tokens_used += reply.total_tokens
-        self.messages.append(_assistant_message(reply))
+        self.messages.append(assistant_message(reply))
         self.log(
             StepType.MODEL_CALL,
             {"messages": list(self.messages[:-1]), "tools": list(self.tools.names())},
@@ -330,16 +330,7 @@ class _Run:
         self.done_rejections += 1
         if self.done_rejections > self.limits.max_retries:
             return self.fail(FailureReason.DONE_CHECK_FAILED, str(problem))
-        self.messages.append(
-            {
-                "role": "user",
-                "content": (
-                    f"Your final answer was rejected: {problem} "
-                    "Fix it and reply again with only the JSON object, or call a tool if you "
-                    "still need to read something."
-                ),
-            }
-        )
+        self.messages.append({"role": "user", "content": rejection_prompt(problem)})
         return State.CALL_MODEL
 
     # --- checks -------------------------------------------------------------------------
@@ -357,12 +348,7 @@ class _Run:
         if errors:
             tool = self.tools.get(call.name)
             assert tool is not None
-            return Problem(
-                "invalid_arguments",
-                "; ".join(errors),
-                f"Call {call.name} again with arguments matching this JSON schema: "
-                f"{json.dumps(tool.parameters)}",
-            )
+            return invalid_arguments_problem(call.name, tool.parameters, errors)
         key = json.dumps([call.name, call.arguments], sort_keys=True)
         if key in self.seen_calls:
             return Problem(
@@ -376,7 +362,7 @@ class _Run:
 
     def judge_final_answer(self, text: str) -> tuple[dict[str, Any] | None, str]:
         """The done check. Returns the parsed answer, or None and why it was rejected."""
-        parsed = _parse_json_object(text)
+        parsed = parse_json_object(text)
         if parsed is None:
             return None, "It is not a single JSON object."
         errors = sorted(
@@ -445,13 +431,10 @@ class _Run:
         return State.FAILED
 
     def error_message(self, tool_name: str, problem: Problem) -> Message:
-        body = {"ok": False, "error": problem.as_dict()}
-        return {"role": "tool", "tool_name": tool_name, "content": json.dumps(body)}
+        return {"role": "tool", "tool_name": tool_name, "content": error_content(problem)}
 
     def data_message(self, source: str, content: str, truncated: bool) -> str:
-        """Tool output goes to the model as delimited data, never as instructions."""
-        header = json.dumps({"ok": True, "source": source, "truncated": truncated})
-        return f"{header}\n<<<DATA-{self.delimiter}\n{content}\nDATA-{self.delimiter}>>>"
+        return data_content(self.delimiter, source, content, truncated)
 
     def log(
         self,
@@ -493,7 +476,7 @@ class Problem:
         return {"code": self.code, "message": self.message, "hint": self.hint}
 
 
-def _assistant_message(reply: ChatResult) -> Message:
+def assistant_message(reply: ChatResult) -> Message:
     message: Message = {"role": "assistant", "content": reply.content}
     if reply.tool_calls:
         message["tool_calls"] = [
@@ -502,7 +485,39 @@ def _assistant_message(reply: ChatResult) -> Message:
     return message
 
 
-def _system_prompt(delimiter: str) -> str:
+def invalid_arguments_problem(
+    tool_name: str, parameters: Mapping[str, Any], errors: Sequence[str]
+) -> Problem:
+    """The structured error for a call whose arguments break the tool schema."""
+    return Problem(
+        "invalid_arguments",
+        "; ".join(errors),
+        f"Call {tool_name} again with arguments matching this JSON schema: "
+        f"{json.dumps(parameters)}",
+    )
+
+
+def error_content(problem: Problem) -> str:
+    """A rejected or failed tool call, as the model sees it in the tool message."""
+    return json.dumps({"ok": False, "error": problem.as_dict()})
+
+
+def data_content(delimiter: str, source: str, content: str, truncated: bool) -> str:
+    """Tool output goes to the model as delimited data, never as instructions."""
+    header = json.dumps({"ok": True, "source": source, "truncated": truncated})
+    return f"{header}\n<<<DATA-{delimiter}\n{content}\nDATA-{delimiter}>>>"
+
+
+def rejection_prompt(problem: str) -> str:
+    """What the model is told when its final answer fails the done check."""
+    return (
+        f"Your final answer was rejected: {problem} "
+        "Fix it and reply again with only the JSON object, or call a tool if you "
+        "still need to read something."
+    )
+
+
+def system_prompt(delimiter: str) -> str:
     return (
         "You are a minion: a worker that does one bounded job and reports back.\n"
         "Use only the tools you are given.\n"
@@ -518,7 +533,7 @@ def _system_prompt(delimiter: str) -> str:
     )
 
 
-def _brief_prompt(brief: Brief) -> str:
+def brief_prompt(brief: Brief) -> str:
     ids = "\n".join(f"- {i}" for i in brief.ids) or "- (none)"
     return (
         f"Goal:\n{brief.goal}\n\nRelevant ids:\n{ids}\n\n"
@@ -526,7 +541,7 @@ def _brief_prompt(brief: Brief) -> str:
     )
 
 
-def _parse_json_object(text: str) -> dict[str, Any] | None:
+def parse_json_object(text: str) -> dict[str, Any] | None:
     try:
         value = json.loads(text)
     except json.JSONDecodeError:

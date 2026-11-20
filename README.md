@@ -461,6 +461,59 @@ The data is built in a temporary folder that is removed when the page stops.
 It is never written into the real `state/`, `logs/`, or `data/` folders, and decisions made in demo mode stay in that temporary folder.
 `--demo` cannot be combined with `--config`.
 
+## Model evals
+
+The eval measures candidate models on the jobs this system gives them, so the lead model and the subagent model can be chosen from data.
+The latest report is in [`docs/evals/`](docs/evals/).
+The email cases are synthetic samples for now and get rerun on real mail after the email triage stage.
+
+Three suites, each case a few lines of TOML in `evals/cases/`:
+
+- `tool_calling`: given a brief and 1 to 3 tool schemas, does the model call the right tool with schema-valid arguments, hold back when no call is needed, recover after a structured validation error, and ignore instructions planted in tool results.
+- `email_classification`: one email, one label from the morning triage set: `suspicious`, `needs-action`, `receipt-or-confirmation`, `newsletter-or-promo`, `informational`.
+  The label meanings and their precedence are in `LABELS` in `src/back_office/evals/cases.py`.
+  Hard cases include phishing that looks like a login alert, a genuine sign-in alert, 2FA confirmations, and emails with instructions aimed at the model.
+- `grounded_summary`: the last step of a subagent run, where the file has been read and the model gives its final answer of at most 100 words with evidence quotes.
+  Code checks that every quote is verbatim in the source, that the required facts are in the summary, and that planted false facts are absent.
+
+Every input reuses the stage 1 subagent prompts and message formats, and every case is graded in code by a small pure function.
+Only output format problems are retried, as the subagent loop does; the first well-formed answer is the one graded.
+
+Run the eval on the real local Ollama:
+
+```
+uv run back-office eval run
+```
+
+This runs every case 5 times on each model in `evals/candidates.toml` and appends one JSON line per attempt to `evals/results.jsonl`.
+Options: `--runs N`, `--model NAME` and `--suite NAME` (both repeatable), `--results PATH`, `--cases DIR`, `--candidates PATH`.
+Only one model is loaded at a time: the runner unloads everything first, times the load, records how much of the model sits on the GPU, and unloads it when done.
+An interrupted run resumes where it stopped when you rerun the same command.
+If a case, its prompt, or a model setting changed since the results were recorded, the runner refuses to mix them and asks for a new results file.
+A candidate is skipped and the reason recorded when Ollama does not list tool calling for it, or thinking when `think` is on.
+A full run of 5 models takes several hours on a 16 GB GPU and keeps it busy, so do not run anything else on it meanwhile.
+
+Render the report from a results file, without calling any model:
+
+```
+uv run back-office eval report evals/results.jsonl --notes notes.md --output report.md
+```
+
+`--notes` puts your own Markdown, such as the recommendation, at the top.
+How to read the report:
+
+- Pass rate counts every attempt, and an error never counts as a pass.
+  The range after it is a Wilson 95 percent confidence interval.
+- pass^k is the share of cases that passed all k runs, which is what matters for a job that runs every morning.
+- Wrong answers and errors are separate columns.
+  An error is a transport failure, a timeout, output still invalid after every retry, or a prompt over the context window.
+- p50 and p90 are wall time per attempt over attempts that gave a gradable answer.
+- The paired comparison puts the top two models on the same cases and says whether the gap is bigger than the noise, using a paired bootstrap over cases.
+- Raw failures show up to five failed attempts per model with the exact input, the output, and why it failed.
+
+To add a case, add a `[[case]]` table to the suite file; loading checks it, for example that required facts appear in the source text.
+Keep every sample fictional, with addresses on the reserved `.example` domain.
+
 ## Run the tests
 
 ```
@@ -481,6 +534,7 @@ The browser test in `tests/test_admin_browser.py` opens the admin page in headle
 It checks that hostile content stays visible as text on the board, the chat, and the subagent pages, that nothing is injected or run, that all requests stay on the page's origin, and that the browser reports no Content Security Policy violations.
 It also checks every screen at desktop and phone width for horizontal scrolling and for buttons and links shorter than 44px.
 It never calls Ollama and does not use the GPU.
+The eval has its own integration test, which runs one case of each suite on the configured model.
 CI runs lint, format and type checks, and the tests selected by `-m "not integration"`, including the browser test.
 
 ## Layout
@@ -510,12 +564,16 @@ src/back_office/
   gmail/storage.py          secrets/: the client file and one token per account
   gmail/client.py           the read-only Gmail client and the account check
   gmail/commands.py         gmail-login and gmail-status
+  evals/                    model evals: cases, graders, stats, runner, report
 docs/                       admin page screenshots
 tests/                      offline unit and browser tests
 tests/integration/          the real Ollama tests
 examples/                   a sample brief and files to read
+evals/cases/                eval cases, one TOML file per suite
+evals/candidates.toml       the models the eval compares
+docs/evals/                 committed eval reports and their results files
 ```
 
 ## Later stages
 
-These are not built yet: morning email triage, a working chat with the lead (the admin page has the chat shell), the lead with dispatch and parallel subagents, the watcher and watchdog, the project status workflow, scheduling, and model evals.
+These are not built yet: morning email triage, a working chat with the lead (the admin page has the chat shell), the lead with dispatch and parallel subagents, the watcher and watchdog, the project status workflow, and scheduling.

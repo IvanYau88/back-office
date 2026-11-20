@@ -7,7 +7,9 @@ This file is the project's committed home for project-intrinsic agent knowledge:
 - The project is built in stages with a captain review after each one.
   Do not build later-stage features early.
   README lists what is out of scope.
-- Every task has a unique id and a `state/<id>/` folder with `meta.json` and `result.md`.
+- Naming: new code, files, log values, and docs say lead and subagent, never Marshal or minion.
+  Stage 1 code still says minion until a separate rename change; do not rename it in passing.
+  Every task has a unique id and a `state/<id>/` folder with `meta.json` and `result.md`.
   `result.md` starts with a summary of at most 100 words, enforced in `tasks.py`.
 - Safety is enforced in code, not prompts: read-only tools only (`tools/registry.py`), loopback-only model URL (`config.py`), tool output delimited as untrusted data, and tool set and limits fixed before the loop starts (`minion.py`).
   `tests/test_untrusted_content.py` guards this, so keep it passing.
@@ -25,6 +27,9 @@ This file is the project's committed home for project-intrinsic agent knowledge:
   `tests/test_decide_boundary.py` drives `decide()` with a counting fake cloud backend, and one test there scans `src/` so that only `decide/switch.py` refers to `ask_cloud` or the permit mint.
   Keep it passing, and route new code through `CloudGate.ask` instead of editing that test.
   See [Decisions](README.md#decisions).
+- Model evals live in `src/back_office/evals/`, with cases in `evals/cases/` and committed reports and results in `docs/evals/`; README "Model evals" covers running and reading them.
+  Eval inputs reuse the subagent prompt builders in `minion.py`, so editing those prompts changes every case hash and an older results file can no longer be resumed.
+  Real-model eval runs stay out of CI.
 - Log record shape lives only in `logs.py` (`LogRecord`).
   The admin page reads it from there.
 - "Decided" for a task is defined once in `admin/service.py` (`is_decided`, `needs_captain`, `board_status`), so the rail badge and the Needs you column cannot disagree.

@@ -11,6 +11,8 @@ data/
 logs/
 *.log
 *.jsonl
+# Committed eval results, so the committed report can be regenerated.
+!docs/evals/*.jsonl
 
 # Python tooling.
 .venv/
