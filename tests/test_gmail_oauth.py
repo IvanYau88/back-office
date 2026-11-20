@@ -75,6 +75,24 @@ def test_receiver_returns_the_code_and_logs_nothing(capfd: pytest.CaptureFixture
     assert captured.err == ""  # the request line holds the code, so it is never logged
 
 
+def test_receiver_answers_404_to_a_state_that_is_not_ascii(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    with LoopbackReceiver() as receiver:
+        seen: list[tuple[int, str]] = []
+        visit = threading.Thread(
+            target=lambda: seen.extend(
+                [get(receiver, "/?state=%C3%A9&code=x"), get(receiver, "/?state=s&code=c0de")]
+            )
+        )
+        visit.start()
+        code = receiver.wait_for_code("s", 5)
+        visit.join()
+    assert code.reveal() == "c0de"
+    assert [status for status, _ in seen] == [404, 200]
+    assert capfd.readouterr().err == ""
+
+
 @pytest.mark.parametrize(
     ("query", "message"),
     [

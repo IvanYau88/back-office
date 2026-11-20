@@ -3,6 +3,8 @@
 import io
 import itertools
 import json
+import os
+import socket
 import stat
 from dataclasses import replace
 from datetime import timedelta
@@ -30,6 +32,7 @@ from tests.gmail_fakes import (
     BrowserTerminal,
     FakeGoogle,
     client_json,
+    client_path,
     profile_ok,
     token_path,
     two_accounts,
@@ -62,8 +65,8 @@ def text(stream: object) -> str:
     return stream.getvalue()
 
 
-def short_timeout(gmail: GmailConfig, seconds: float = 0.2) -> GmailConfig:
-    return replace(gmail, login_timeout_s=seconds)
+def short_timeout(env: Env, seconds: float = 0.2) -> Env:
+    return replace(env, login_timeout_s=seconds)
 
 
 # --- gmail-login -------------------------------------------------------------------------
@@ -257,7 +260,7 @@ def test_login_ignores_a_redirect_with_the_wrong_state(gmail: GmailConfig) -> No
     write_client(gmail)
     browser = BrowserTerminal(lambda q: {"code": AUTH_CODE, "state": "forged"})
     env, _ = make_env(FakeGoogle(), browser)
-    assert commands.login(short_timeout(gmail, 1.0), ACCOUNT, env) == EXIT_FAILED
+    assert commands.login(gmail, ACCOUNT, short_timeout(env, 1.0)) == EXIT_FAILED
     assert "No sign-in arrived" in text(env.err)
     browser.join()
     assert [status for status, _ in browser.browser_saw] == [404, 404]
@@ -266,7 +269,7 @@ def test_login_ignores_a_redirect_with_the_wrong_state(gmail: GmailConfig) -> No
 def test_login_times_out_with_a_clear_message(gmail: GmailConfig) -> None:
     write_client(gmail)
     env, _ = make_env(FakeGoogle())  # nobody opens the URL
-    assert commands.login(short_timeout(gmail), ACCOUNT, env) == EXIT_FAILED
+    assert commands.login(gmail, ACCOUNT, short_timeout(env)) == EXIT_FAILED
     assert "No sign-in arrived within 0.2 seconds" in text(env.err)
 
 
@@ -288,8 +291,50 @@ def test_login_with_a_rejected_client_says_to_check_the_client_file(gmail: Gmail
 def test_login_without_a_client_file_explains_where_to_put_it(gmail: GmailConfig) -> None:
     env, _ = make_env(FakeGoogle())
     assert commands.login(gmail, ACCOUNT, env) == EXIT_FAILED
-    assert f"No OAuth client file at {gmail.client_file}" in text(env.err)
+    assert f"No OAuth client file at {client_path(gmail)}" in text(env.err)
     assert "Desktop app" in text(env.err)
+
+
+def test_login_that_cannot_create_the_secrets_dir_fails_with_a_plain_message(
+    gmail: GmailConfig, tmp_path: Path
+) -> None:
+    (tmp_path / "secrets").write_text("a file where the directory should be")
+    blocked = replace(gmail, secrets_dir=tmp_path / "secrets" / "inner")
+    env, logger = make_env(FakeGoogle())
+    assert commands.login(blocked, ACCOUNT, env) == EXIT_FAILED
+    assert f"error: cannot create or read {blocked.secrets_dir}" in text(env.err)
+    assert logger.records[-1].output["error"] == "StorageError"
+
+
+def test_login_that_cannot_open_the_loopback_listener_fails_with_a_plain_message(
+    gmail: GmailConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_client(gmail)
+
+    def no_socket(*args: object, **kwargs: object) -> None:
+        raise OSError("address not available")
+
+    monkeypatch.setattr(socket.socket, "bind", no_socket)
+    env, logger = make_env(FakeGoogle())
+    assert commands.login(gmail, ACCOUNT, env) == EXIT_FAILED
+    assert "error: Could not listen on 127.0.0.1 for the sign-in (OSError)." in text(env.err)
+    assert logger.records[-1].output["error"] == "LoginError"
+
+
+def test_login_that_cannot_write_the_token_fails_with_a_plain_message(
+    gmail: GmailConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_client(gmail)
+
+    def disk_full(*args: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(os, "replace", disk_full)
+    env, logger = make_env(FakeGoogle(), BrowserTerminal())
+    assert commands.login(gmail, ACCOUNT, env) == EXIT_FAILED
+    assert f"error: Could not save the sign-in to {token_path(gmail)} (OSError)." in text(env.err)
+    assert logger.records[-1].output["error"] == "StorageError"
+    assert [p.name for p in gmail.secrets_dir.iterdir()] == ["gmail-client.json"]
 
 
 def test_login_rejects_a_web_client(gmail: GmailConfig) -> None:

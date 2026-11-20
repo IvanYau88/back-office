@@ -53,6 +53,10 @@ class LoginError(GmailAuthError):
     """The browser sign-in did not complete: declined, timed out, or refused."""
 
 
+class StorageError(GmailAuthError):
+    """The secrets directory could not be checked, read, or written."""
+
+
 class InsecureStorageError(GmailAuthError):
     """The secrets directory or a file in it is unsafe: tracked by git or too permissive."""
 

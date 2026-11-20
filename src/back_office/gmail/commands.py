@@ -33,6 +33,9 @@ AGENT = "gmail-auth"
 EXIT_OK = 0
 EXIT_FAILED = 1
 
+LOGIN_TIMEOUT_S = 300.0
+"""How long gmail-login waits for the browser sign-in."""
+
 TESTING_SIGN_IN_LIFETIME = timedelta(days=7)
 """Google: an External app in Testing status gets refresh tokens that expire in 7 days."""
 WARN_BEFORE_EXPIRY = timedelta(days=2)
@@ -53,6 +56,7 @@ class Env:
     out: TextIO = field(default_factory=lambda: sys.stdout)
     err: TextIO = field(default_factory=lambda: sys.stderr)
     clock: Clock = _utc_now
+    login_timeout_s: float = LOGIN_TIMEOUT_S
 
 
 def login(config: GmailConfig, account: str, env: Env) -> int:
@@ -65,7 +69,7 @@ def login(config: GmailConfig, account: str, env: Env) -> int:
         client = store.load_client()
         previous = _recorded_email(store, account)
         others = _other_accounts(store, account)
-        http = run.http(config)
+        http = run.http()
         pkce = Pkce.new()
         state = secrets.token_urlsafe(32)
         with LoopbackReceiver() as receiver:
@@ -79,8 +83,8 @@ def login(config: GmailConfig, account: str, env: Env) -> int:
             run.say("")
             run.say(f"  {url}")
             run.say("")
-            run.say(f"Waiting up to {config.login_timeout_s:g} seconds for the sign-in ...")
-            code = receiver.wait_for_code(state, config.login_timeout_s)
+            run.say(f"Waiting up to {env.login_timeout_s:g} seconds for the sign-in ...")
+            code = receiver.wait_for_code(state, env.login_timeout_s)
             grant = exchange_code(http, client, code, pkce, receiver.redirect_uri)
         # Verify which mailbox the token opens before anything is saved.
         gmail = GmailClient(http, AccessToken(grant.access_token, grant.scopes))
@@ -148,7 +152,7 @@ class _StatusChecker:
         self._config = config
         self._store = store
         self._run = run
-        self._http = run.http(config)
+        self._http = run.http()
         self._client: ClientInfo | None = None  # loaded once, on first need
 
     def report(self, label: str) -> str:
@@ -209,7 +213,7 @@ def _other_accounts(store: SecretsStore, account: str) -> dict[str, str]:
 
 
 def _store(config: GmailConfig) -> SecretsStore:
-    return SecretsStore(config.secrets_dir, config.client_file)
+    return SecretsStore(config.secrets_dir)
 
 
 def _lifetime_lines(mode: GmailAppMode, token: StoredToken, now: datetime) -> list[str]:
@@ -264,9 +268,8 @@ class _Run:
     def now(self) -> datetime:
         return self._env.clock()
 
-    def http(self, config: GmailConfig) -> GoogleHttp:
-        transport = self._env.transport or https_transport(config.request_timeout_s)
-        return GoogleHttp(transport, self._log_request)
+    def http(self) -> GoogleHttp:
+        return GoogleHttp(self._env.transport or https_transport(), self._log_request)
 
     def say(self, line: str) -> None:
         print(line, file=self._env.out, flush=True)

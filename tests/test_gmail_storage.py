@@ -15,6 +15,7 @@ from back_office.gmail.errors import (
     ClientFileError,
     InsecureStorageError,
     ScopeError,
+    StorageError,
     TokenCorruptError,
     TokenMissingError,
 )
@@ -43,7 +44,7 @@ TOKEN = StoredToken(
 
 
 def store_for(gmail: GmailConfig) -> SecretsStore:
-    return SecretsStore(gmail.secrets_dir, gmail.client_file)
+    return SecretsStore(gmail.secrets_dir)
 
 
 @pytest.fixture
@@ -103,6 +104,17 @@ def test_check_refuses_a_directory_git_tracks(repo: Path) -> None:
         store_for(gmail).check()
 
 
+def test_check_reports_a_git_that_does_not_answer(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def hang(command: list[str], **kwargs: object) -> None:
+        raise subprocess.TimeoutExpired(command, 30)
+
+    monkeypatch.setattr(subprocess, "run", hang)
+    with pytest.raises(StorageError, match=r"could not ask git .* \(TimeoutExpired\)"):
+        SecretsStore(repo / "secrets").check()
+
+
 def test_check_accepts_an_ignored_untracked_directory(repo: Path) -> None:
     (repo / ".gitignore").write_text("secrets/\n")
     gmail = make_gmail_config(repo)
@@ -145,7 +157,7 @@ def test_save_token_replaces_and_leaves_no_temp_file_on_failure(
         raise OSError("disk full")
 
     monkeypatch.setattr(os, "replace", boom)
-    with pytest.raises(OSError, match="disk full"):
+    with pytest.raises(StorageError, match="Could not save the sign-in"):
         store.save_token(TOKEN)
     assert token_path(gmail).read_text() == before
     assert sorted(p.name for p in gmail.secrets_dir.iterdir()) == ["gmail-token-personal.json"]

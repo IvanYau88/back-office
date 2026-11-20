@@ -23,12 +23,14 @@ from back_office.gmail.errors import (
     ClientFileError,
     InsecureStorageError,
     SignInRequiredError,
+    StorageError,
     TokenCorruptError,
     TokenMissingError,
 )
 from back_office.gmail.policy import require_readonly_scope
 from back_office.gmail.secret import Secret
 
+CLIENT_FILE_NAME = "gmail-client.json"
 TOKEN_FORMAT_VERSION = 1
 TOKEN_PREFIX = "gmail-token-"
 TOKEN_SUFFIX = ".json"
@@ -88,9 +90,9 @@ class StoredToken:
 
 
 class SecretsStore:
-    def __init__(self, directory: Path, client_file: Path) -> None:
+    def __init__(self, directory: Path) -> None:
         self.directory = directory
-        self.client_file = client_file
+        self.client_file = directory / CLIENT_FILE_NAME
 
     def token_path(self, account: str) -> Path:
         return self.directory / f"{TOKEN_PREFIX}{check_label(account)}{TOKEN_SUFFIX}"
@@ -98,10 +100,15 @@ class SecretsStore:
     def check(self) -> None:
         """Create the directory owner-only if needed, then refuse unsafe setups."""
         _check_git(self.directory, (self.client_file, self.token_path("example")))
-        if not self.directory.exists():
-            self.directory.mkdir(mode=0o700, parents=True)
-            self.directory.chmod(0o700)
-        info = self.directory.lstat()
+        try:
+            if not self.directory.exists():
+                self.directory.mkdir(mode=0o700, parents=True)
+                self.directory.chmod(0o700)
+            info = self.directory.lstat()
+        except OSError as exc:
+            raise StorageError(
+                f"cannot create or read {self.directory} ({type(exc).__name__})"
+            ) from None
         if not stat.S_ISDIR(info.st_mode):
             raise InsecureStorageError(f"{self.directory} must be a plain directory, not a link")
         if info.st_uid != os.getuid():
@@ -155,11 +162,20 @@ class SecretsStore:
     def save_token(self, token: StoredToken) -> None:
         """Write one account's token atomically, mode 0600. No other file is touched."""
         target = self.token_path(token.account)
+        try:
+            self._replace(target, token.to_json() + "\n")
+        except OSError as exc:
+            raise StorageError(
+                f"Could not save the sign-in to {target} ({type(exc).__name__}). "
+                "Fix the directory or free disk space, then sign in again."
+            ) from None
+
+    def _replace(self, target: Path, text: str) -> None:
         fd, temp = tempfile.mkstemp(dir=self.directory, prefix=".token-", suffix=".tmp")
         try:
             os.fchmod(fd, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                handle.write(token.to_json() + "\n")
+                handle.write(text)
                 handle.flush()
                 os.fsync(handle.fileno())
             os.replace(temp, target)
@@ -250,10 +266,15 @@ def _check_git(directory: Path, files: tuple[Path, ...]) -> None:
 
 
 def _git(git: str, cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [git, "-C", str(cwd), *args],
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=30,
-    )
+    try:
+        return subprocess.run(
+            [git, "-C", str(cwd), *args],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise StorageError(
+            f"could not ask git whether {cwd} is safe for secrets ({type(exc).__name__})"
+        ) from None

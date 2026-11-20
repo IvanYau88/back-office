@@ -164,7 +164,12 @@ class LoopbackReceiver:
     """
 
     def __init__(self) -> None:
-        self._server = _Server((LOOPBACK_HOST, 0), _Handler)
+        try:
+            self._server = _Server((LOOPBACK_HOST, 0), _Handler)
+        except OSError as exc:
+            raise LoginError(
+                f"Could not listen on {LOOPBACK_HOST} for the sign-in ({type(exc).__name__})."
+            ) from None
         port = self._server.server_address[1]
         self.redirect_uri = f"http://{LOOPBACK_HOST}:{port}/"
 
@@ -206,7 +211,7 @@ class _Handler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         params = {k: v[0] for k, v in parse_qs(url.query).items()}
         if url.path != "/" or not secrets.compare_digest(
-            params.get("state", ""), self.server.expected_state
+            params.get("state", "").encode(), self.server.expected_state.encode()
         ):
             # Not Google's redirect for this sign-in (a favicon, a stale tab): keep waiting.
             self._reply(404, b"Not found.\n")

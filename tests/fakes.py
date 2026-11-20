@@ -47,14 +47,7 @@ def make_config(
 
 
 def make_gmail_config(tmp_path: Path, *, mode: GmailAppMode = GmailAppMode.TESTING) -> GmailConfig:
-    secrets_dir = tmp_path / "secrets"
-    return GmailConfig(
-        secrets_dir=secrets_dir,
-        client_file=secrets_dir / "gmail-client.json",
-        app_mode=mode,
-        login_timeout_s=5.0,
-        request_timeout_s=1.0,
-    )
+    return GmailConfig(secrets_dir=tmp_path / "secrets", app_mode=mode)
 
 
 def reply(

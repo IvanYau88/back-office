@@ -13,27 +13,22 @@ from tests.test_config import REPO_ROOT, raw_config
 def test_repo_config_keeps_gmail_secrets_in_the_gitignored_dir() -> None:
     gmail = load_config(REPO_ROOT / "back-office.toml").gmail
     assert gmail.secrets_dir == REPO_ROOT / "secrets"
-    assert gmail.client_file == REPO_ROOT / "secrets" / "gmail-client.json"
     assert gmail.app_mode is GmailAppMode.TESTING
 
 
 def test_gmail_paths_resolve_against_the_base_dir(tmp_path: Path) -> None:
     gmail = parse_config(raw_config(), base_dir=tmp_path).gmail
-    assert gmail.client_file == tmp_path / "secrets" / "client.json"
-    assert gmail.login_timeout_s == 300.0
+    assert gmail.secrets_dir == tmp_path / "secrets"
 
 
 @pytest.mark.parametrize(
     ("key", "value", "match"),
     [
-        ("client_file", "../client.json", "file name inside secrets_dir"),
-        ("client_file", "sub/client.json", "file name inside secrets_dir"),
-        ("client_file", "..", "file name inside secrets_dir"),
-        ("client_file", "gmail-token-x.json", "file name inside secrets_dir"),
+        ("client_file", "client.json", "unknown keys"),
         ("token_file", "token.json", "unknown keys"),
         ("app_mode", "beta", "app_mode must be one of"),
         ("app_mode", "personal", "app_mode must be one of"),
-        ("login_timeout_s", 0, "out of range"),
+        ("login_timeout_s", 60, "unknown keys"),
         ("refresh_token", "x", "unknown keys"),
     ],
 )

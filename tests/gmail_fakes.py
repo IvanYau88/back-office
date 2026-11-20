@@ -55,11 +55,16 @@ def client_json(kind: str = "installed") -> str:
     )
 
 
+def client_path(config: GmailConfig) -> Path:
+    return config.secrets_dir / "gmail-client.json"
+
+
 def write_client(config: GmailConfig, text: str | None = None) -> Path:
     config.secrets_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-    config.client_file.write_text(text if text is not None else client_json())
-    config.client_file.chmod(0o600)
-    return config.client_file
+    path = client_path(config)
+    path.write_text(text if text is not None else client_json())
+    path.chmod(0o600)
+    return path
 
 
 def token_path(config: GmailConfig, account: str = ACCOUNT) -> Path:

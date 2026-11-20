@@ -21,6 +21,7 @@ from back_office.gmail.secret import Secret
 from back_office.logs import StepStatus
 
 MAX_RESPONSE_BYTES = 1_048_576
+REQUEST_TIMEOUT_S = 30.0
 
 
 @dataclass(frozen=True)
@@ -37,7 +38,7 @@ class Transport(Protocol):
     ) -> HttpResponse: ...
 
 
-def https_transport(timeout_s: float) -> Transport:
+def https_transport(timeout_s: float = REQUEST_TIMEOUT_S) -> Transport:
     """A standard-library HTTPS transport that verifies certificates."""
     context = ssl.create_default_context()
 

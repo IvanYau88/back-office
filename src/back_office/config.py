@@ -59,15 +59,11 @@ class GmailAppMode(StrEnum):
 class GmailConfig:
     """Where the Gmail sign-ins live. Paths only: no secret value is ever in the config.
 
-    Every account shares `client_file`; each account's token is `gmail-token-<label>.json`,
-    in the same `secrets_dir`.
+    `secrets_dir` holds the one client file every account shares and one token per account.
     """
 
     secrets_dir: Path
-    client_file: Path
     app_mode: GmailAppMode
-    login_timeout_s: float
-    request_timeout_s: float
 
 
 DEFAULT_LEAD_NAME = "Lead"
@@ -145,25 +141,13 @@ def parse_config(raw: dict[str, Any], *, base_dir: Path) -> AppConfig:
 
 
 def _gmail(section: dict[str, Any], base_dir: Path) -> GmailConfig:
-    secrets_dir = _path(section, "secrets_dir", "gmail", base_dir)
     mode = _str(section, "app_mode", "gmail")
     if mode not in set(GmailAppMode):
         raise ConfigError(f"[gmail] app_mode must be one of {[m.value for m in GmailAppMode]}")
     return GmailConfig(
-        secrets_dir=secrets_dir,
-        client_file=secrets_dir / _file_name(section, "client_file"),
+        secrets_dir=_path(section, "secrets_dir", "gmail", base_dir),
         app_mode=GmailAppMode(mode),
-        login_timeout_s=_float(section, "login_timeout_s", "gmail", positive=True),
-        request_timeout_s=_float(section, "request_timeout_s", "gmail", positive=True),
     )
-
-
-def _file_name(section: dict[str, Any], key: str) -> str:
-    """A bare file name, so the client file and the tokens always share secrets_dir."""
-    name = _str(section, key, "gmail")
-    if Path(name).name != name or name in {".", ".."} or name.startswith("gmail-token-"):
-        raise ConfigError(f"[gmail] {key} must be a file name inside secrets_dir, got {name!r}")
-    return name
 
 
 _KNOWN_KEYS: dict[str, frozenset[str]] = {
@@ -181,15 +165,7 @@ _KNOWN_KEYS: dict[str, frozenset[str]] = {
     "limits": frozenset({"max_steps", "token_budget", "max_retries", "max_repeated_calls"}),
     "paths": frozenset({"state_dir", "log_path"}),
     "tools.read_text_file": frozenset({"root", "max_file_bytes", "max_return_bytes"}),
-    "gmail": frozenset(
-        {
-            "secrets_dir",
-            "client_file",
-            "app_mode",
-            "login_timeout_s",
-            "request_timeout_s",
-        }
-    ),
+    "gmail": frozenset({"secrets_dir", "app_mode"}),
     "lead": frozenset({"display_name"}),
 }
 

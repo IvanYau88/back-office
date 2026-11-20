@@ -220,7 +220,7 @@ uv run back-office gmail-login --account personal
 uv run back-office gmail-login --account work
 ```
 
-1. The command prints a Google URL and waits up to `login_timeout_s` seconds.
+1. The command prints a Google URL and waits up to 5 minutes.
 2. Open the URL in your Windows browser and choose the Google account for that label.
 3. Google warns that it has not verified the app.
    You created the app yourself, so continue.
@@ -253,7 +253,7 @@ With no token files at all it prints "Gmail: no accounts signed in." and exits 1
 ### Where the secrets live
 
 The client file and the tokens live in `secrets/`, which is gitignored.
-The paths are set in `[gmail]` in `back-office.toml`, which holds no secret values.
+The directory is set in `[gmail]` in `back-office.toml`, which holds no secret values.
 Gmail does not use `.env`, because Google's client file and the tokens are files.
 
 - `secrets/` is created with mode 0700, and each file in it must be 0600.
