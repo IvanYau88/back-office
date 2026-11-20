@@ -21,6 +21,13 @@ class AdapterError(Exception):
     """The model backend could not produce a usable response."""
 
 
+class ContextOverflowError(AdapterError):
+    """The prompt does not fit in the model context window, and Ollama refused it."""
+
+
+_CONTEXT_OVERFLOW_MARKER = "exceeds the available context size"
+
+
 @dataclass(frozen=True)
 class ToolSpec:
     """A tool as the model sees it."""
@@ -55,9 +62,6 @@ class ModelAdapter(Protocol):
     @property
     def model(self) -> str: ...
 
-    @property
-    def num_ctx(self) -> int: ...
-
     def chat(self, messages: Sequence[Message], tools: Sequence[ToolSpec]) -> ChatResult: ...
 
 
@@ -74,16 +78,13 @@ class OllamaAdapter:
     def model(self) -> str:
         return self._config.name
 
-    @property
-    def num_ctx(self) -> int:
-        return self._config.num_ctx
-
     def chat(self, messages: Sequence[Message], tools: Sequence[ToolSpec]) -> ChatResult:
         body: dict[str, Any] = {
             "model": self._config.name,
             "messages": list(messages),
             "stream": False,
             "think": self._config.think,
+            "truncate": False,
             "options": {
                 "num_ctx": self._config.num_ctx,
                 "temperature": self._config.temperature,
@@ -108,7 +109,10 @@ class OllamaAdapter:
 
     def _parse(self, response: dict[str, Any], duration_ms: float) -> ChatResult:
         if "error" in response:
-            raise AdapterError(f"Ollama returned an error: {response['error']}")
+            error = str(response["error"])
+            if _CONTEXT_OVERFLOW_MARKER in error:
+                raise ContextOverflowError(f"Ollama refused the prompt: {error}")
+            raise AdapterError(f"Ollama returned an error: {error}")
         message = response.get("message")
         if not isinstance(message, dict):
             raise AdapterError("Ollama response has no message")

@@ -73,7 +73,6 @@ class ScriptedAdapter:
     """Replays a fixed list of replies and records every request it receives."""
 
     model = "fake-model"
-    num_ctx = 4096
 
     def __init__(self, replies: Sequence[ChatResult | Exception]) -> None:
         self._replies = list(replies)

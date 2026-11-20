@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 
-from back_office.adapter import AdapterError, ChatResult
+from back_office.adapter import AdapterError, ContextOverflowError
 from back_office.brief import Brief
 from back_office.config import Limits
 from back_office.logs import MemoryLogger, StepStatus, StepType
@@ -265,24 +265,16 @@ def test_token_budget(brief: Brief, registry: ToolRegistry, logger: MemoryLogger
     assert len(adapter.requests) == 2
 
 
-@pytest.mark.parametrize("final", [GOOD_FINAL, reply(calls=[("read_text_file", {"path": "x"})])])
-def test_a_prompt_that_fills_the_context_window_fails_the_task(
-    brief: Brief, registry: ToolRegistry, logger: MemoryLogger, final: ChatResult
-) -> None:
-    full = replace(final, prompt_tokens=ScriptedAdapter.num_ctx)
-    result, adapter = run(brief, registry, logger, [reply(calls=[READ]), full, GOOD_FINAL])
-    assert result.state is State.FAILED
-    assert result.failure_reason is FailureReason.CONTEXT_OVERFLOW
-    assert "4096" in result.summary
-    assert len(adapter.requests) == 2
-
-
-def test_a_prompt_just_under_the_context_window_is_fine(
+def test_a_refused_over_long_prompt_fails_the_task_as_context_overflow(
     brief: Brief, registry: ToolRegistry, logger: MemoryLogger
 ) -> None:
-    near = replace(GOOD_FINAL, prompt_tokens=ScriptedAdapter.num_ctx - 1)
-    result, _ = run(brief, registry, logger, [reply(calls=[READ]), near])
-    assert result.ok
+    refused = ContextOverflowError("request (9000 tokens) exceeds the available context size")
+    result, adapter = run(brief, registry, logger, [reply(calls=[READ]), refused, GOOD_FINAL])
+    assert result.state is State.FAILED
+    assert result.failure_reason is FailureReason.CONTEXT_OVERFLOW
+    assert "9000 tokens" in result.summary
+    assert len(adapter.requests) == 2
+    assert logger.records[-1].status is StepStatus.FAILED
 
 
 def test_model_error_fails_the_task(

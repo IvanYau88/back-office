@@ -39,7 +39,9 @@ Loop controls, all set in `back-office.toml`:
 - `token_budget`: total prompt and completion tokens.
   It is checked before each model call, so one call can overshoot it.
 - `num_ctx` in `[model]`: the model context window.
-  When a prompt fills it, the task fails with `context_overflow` instead of letting the model lose the brief.
+  Every request sets `truncate` to false, so Ollama refuses a prompt that does not fit instead of dropping old messages.
+  The task then fails with `context_overflow`.
+  A reply that runs past the window while it is being generated is not detected.
 - `max_retries`: how often the model may retry after invalid tool calls or a rejected final answer.
   The default is 2, and the next failure marks the task failed.
 - `max_repeated_calls`: an identical tool call is never run twice.

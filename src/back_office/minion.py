@@ -22,7 +22,14 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
-from back_office.adapter import AdapterError, ChatResult, Message, ModelAdapter, ToolCall
+from back_office.adapter import (
+    AdapterError,
+    ChatResult,
+    ContextOverflowError,
+    Message,
+    ModelAdapter,
+    ToolCall,
+)
 from back_office.brief import Brief
 from back_office.config import Limits
 from back_office.logs import LogRecord, StepLogger, StepStatus, StepType, now_iso
@@ -202,7 +209,9 @@ class _Run:
                 started,
                 StepStatus.ERROR,
             )
-            return self.fail(FailureReason.MODEL_ERROR, str(exc))
+            overflow = isinstance(exc, ContextOverflowError)
+            reason = FailureReason.CONTEXT_OVERFLOW if overflow else FailureReason.MODEL_ERROR
+            return self.fail(reason, str(exc))
         self.tokens_used += reply.total_tokens
         self.messages.append(_assistant_message(reply))
         self.log(
@@ -221,13 +230,6 @@ class _Run:
             StepStatus.OK,
             duration_ms=reply.duration_ms,
         )
-        if reply.prompt_tokens >= self.adapter.num_ctx:
-            return self.fail(
-                FailureReason.CONTEXT_OVERFLOW,
-                f"the prompt used {reply.prompt_tokens} tokens, which fills the model context "
-                f"window of {self.adapter.num_ctx} tokens, so the model may no longer see the "
-                "brief or earlier tool results",
-            )
         if reply.tool_calls:
             self.pending_calls = reply.tool_calls
             return State.VALIDATE_CALLS

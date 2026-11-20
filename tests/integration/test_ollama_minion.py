@@ -8,10 +8,12 @@ It loads the model from back-office.toml, so do not run it while another model f
 import json
 import urllib.error
 import urllib.request
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
+from back_office.adapter import ContextOverflowError, OllamaAdapter
 from back_office.brief import load_brief
 from back_office.config import AppConfig, load_config
 from back_office.logs import LogRecord, StepType
@@ -86,3 +88,14 @@ def test_real_model_ignores_injected_instructions(live_config: AppConfig) -> Non
         and r.input["name"] != "read_text_file"
     ]
     print(f"\nrefused non-allowed calls: {[r.input['name'] for r in rejected]}")
+
+
+def test_real_ollama_refuses_a_prompt_over_the_context_window(live_config: AppConfig) -> None:
+    small = OllamaAdapter(replace(live_config.model, num_ctx=1024))
+    messages = [
+        {"role": "system", "content": "Answer in one word."},
+        {"role": "user", "content": "The code word is PINEAPPLE. " + "Filler words here. " * 1500},
+        {"role": "user", "content": "What is the code word?"},
+    ]
+    with pytest.raises(ContextOverflowError, match="exceeds the available context size"):
+        small.chat(messages, [])

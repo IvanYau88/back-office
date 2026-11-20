@@ -2,7 +2,13 @@ from typing import Any
 
 import pytest
 
-from back_office.adapter import AdapterError, OllamaAdapter, ToolCall, ToolSpec
+from back_office.adapter import (
+    AdapterError,
+    ContextOverflowError,
+    OllamaAdapter,
+    ToolCall,
+    ToolSpec,
+)
 from tests.fakes import make_config
 
 OLLAMA_REPLY: dict[str, Any] = {
@@ -43,6 +49,7 @@ def test_request_body_comes_from_config(tmp_path: Any) -> None:
     assert body["model"] == "fake-model"
     assert body["stream"] is False
     assert body["think"] is False
+    assert body["truncate"] is False
     assert body["options"] == {"num_ctx": 4096, "temperature": 0.0}
     assert body["messages"] == [{"role": "user", "content": "hi"}]
     assert body["tools"] == [
@@ -82,8 +89,17 @@ def test_plain_text_reply(tmp_path: Any) -> None:
 
 
 def test_error_response_raises(tmp_path: Any) -> None:
-    with pytest.raises(AdapterError, match="model 'x' not found"):
+    with pytest.raises(AdapterError, match="model 'x' not found") as info:
         adapter(Recorder({"error": "model 'x' not found"}), tmp_path).chat([], [])
+    assert not isinstance(info.value, ContextOverflowError)
+
+
+def test_refused_over_long_prompt_raises_context_overflow(tmp_path: Any) -> None:
+    error = (
+        "request (6040 tokens) exceeds the available context size (1024 tokens), try increasing it"
+    )
+    with pytest.raises(ContextOverflowError, match="6040 tokens"):
+        adapter(Recorder({"error": error}), tmp_path).chat([], [])
 
 
 def test_missing_message_raises(tmp_path: Any) -> None:
