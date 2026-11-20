@@ -97,13 +97,16 @@ def _stop_like_ctrl_c(signum: int, frame: FrameType | None) -> None:
 
 
 def run_admin(args: argparse.Namespace) -> int:
-    # A plain `kill`, a closed terminal or a supervisor stop must unwind like Ctrl-C,
-    # so the server closes and the demo's temporary folder is removed.
-    previous = signal.signal(signal.SIGTERM, _stop_like_ctrl_c)
+    # A plain `kill` or supervisor stop (SIGTERM) and a closed terminal (SIGHUP, which
+    # Windows does not have) must unwind like Ctrl-C, so the server closes and the
+    # demo's temporary folder is removed.
+    stop_signals = [signal.SIGTERM, *([signal.SIGHUP] if hasattr(signal, "SIGHUP") else [])]
+    previous = {signum: signal.signal(signum, _stop_like_ctrl_c) for signum in stop_signals}
     try:
         return _run_admin(args)
     finally:
-        signal.signal(signal.SIGTERM, previous)
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
 
 
 def _run_admin(args: argparse.Namespace) -> int:

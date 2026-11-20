@@ -20,6 +20,9 @@ from back_office.logs import LogRecord
 from back_office.tasks import TaskStatus
 from tests.admin_world import Client
 
+# SIGHUP is what a closed terminal sends. Windows does not have it.
+STOP_SIGNALS = [signal.SIGTERM, *([signal.SIGHUP] if hasattr(signal, "SIGHUP") else [])]
+
 
 def tree(root: Path) -> dict[str, bytes | None]:
     """Every path under `root` with its bytes (None for a folder)."""
@@ -166,7 +169,10 @@ def test_the_demo_log_is_in_time_order_like_a_real_one(tmp_path: Path) -> None:
     assert stamps == sorted(stamps)
 
 
-def test_stopping_the_demo_with_sigterm_removes_its_temporary_folder(tmp_path: Path) -> None:
+@pytest.mark.parametrize("stop_signal", STOP_SIGNALS, ids=lambda s: s.name)
+def test_stopping_the_demo_with_a_signal_removes_its_temporary_folder(
+    tmp_path: Path, stop_signal: signal.Signals
+) -> None:
     """A plain `kill`, a closed terminal or a supervisor stop must clean up like Ctrl-C."""
     process = subprocess.Popen(
         [sys.executable, "-m", "back_office", "admin", "--demo", "--port", "0"],
@@ -182,7 +188,7 @@ def test_stopping_the_demo_with_sigterm_removes_its_temporary_folder(tmp_path: P
         (demo_root,) = tmp_path.glob("back-office-demo-*")
         assert (demo_root / "state").is_dir()
 
-        process.send_signal(signal.SIGTERM)
+        process.send_signal(stop_signal)
         _, errors = process.communicate(timeout=10)
     finally:
         process.kill()
