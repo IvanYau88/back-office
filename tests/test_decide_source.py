@@ -3,7 +3,8 @@
 import pytest
 
 from back_office.decide.source import Source, check_fields
-from back_office.gmail.storage import AccountLabelError, check_label
+from back_office.gmail.errors import AccountLabelError
+from back_office.gmail.storage import check_label
 
 LABELS = [
     "personal",

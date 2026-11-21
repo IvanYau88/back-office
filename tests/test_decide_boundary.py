@@ -87,7 +87,7 @@ ENTRY_POINTS = [direct_setup, config_setup]
     [*NOT_ALLOWED, ForgedSource("other"), malformed_source(), renamed_source()],
 )
 def test_a_source_that_is_not_switched_on_sends_nothing_and_is_decided_locally(
-    build: Any, source: object
+    build: Any, source: Any
 ) -> None:
     cloud = FakeCloud([answer("urgent", 1.0)])
     local = FakeBackend("fake-local", [answer("later", 0.9)])
