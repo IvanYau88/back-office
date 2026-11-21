@@ -52,3 +52,10 @@ kind = "browser"
 label = "real browser run by other work"
 start = 2026-11-20T19:29:31-06:00
 end = 2026-11-20T19:29:39-06:00
+
+# Reported as "about 36 seconds, ending about 19:58 local", so the bounds are approximate.
+[[event]]
+kind = "browser"
+label = "browser tests from a validation step on another branch (about 36 s, times approximate)"
+start = 2026-11-20T19:57:24-06:00
+end = 2026-11-20T19:58:00-06:00
