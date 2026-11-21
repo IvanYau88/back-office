@@ -1,4 +1,4 @@
-"""Command-line entry point: run one subagent on a brief file, run model evals, or sign in to Gmail."""
+"""Command-line entry point: run a subagent, run model evals, or sign in to Gmail."""
 
 import argparse
 import signal
