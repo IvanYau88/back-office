@@ -1,3 +1,4 @@
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -7,6 +8,7 @@ from back_office.config import AppConfig
 from back_office.logs import MemoryLogger
 from back_office.runner import build_registry
 from back_office.tools.registry import ToolRegistry
+from tests.decide_fakes import UNSCRIPTED_CALLS
 from tests.fakes import make_config
 
 
@@ -40,3 +42,11 @@ def brief() -> Brief:
         allowed_tools=("read_text_file",),
         done_criteria="A summary with a quote from notes.txt as evidence.",
     )
+
+
+@pytest.fixture(autouse=True)
+def no_unscripted_backend_calls() -> Iterator[None]:
+    """A decision fake that is called with no reply scripted records it, and the test fails."""
+    UNSCRIPTED_CALLS.clear()
+    yield
+    assert UNSCRIPTED_CALLS == [], f"unscripted backend calls: {UNSCRIPTED_CALLS}"

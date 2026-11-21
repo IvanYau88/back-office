@@ -60,10 +60,24 @@ class DecisionBackend(Protocol):
     """A backend on this machine: the small local model, or the subagent model for escalation.
 
     `model` names the model for the step log. A backend raises `BackendError` when it cannot
-    answer, and `BackendRateLimited` when it is rate limited.
+    answer, and `BackendRateLimited` when it is rate limited. It must never implement
+    `ask_cloud`: `DecisionSetup` refuses a backend that does, so a cloud backend cannot be
+    put in a local slot.
     """
 
     @property
     def model(self) -> str: ...
 
     def answer(self, request: DecisionRequest) -> RawAnswer: ...
+
+
+def read_model(backend: object) -> str:
+    """Read a backend's `model` once, and check it is a non-blank string.
+
+    Callers do this before the backend is ever asked anything and keep the string, so a
+    `model` that fails or changes later can neither break a step log nor hide a send.
+    """
+    model = getattr(backend, "model", None)
+    if type(model) is not str or not model.strip():
+        raise TypeError("a backend must have a non-blank string `model`")
+    return model

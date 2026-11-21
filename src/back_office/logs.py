@@ -72,13 +72,17 @@ class DecisionAttemptLog(TypedDict):
 class DecisionLogOutput(TypedDict):
     """`output` of a DECISION record, and the source of the admin timeline's backend line.
 
-    `outcome` is "decided" or "needs_captain". `option` and `confidence` are None unless it is
-    decided. `backend` is the slot that gave the accepted answer, None when it needs the captain.
+    `outcome` is "decided", "needs_captain", or "aborted". Aborted means an exception that is
+    not an `Exception`, such as `KeyboardInterrupt`, cut the call short: `error` is its class
+    name, and `cloud_send` still says whether the cloud backend was allowed to be sent anything.
+    `option` and `confidence` are None unless it is decided. `backend` is the slot that gave
+    the accepted answer, None otherwise.
     `cloud_send` says why the cloud backend was or was not used: "allowed_account" or
     "allowed_folder" when the source is switched on, otherwise a denial reason such as
-    "not_listed". `fallback` is why a cloud failure fell back to local ("backend_error" or
-    "rate_limited"), and `escalation` is why the first-pass backend's answer was not accepted and
-    the subagent model was asked. Each is None when it did not happen.
+    "not_listed".
+    `fallback` is why a cloud failure fell back to local ("backend_error" or "rate_limited").
+    `escalation` is why the first-pass backend's answer was not accepted and the subagent model
+    was asked. Each is None when it did not happen.
     """
 
     outcome: str
@@ -89,6 +93,7 @@ class DecisionLogOutput(TypedDict):
     fallback: str | None
     escalation: str | None
     attempts: list[DecisionAttemptLog]
+    error: str | None
 
 
 @dataclass(frozen=True)

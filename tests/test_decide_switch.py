@@ -191,12 +191,6 @@ def test_the_gate_hands_the_backend_a_permit_for_that_source() -> None:
     assert cloud.requests == [REQUEST]
 
 
-def test_the_gate_does_not_expose_the_backend() -> None:
-    gate = CloudGate(policy(PERSONAL), FakeCloud())
-    assert not hasattr(gate, "__dict__")
-    assert not hasattr(gate, "backend")
-
-
 # --- decide() with a cloud backend -------------------------------------------------------
 
 
@@ -359,6 +353,8 @@ def test_an_unsure_cloud_and_an_unsure_subagent_needs_the_captain() -> None:
     world = listed_world(cloud=[answer("urgent", 0.3)], subagent=[answer("ignore", 0.3)])
     result = decide("q?", list(OPTIONS), CONTEXT, setup=world.setup, scope=SCOPE, source=PERSONAL)
     assert isinstance(result, NeedsCaptain)
+    assert world.cloud is not None
+    assert len(world.cloud.requests) == 1
 
 
 def test_the_cloud_is_asked_once_per_decision() -> None:

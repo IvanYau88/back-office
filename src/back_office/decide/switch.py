@@ -6,19 +6,26 @@ keep a caller from skipping it:
 
 - `CloudGate` holds the cloud backend privately. `decide()` is given the gate, never the backend.
 - `CloudBackend.ask_cloud` needs a `CloudPermit`, and only `SourcePolicy.check` can make one.
-- `ask_cloud` has its own name, so a cloud backend passed in a local slot is never called.
+- `ask_cloud` has its own name, `DecisionSetup` refuses a local backend that has it, and
+  `CloudGate` refuses a cloud backend that has `answer`, so one object cannot fill both roles.
 
 The answer is no unless the source is explicitly switched on. A source that is missing, is not
 exactly a `Source`, is malformed, or is not listed gets no. A no is a normal result: the
 decision is made by the local backend instead of failing.
 """
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final, Protocol
 
-from back_office.decide.backends import DecisionRequest, Problem, RawAnswer, problem_for
+from back_office.decide.backends import (
+    DecisionRequest,
+    Problem,
+    RawAnswer,
+    problem_for,
+    read_model,
+)
 from back_office.decide.source import Source, check_entries, check_fields
 
 
@@ -106,13 +113,23 @@ class CloudBackend(Protocol):
     """The optional cloud backend. It cannot be called without a `CloudPermit`.
 
     `model` names the model for the step log. It raises `BackendError` on failure and
-    `BackendRateLimited` when rate limited.
+    `BackendRateLimited` when rate limited. `ask_cloud` makes exactly one request: any retry
+    belongs to code that goes through the gate again, so the log shows every send.
+
+    A cloud backend must never implement `answer`, the method of a local backend. `CloudGate`
+    refuses one that does, and `DecisionSetup` refuses a local backend that has `ask_cloud`.
     """
 
     @property
     def model(self) -> str: ...
 
     def ask_cloud(self, request: DecisionRequest, permit: CloudPermit) -> RawAnswer: ...
+
+
+def is_cloud_backend(backend: object) -> bool:
+    """True for anything that implements `ask_cloud`. `DecisionSetup` refuses such an object
+    in a local slot. This keeps the name `ask_cloud` out of every module but this one."""
+    return hasattr(backend, "ask_cloud")
 
 
 @dataclass(frozen=True)
@@ -143,24 +160,39 @@ class CloudFailed:
 class CloudGate:
     """The only route to the cloud backend. `ask` checks the policy before anything is sent."""
 
-    __slots__ = ("_backend", "_policy")
+    __slots__ = ("_backend", "_model", "_policy")
 
     def __init__(self, policy: SourcePolicy, backend: CloudBackend) -> None:
+        if type(policy) is not SourcePolicy:
+            raise TypeError("a CloudGate needs a SourcePolicy")
+        if hasattr(backend, "answer"):
+            raise TypeError("a cloud backend must not implement `answer`, which is for local ones")
         self._policy = policy
         self._backend = backend
+        self._model = read_model(backend)
 
     @property
     def model(self) -> str:
-        return self._backend.model
+        """The cloud backend's model name, read once when the gate was built."""
+        return self._model
 
     def ask(
-        self, request: DecisionRequest, source: object
+        self,
+        request: DecisionRequest,
+        source: object,
+        *,
+        on_verdict: Callable[[SendReason], None] | None = None,
     ) -> CloudRefused | CloudAnswered | CloudFailed:
         """Send `request` to the cloud backend only if `source` is switched on.
 
-        A backend failure comes back as `CloudFailed`, and the caller falls back to local.
+        `on_verdict` is told the policy's reason after the check and before anything is sent,
+        so the caller knows the send was allowed even if the backend then raises something
+        that is not an `Exception`. A backend failure comes back as `CloudFailed`, and the
+        caller falls back to local.
         """
         verdict = self._policy.check(source)
+        if on_verdict is not None:
+            on_verdict(verdict.reason)
         if verdict.permit is None or verdict.reason not in _ALLOWED:
             return CloudRefused(verdict.reason)
         try:

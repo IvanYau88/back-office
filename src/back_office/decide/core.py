@@ -22,7 +22,7 @@ The context text is never logged, whichever backend answered.
 
 import math
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum, auto
 
 from back_office.config import DecisionConfig, check_threshold
@@ -32,6 +32,7 @@ from back_office.decide.backends import (
     Problem,
     RawAnswer,
     problem_for,
+    read_model,
 )
 from back_office.decide.source import Source, check_fields
 from back_office.decide.switch import (
@@ -42,6 +43,7 @@ from back_office.decide.switch import (
     CloudRefused,
     SendReason,
     SourcePolicy,
+    is_cloud_backend,
 )
 from back_office.logs import (
     DecisionAttemptLog,
@@ -112,8 +114,11 @@ type Decision = Decided | NeedsCaptain
 class DecisionSetup:
     """The backends and limits `decide` runs with. Fixed before any decision is made.
 
-    `cloud` is None when there is no cloud backend. `decide` never sees the cloud backend itself,
-    only its gate, so it cannot reach the backend without the per-source check.
+    `cloud` is None when there is no cloud backend, and otherwise exactly a `CloudGate`: any other
+    object, even one that looks like a gate, is refused, because the gate is what runs the
+    per-source check. `decide` never sees the cloud backend itself. A local or escalation
+    backend that has `ask_cloud` is refused too, so a cloud backend cannot be put in those
+    slots. Each backend's `model` is read here once, before anything is sent.
     """
 
     threshold: float
@@ -121,9 +126,21 @@ class DecisionSetup:
     escalation: DecisionBackend
     logger: StepLogger
     cloud: CloudGate | None = None
+    local_model: str = field(init=False)
+    escalation_model: str = field(init=False)
 
     def __post_init__(self) -> None:
         check_threshold(self.threshold)
+        if self.cloud is not None and type(self.cloud) is not CloudGate:
+            raise TypeError("the cloud slot must be a CloudGate or None")
+        for slot, backend in (("local", self.local), ("escalation", self.escalation)):
+            if is_cloud_backend(backend):
+                raise TypeError(
+                    f"the {slot} backend has ask_cloud: a cloud backend can only be reached "
+                    "through a CloudGate"
+                )
+        object.__setattr__(self, "local_model", read_model(self.local))
+        object.__setattr__(self, "escalation_model", read_model(self.escalation))
 
     @classmethod
     def from_config(
@@ -173,15 +190,42 @@ def decide(
     `question` and `options` are fixed text written by code and are logged. `context` is the
     content to judge: it may be mail text, it goes only to a backend, and it is never logged.
     `source` says where the content came from. Without one, or when the source is not switched
-    on for the cloud backend, the decision is made by the local backend.
+    on for the cloud backend, the decision is made by the local backend. One DECISION record is
+    written for every call that gets this far, including one that is cut short by an exception
+    that is not an `Exception` (such as `KeyboardInterrupt`), which is then raised again.
     """
     request = DecisionRequest(
         _check_question(question), check_options(options), _check_text(context)
     )
+    machine = _Machine(setup, request, source)
     started = time.perf_counter()
-    result = _Machine(setup, request, source).run()
+    try:
+        result = machine.run()
+    except BaseException as exc:
+        # Something may already have been sent, so the record is written before it propagates.
+        elapsed_ms = round((time.perf_counter() - started) * 1000, 3)
+        _write_log(
+            setup,
+            scope,
+            request,
+            source=source,
+            trace=machine.trace(),
+            result=None,
+            error=type(exc).__name__,
+            elapsed_ms=elapsed_ms,
+        )
+        raise
     elapsed_ms = round((time.perf_counter() - started) * 1000, 3)
-    _write_log(setup, scope, request, source=source, result=result, elapsed_ms=elapsed_ms)
+    _write_log(
+        setup,
+        scope,
+        request,
+        source=source,
+        trace=result,
+        result=result,
+        error=None,
+        elapsed_ms=elapsed_ms,
+    )
     return result
 
 
@@ -253,33 +297,49 @@ class _Machine:
                 case _State.CLOUD:
                     state = self._cloud()
                 case _State.LOCAL:
-                    state = self._local_or_subagent(BackendSlot.LOCAL, self._setup.local)
+                    state = self._local_or_subagent(
+                        BackendSlot.LOCAL, self._setup.local, self._setup.local_model
+                    )
                 case _State.ESCALATE:
-                    state = self._local_or_subagent(BackendSlot.SUBAGENT, self._setup.escalation)
+                    state = self._local_or_subagent(
+                        BackendSlot.SUBAGENT, self._setup.escalation, self._setup.escalation_model
+                    )
+        trace = self.trace()
         if self._accepted is None:
             return NeedsCaptain(
-                cloud_send=self._cloud_send,
-                fallback=self._fallback,
-                escalation=self._escalation,
-                attempts=tuple(self._attempts),
+                cloud_send=trace.cloud_send,
+                fallback=trace.fallback,
+                escalation=trace.escalation,
+                attempts=trace.attempts,
             )
         option, confidence, backend = self._accepted
         return Decided(
-            cloud_send=self._cloud_send,
-            fallback=self._fallback,
-            escalation=self._escalation,
-            attempts=tuple(self._attempts),
+            cloud_send=trace.cloud_send,
+            fallback=trace.fallback,
+            escalation=trace.escalation,
+            attempts=trace.attempts,
             option=option,
             confidence=confidence,
             backend=backend,
         )
 
+    def trace(self) -> _Result:
+        """What has happened so far. Also used for the record of a call that was cut short."""
+        return _Result(
+            cloud_send=self._cloud_send,
+            fallback=self._fallback,
+            escalation=self._escalation,
+            attempts=tuple(self._attempts),
+        )
+
+    def _note_verdict(self, reason: SendReason) -> None:
+        self._cloud_send = reason
+
     def _cloud(self) -> _State:
         gate = self._setup.cloud
         if gate is None:
             return _State.LOCAL
-        reply = gate.ask(self._request, self._source)
-        self._cloud_send = reply.reason
+        reply = gate.ask(self._request, self._source, on_verdict=self._note_verdict)
         match reply:
             case CloudRefused():
                 return _State.LOCAL  # nothing was sent, and the decision is still made
@@ -292,15 +352,15 @@ class _Machine:
             case CloudAnswered():
                 return self._judge(BackendSlot.CLOUD, gate.model, reply.answer, _State.ESCALATE)
 
-    def _local_or_subagent(self, slot: BackendSlot, backend: DecisionBackend) -> _State:
+    def _local_or_subagent(self, slot: BackendSlot, backend: DecisionBackend, model: str) -> _State:
         after_problem = _State.ESCALATE if slot is BackendSlot.LOCAL else _State.NEEDS_CAPTAIN
         try:
             raw = backend.answer(self._request)
         except Exception as exc:
             problem = problem_for(exc)
-            self._attempts.append(Attempt(slot, backend.model, problem, error=type(exc).__name__))
+            self._attempts.append(Attempt(slot, model, problem, error=type(exc).__name__))
             return self._after_problem(after_problem, problem)
-        return self._judge(slot, backend.model, raw, after_problem)
+        return self._judge(slot, model, raw, after_problem)
 
     def _judge(self, slot: BackendSlot, model: str, raw: RawAnswer, after: _State) -> _State:
         checked = validate_answer(raw, self._request.options)
@@ -328,7 +388,9 @@ def _write_log(
     request: DecisionRequest,
     *,
     source: object,
-    result: Decision,
+    trace: _Result,
+    result: Decision | None,
+    error: str | None,
     elapsed_ms: float,
 ) -> None:
     decided = isinstance(result, Decided)
@@ -341,7 +403,7 @@ def _write_log(
             "confidence": a.confidence,
             "error": a.error,
         }
-        for a in result.attempts
+        for a in trace.attempts
     ]
     log_input: DecisionLogInput = {
         "question": request.question,
@@ -351,14 +413,15 @@ def _write_log(
         "threshold": setup.threshold,
     }
     log_output: DecisionLogOutput = {
-        "outcome": "decided" if decided else "needs_captain",
+        "outcome": "aborted" if result is None else "decided" if decided else "needs_captain",
         "option": result.option if isinstance(result, Decided) else None,
         "confidence": result.confidence if isinstance(result, Decided) else None,
         "backend": result.backend.value if isinstance(result, Decided) else None,
-        "cloud_send": result.cloud_send.value,
-        "fallback": result.fallback.value if result.fallback else None,
-        "escalation": result.escalation.value if result.escalation else None,
+        "cloud_send": trace.cloud_send.value,
+        "fallback": trace.fallback.value if trace.fallback else None,
+        "escalation": trace.escalation.value if trace.escalation else None,
         "attempts": attempts,
+        "error": error,
     }
     setup.logger.write(
         LogRecord(
@@ -366,13 +429,19 @@ def _write_log(
             task_id=scope.task_id,
             timestamp=now_iso(),
             agent=scope.agent,
-            model=result.attempts[-1].model if result.attempts else "none",
+            model=trace.attempts[-1].model if trace.attempts else "none",
             step=scope.step,
             step_type=StepType.DECISION,
             input=log_input,
             output=log_output,
             duration_ms=elapsed_ms,
-            status=StepStatus.OK if decided else StepStatus.REJECTED,
+            status=(
+                StepStatus.ERROR
+                if result is None
+                else StepStatus.OK
+                if decided
+                else StepStatus.REJECTED
+            ),
         )
     )
 

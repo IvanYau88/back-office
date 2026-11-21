@@ -13,6 +13,10 @@ CONTEXT = "CONTEXT-CANARY: the contract is attached"
 SCOPE = LogScope(request_id="r1", task_id="t1", agent="lead")
 THRESHOLD = 0.8
 
+# Every fake records a call it has no scripted reply for here, instead of raising into code that
+# catches exceptions. An autouse fixture in conftest.py fails the test if this is not empty.
+UNSCRIPTED_CALLS: list[str] = []
+
 
 def answer(option: object = "urgent", confidence: object = 0.9) -> RawAnswer:
     return RawAnswer(option, confidence)
@@ -21,7 +25,7 @@ def answer(option: object = "urgent", confidence: object = 0.9) -> RawAnswer:
 class FakeBackend:
     """A local or subagent backend. Each reply is a RawAnswer or an exception to raise."""
 
-    def __init__(self, model: str, replies: Sequence[RawAnswer | Exception] = ()) -> None:
+    def __init__(self, model: str, replies: Sequence[RawAnswer | BaseException] = ()) -> None:
         self.model = model
         self._replies = list(replies)
         self.requests: list[DecisionRequest] = []
@@ -29,9 +33,10 @@ class FakeBackend:
     def answer(self, request: DecisionRequest) -> RawAnswer:
         self.requests.append(request)
         if not self._replies:
-            raise AssertionError(f"{self.model} was called more often than the test scripted")
+            UNSCRIPTED_CALLS.append(self.model)
+            return RawAnswer(None, None)
         item = self._replies.pop(0)
-        if isinstance(item, Exception):
+        if isinstance(item, BaseException):
             raise item
         return item
 
@@ -39,7 +44,7 @@ class FakeBackend:
 class FakeCloud:
     """A cloud backend that records every request and the permit it came with."""
 
-    def __init__(self, replies: Sequence[RawAnswer | Exception] = ()) -> None:
+    def __init__(self, replies: Sequence[RawAnswer | BaseException] = ()) -> None:
         self.model = "fake-cloud"
         self._replies = list(replies)
         self.requests: list[DecisionRequest] = []
@@ -49,9 +54,10 @@ class FakeCloud:
         self.requests.append(request)
         self.permits.append(permit)
         if not self._replies:
-            raise AssertionError("the cloud backend was called more often than scripted")
+            UNSCRIPTED_CALLS.append(self.model)
+            return RawAnswer(None, None)
         item = self._replies.pop(0)
-        if isinstance(item, Exception):
+        if isinstance(item, BaseException):
             raise item
         return item
 
@@ -60,15 +66,27 @@ class RateLimit(BackendRateLimited):
     pass
 
 
+class DualCloud(FakeCloud):
+    """A cloud client that also has the local backends' `answer` method. It must be refused."""
+
+    def answer(self, request: DecisionRequest) -> RawAnswer:
+        self.requests.append(request)
+        return RawAnswer("urgent", 1.0)
+
+
+class Abort(BaseException):
+    """Not an `Exception`, like KeyboardInterrupt: nothing in the decision code catches it."""
+
+
 class World:
     """One setup with fake backends and a memory logger, built the way config builds it."""
 
     def __init__(
         self,
         *,
-        local: Sequence[RawAnswer | Exception] = (),
-        subagent: Sequence[RawAnswer | Exception] = (),
-        cloud: Sequence[RawAnswer | Exception] | None = None,
+        local: Sequence[RawAnswer | BaseException] = (),
+        subagent: Sequence[RawAnswer | BaseException] = (),
+        cloud: Sequence[RawAnswer | BaseException] | None = None,
         enabled: bool = True,
         sources: Sequence[Source] = (),
         threshold: float = THRESHOLD,

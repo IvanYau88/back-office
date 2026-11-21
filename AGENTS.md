@@ -21,8 +21,9 @@ This file is the project's committed home for project-intrinsic agent knowledge:
 - Never write the em dash character in any text.
   Markdown has one sentence per line.
 - Decisions: `decide/switch.py` is the one place that says what may be sent to the cloud backend, and `CloudGate.ask` is the only route to it.
-  Never log context text or exception text, and never call `ask_cloud` from anywhere else.
-  `tests/test_decide_boundary.py` guards this, so keep it passing.
+  Never log context text or exception text.
+  `tests/test_decide_boundary.py` drives `decide()` with a counting fake cloud backend, and one test there scans `src/` so that only `decide/switch.py` refers to `ask_cloud` or the permit mint.
+  Keep it passing, and route new code through `CloudGate.ask` instead of editing that test.
   See [Decisions](README.md#decisions).
 - Log record shape lives only in `logs.py` (`LogRecord`).
   The admin page reads it from there.

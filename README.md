@@ -333,7 +333,12 @@ No key or other secret belongs in `back-office.toml`.
 
 The cloud backend is reached only through `CloudGate.ask`, which runs the check first.
 `decide()` is given the gate and never the backend, and the backend cannot be called without a permit that only the policy can issue.
-`tests/test_decide_boundary.py` guards this, so keep it passing.
+`DecisionSetup` accepts exactly a `CloudGate` or nothing in its cloud slot, and refuses a local or escalation backend that has `ask_cloud`.
+`CloudGate` refuses a cloud backend that has `answer`, so one object cannot fill both roles.
+Every backend's model name is read once, before anything is sent.
+`tests/test_decide_boundary.py` runs `decide()` with a counting fake cloud backend and denied, unknown, malformed, and allowed sources.
+It also scans the production code in `src/` and fails if anything outside `decide/switch.py` refers to `ask_cloud` or the permit mint, because no behaviour test can show that future code never does.
+Keep it passing, and route new code through `CloudGate.ask` instead of editing that test.
 
 When the answer is no, `decide()` uses the local backend and still makes the decision.
 A refusal to send is not a failure.
@@ -342,6 +347,7 @@ When the cloud backend fails or is rate limited, `decide()` falls back to the lo
 ### What is logged
 
 Each call writes one `decision` step-log record, so the request timeline on the admin page can show it.
+The record is written even when an exception that is not an `Exception`, such as `KeyboardInterrupt`, cuts the call short after something may have been sent, and its outcome is then `aborted`.
 It names the backend that answered, whether the cloud backend was used and why, and any fallback or escalation with its reason.
 See `DecisionLogInput` and `DecisionLogOutput` in [`logs.py`](src/back_office/logs.py).
 The context text is never logged, whichever backend answers, and only its length is.
