@@ -35,3 +35,20 @@ max_return_bytes = 8192
 [gmail]
 secrets_dir = "secrets"
 app_mode = "testing"  # testing or production; see README
+
+# Judgment calls with a fixed set of answers (see README, Decisions).
+# An answer below `threshold` is never acted on: the subagent model is asked, and if it is also
+# unsure, the call goes on the board for the captain.
+[decision]
+threshold = 0.8
+
+# The optional cloud backend. Off by default. Turning it on for a source is the one case besides
+# Gmail where content leaves this machine. A source that is not listed is always decided locally.
+# List each mail account or folder you switch on, one table per entry, for example:
+#   [[decision.cloud.sources]]
+#   account = "personal"         # the whole account, every folder in it
+#   [[decision.cloud.sources]]
+#   account = "work"
+#   folder = "Receipts"          # only this folder of that account
+[decision.cloud]
+enabled = false

@@ -10,7 +10,7 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Protocol, TypedDict
 
 
 class StepType(StrEnum):
@@ -20,6 +20,7 @@ class StepType(StrEnum):
     DONE_CHECK = "done_check"
     TERMINAL = "terminal"
     HTTP_REQUEST = "http_request"  # an outbound call to an allow-listed Google host
+    DECISION = "decision"  # one `decide()` call; input and output are the shapes below
 
 
 class StepStatus(StrEnum):
@@ -27,6 +28,72 @@ class StepStatus(StrEnum):
     ERROR = "error"  # the step ran and failed in a way the loop can recover from
     REJECTED = "rejected"  # code refused the step (invalid, not allowed, repeated)
     FAILED = "failed"  # the step ended the task unsuccessfully
+
+
+class DecisionSourceLog(TypedDict):
+    """The mail account label and optional folder a decision is about. Never any mail text."""
+
+    account: str
+    folder: str | None
+
+
+class DecisionLogInput(TypedDict):
+    """`input` of a DECISION record.
+
+    The context text is never logged, whatever the source: only its length is. The question and
+    the options are fixed text written by code, so they are safe to keep.
+    """
+
+    question: str
+    options: list[str]
+    context_chars: int
+    source: DecisionSourceLog | None  # None when the call named no valid source
+    threshold: float
+
+
+class DecisionAttemptLog(TypedDict):
+    """One backend tried during a decision, in the order tried.
+
+    `backend` is the slot: "cloud", "local", or "subagent" (the escalation backend). `problem`
+    is None for the accepted answer, otherwise why the answer was not used: "below_threshold",
+    "invalid_option", "invalid_confidence", "backend_error", or "rate_limited". `option` and
+    `confidence` are kept only when the answer was valid, so a rejected answer is never echoed.
+    `error` is the exception class name only, never its text, which could quote a request.
+    """
+
+    backend: str
+    model: str
+    problem: str | None
+    option: str | None
+    confidence: float | None
+    error: str | None
+
+
+class DecisionLogOutput(TypedDict):
+    """`output` of a DECISION record, and the source of the admin timeline's backend line.
+
+    `outcome` is "decided", "needs_captain", or "aborted". Aborted means an exception that is
+    not an `Exception`, such as `KeyboardInterrupt`, cut the call short: `error` is its class
+    name, and `cloud_send` still says whether the cloud backend was allowed to be sent anything.
+    `option` and `confidence` are None unless it is decided. `backend` is the slot that gave
+    the accepted answer, None otherwise.
+    `cloud_send` says why the cloud backend was or was not used: "allowed_account" or
+    "allowed_folder" when the source is switched on, otherwise a denial reason such as
+    "not_listed".
+    `fallback` is why a cloud failure fell back to local ("backend_error" or "rate_limited").
+    `escalation` is why the first-pass backend's answer was not accepted and the subagent model
+    was asked. Each is None when it did not happen.
+    """
+
+    outcome: str
+    option: str | None
+    confidence: float | None
+    backend: str | None
+    cloud_send: str
+    fallback: str | None
+    escalation: str | None
+    attempts: list[DecisionAttemptLog]
+    error: str | None
 
 
 @dataclass(frozen=True)
