@@ -1,0 +1,37 @@
+# Candidate models for `back-office eval run`.
+# The Ollama URL and timeouts come from [model] in back-office.toml; each candidate sets the rest.
+# temperature is each model's own default from its Ollama model file, the sampling its makers
+# recommend. think is on wherever Ollama lists thinking for the model.
+# All five are Q4_K_M. Pull with: ollama pull <name>
+
+# Installed before the eval.
+[[candidate]]
+name = "qwen3:14b"
+num_ctx = 8192
+temperature = 0.6
+think = true
+
+[[candidate]]
+name = "qwen3-vl:8b"
+num_ctx = 8192
+temperature = 1.0
+think = true
+
+# Pulled for the eval.
+[[candidate]]
+name = "qwen3.5:4b-q4_K_M"
+num_ctx = 8192
+temperature = 1.0
+think = true
+
+[[candidate]]
+name = "gemma4:12b-it-q4_K_M"
+num_ctx = 8192
+temperature = 1.0
+think = true
+
+[[candidate]]
+name = "ministral-3:14b-instruct-2512-q4_K_M"
+num_ctx = 8192
+temperature = 0.15
+think = false

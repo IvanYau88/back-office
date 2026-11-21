@@ -1,11 +1,19 @@
 """Test doubles: a scripted model adapter and helpers to build config and replies."""
 
 import json
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from back_office.adapter import ChatResult, Message, ToolCall, ToolSpec
+from back_office.adapter import (
+    AdapterError,
+    ChatResult,
+    LoadedModel,
+    Message,
+    ModelInfo,
+    ToolCall,
+    ToolSpec,
+)
 from back_office.config import (
     AppConfig,
     GmailAppMode,
@@ -93,3 +101,57 @@ class ScriptedAdapter:
         if isinstance(item, Exception):
             raise item
         return item
+
+
+class FakeHost:
+    """An eval host: answers chat with `respond` and fakes Ollama's model management."""
+
+    def __init__(
+        self,
+        name: str,
+        respond: Callable[[list[Message], tuple[str, ...]], ChatResult | Exception],
+        *,
+        capabilities: tuple[str, ...] = ("completion", "tools", "thinking"),
+        loaded: Sequence[LoadedModel] = (),
+        reachable: bool = True,
+    ) -> None:
+        self.model = name
+        self._respond = respond
+        self.capabilities = capabilities
+        self.resident: list[LoadedModel] = list(loaded)
+        self.reachable = reachable
+        self.unloaded: list[str] = []
+        self.chats = 0
+
+    def chat(self, messages: Sequence[Message], tools: Sequence[ToolSpec]) -> ChatResult:
+        self.chats += 1
+        item = self._respond([dict(m) for m in messages], tuple(t.name for t in tools))
+        if isinstance(item, Exception):
+            raise item
+        if not any(m.name == self.model for m in self.resident):
+            self.resident.append(LoadedModel(self.model, 1_000, 1_000))
+        return item
+
+    def server_version(self) -> str:
+        if not self.reachable:
+            raise AdapterError("cannot reach Ollama")
+        return "0.0.test"
+
+    def describe(self) -> ModelInfo:
+        return ModelInfo(
+            name=self.model,
+            family="fake",
+            parameter_size="1B",
+            quantization="Q4_K_M",
+            license="Apache License Version 2.0",
+            capabilities=self.capabilities,
+            disk_bytes=900,
+        )
+
+    def loaded(self) -> tuple[LoadedModel, ...]:
+        return tuple(self.resident)
+
+    def unload(self, name: str | None = None) -> None:
+        target = name or self.model
+        self.unloaded.append(target)
+        self.resident = [m for m in self.resident if m.name != target]

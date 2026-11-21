@@ -1,7 +1,9 @@
 """The only module that talks to Ollama.
 
 `ModelAdapter` is the interface the rest of the code depends on.
-`OllamaAdapter` implements it over Ollama's `/api/chat` endpoint using the standard library.
+`OllamaAdapter` implements it over Ollama's HTTP API using the standard library.
+It also answers the few questions the eval needs about the Ollama host: what a model is,
+what is loaded and how much of it sits on the GPU, and how to unload a model.
 """
 
 import http.client
@@ -23,6 +25,14 @@ class AdapterError(Exception):
 
 class ContextOverflowError(AdapterError):
     """The prompt does not fit in the model context window, and Ollama refused it."""
+
+
+class AdapterTimeoutError(AdapterError):
+    """Ollama did not answer within the configured timeout."""
+
+
+class MalformedResponseError(AdapterError):
+    """Ollama answered, but the model output could not be parsed, for example a broken tool call."""
 
 
 _CONTEXT_OVERFLOW_MARKER = "exceeds the available context size"
@@ -58,6 +68,32 @@ class ChatResult:
         return self.prompt_tokens + self.completion_tokens
 
 
+@dataclass(frozen=True)
+class ModelInfo:
+    """What Ollama reports about an installed model."""
+
+    name: str
+    family: str
+    parameter_size: str
+    quantization: str
+    license: str  # the first lines of the license text, or "" if Ollama has none
+    capabilities: tuple[str, ...]
+    disk_bytes: int
+
+
+@dataclass(frozen=True)
+class LoadedModel:
+    """A model Ollama holds in memory, from its process listing."""
+
+    name: str
+    size_bytes: int  # total memory the loaded model uses
+    vram_bytes: int  # the part of it on the GPU
+
+    @property
+    def fully_on_gpu(self) -> bool:
+        return self.size_bytes > 0 and self.vram_bytes >= self.size_bytes
+
+
 class ModelAdapter(Protocol):
     @property
     def model(self) -> str: ...
@@ -65,14 +101,17 @@ class ModelAdapter(Protocol):
     def chat(self, messages: Sequence[Message], tools: Sequence[ToolSpec]) -> ChatResult: ...
 
 
-type Transport = Callable[[str, dict[str, Any]], dict[str, Any]]
-"""Posts a JSON body to a path and returns the decoded JSON response. Swappable in tests."""
+type Transport = Callable[[str, str, dict[str, Any] | None], dict[str, Any]]
+"""Sends (method, path, JSON body or None) and returns the decoded JSON response.
+
+Swappable in tests.
+"""
 
 
 class OllamaAdapter:
     def __init__(self, config: ModelConfig, transport: Transport | None = None) -> None:
         self._config = config
-        self._transport = transport or self._http_post
+        self._transport = transport or self._http
 
     @property
     def model(self) -> str:
@@ -103,9 +142,62 @@ class OllamaAdapter:
                 for t in tools
             ]
         started = time.perf_counter()
-        response = self._transport("/api/chat", body)
+        response = self._transport("POST", "/api/chat", body)
         duration_ms = (time.perf_counter() - started) * 1000
         return self._parse(response, duration_ms)
+
+    # --- host queries used by the eval ---------------------------------------------------
+
+    def server_version(self) -> str:
+        response = self._checked(self._transport("GET", "/api/version", None))
+        return str(response.get("version") or "")
+
+    def describe(self) -> ModelInfo:
+        """Size, quantization, license, and capabilities of this adapter's model."""
+        shown = self._checked(self._transport("POST", "/api/show", {"model": self._config.name}))
+        tags = self._checked(self._transport("GET", "/api/tags", None))
+        details = shown.get("details") or {}
+        disk_bytes = next(
+            (
+                int(m.get("size") or 0)
+                for m in tags.get("models") or []
+                if m.get("name") == self._config.name
+            ),
+            0,
+        )
+        return ModelInfo(
+            name=self._config.name,
+            family=str(details.get("family") or ""),
+            parameter_size=str(details.get("parameter_size") or ""),
+            quantization=str(details.get("quantization_level") or ""),
+            license=_license_headline(str(shown.get("license") or "")),
+            capabilities=tuple(str(c) for c in shown.get("capabilities") or []),
+            disk_bytes=disk_bytes,
+        )
+
+    def loaded(self) -> tuple[LoadedModel, ...]:
+        """Every model Ollama has in memory right now, with how much of it is on the GPU."""
+        response = self._checked(self._transport("GET", "/api/ps", None))
+        return tuple(
+            LoadedModel(
+                name=str(m.get("name") or m.get("model") or ""),
+                size_bytes=int(m.get("size") or 0),
+                vram_bytes=int(m.get("size_vram") or 0),
+            )
+            for m in response.get("models") or []
+        )
+
+    def unload(self, name: str | None = None) -> None:
+        """Ask Ollama to drop a model (this adapter's model by default) from memory now."""
+        body = {"model": name or self._config.name, "keep_alive": 0}
+        self._checked(self._transport("POST", "/api/generate", body))
+
+    # --- internals -----------------------------------------------------------------------
+
+    def _checked(self, response: dict[str, Any]) -> dict[str, Any]:
+        if "error" in response:
+            raise AdapterError(f"Ollama returned an error: {response['error']}")
+        return response
 
     def _parse(self, response: dict[str, Any], duration_ms: float) -> ChatResult:
         if "error" in response:
@@ -120,7 +212,7 @@ class OllamaAdapter:
         for raw in message.get("tool_calls") or []:
             function = raw.get("function") if isinstance(raw, dict) else None
             if not isinstance(function, dict) or not isinstance(function.get("name"), str):
-                raise AdapterError(f"malformed tool call from Ollama: {raw!r}")
+                raise MalformedResponseError(f"malformed tool call from Ollama: {raw!r}")
             calls.append(ToolCall(name=function["name"], arguments=function.get("arguments", {})))
         return ChatResult(
             content=message.get("content") or "",
@@ -132,7 +224,7 @@ class OllamaAdapter:
             model=self._config.name,
         )
 
-    def _http_post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
+    def _http(self, method: str, path: str, body: dict[str, Any] | None) -> dict[str, Any]:
         parts = urlsplit(self._config.base_url)
         host = parts.hostname or ""
         connection = http.client.HTTPConnection(
@@ -143,14 +235,13 @@ class OllamaAdapter:
                 connection.connect()
                 if connection.sock is not None:
                     connection.sock.settimeout(self._config.request_timeout_s)
-                payload = json.dumps(body).encode("utf-8")
-                connection.request(
-                    "POST", path, body=payload, headers={"Content-Type": "application/json"}
-                )
+                payload = None if body is None else json.dumps(body).encode("utf-8")
+                headers = {} if body is None else {"Content-Type": "application/json"}
+                connection.request(method, path, body=payload, headers=headers)
                 response = connection.getresponse()
                 data = response.read()
             except TimeoutError as exc:
-                raise AdapterError(f"timed out talking to Ollama at {parts.netloc}") from exc
+                raise AdapterTimeoutError(f"timed out talking to Ollama at {parts.netloc}") from exc
             except OSError as exc:
                 raise AdapterError(f"cannot reach Ollama at {parts.netloc}: {exc}") from exc
             except http.client.HTTPException as exc:
@@ -166,3 +257,10 @@ class OllamaAdapter:
         if response.status != 200 and "error" not in decoded:
             raise AdapterError(f"Ollama returned HTTP {response.status}")
         return decoded
+
+
+def _license_headline(text: str, max_chars: int = 60) -> str:
+    """The first two non-blank lines of a license, squashed to one short line."""
+    lines = [" ".join(line.split()) for line in text.splitlines() if line.strip()]
+    headline = " ".join(lines[:2])
+    return headline if len(headline) <= max_chars else headline[: max_chars - 3] + "..."
