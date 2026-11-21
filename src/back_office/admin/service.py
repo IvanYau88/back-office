@@ -50,6 +50,27 @@ RECENT_RUNS = 10
 _TASK_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
 
+def is_decided(task_id: str, decided: DecisionLog) -> bool:
+    """The one definition of "decided": the append-only decisions record has a line for the task."""
+    return task_id in decided.by_task
+
+
+def needs_captain(task_id: str, meta: Meta, decided: DecisionLog) -> bool:
+    """A task needs the captain when it is in needs-you and has no decision yet.
+
+    The rail badge, the "Needs you" column, the chat cards, the subagent status and "Next
+    decision" all read this, so they cannot disagree.
+    """
+    return meta.status is TaskStatus.NEEDS_YOU and not is_decided(task_id, decided)
+
+
+def board_status(task_id: str, meta: Meta, decided: DecisionLog) -> TaskStatus:
+    """The column a task is shown in. A decided needs-you task moves to Done."""
+    if meta.status is TaskStatus.NEEDS_YOU and is_decided(task_id, decided):
+        return TaskStatus.DONE
+    return meta.status
+
+
 class UnreadableError(Exception):
     """A record on disk cannot be used. The message says why."""
 
@@ -179,7 +200,7 @@ class AdminService:
         loaded, unreadable = self._load_tasks()
         tasks: dict[TaskStatus, list[tuple[str, Meta]]] = {status: [] for _, _, status in COLUMNS}
         for task_id, meta in loaded:
-            tasks[meta.status].append((task_id, meta))
+            tasks[board_status(task_id, meta, decided)].append((task_id, meta))
         columns = [
             {
                 "key": key,
@@ -193,11 +214,7 @@ class AdminService:
             }
             for key, label, status in COLUMNS
         ]
-        waiting = [
-            (task_id, meta)
-            for task_id, meta in tasks[TaskStatus.NEEDS_YOU]
-            if task_id not in decided.by_task
-        ]
+        waiting = tasks[TaskStatus.NEEDS_YOU]  # every task in this column is undecided
         chat = self._read_chat()
         return {
             "generated_at": now_iso(),
@@ -265,9 +282,7 @@ class AdminService:
         if self._chat_path is None:
             loaded, _ = self._load_tasks()
             waiting = [
-                (task_id, meta)
-                for task_id, meta in loaded
-                if meta.status is TaskStatus.NEEDS_YOU and task_id not in decided.by_task
+                (task_id, meta) for task_id, meta in loaded if needs_captain(task_id, meta, decided)
             ]
             waiting.sort(key=lambda item: (item[1].created_at, item[0]))
             return {
@@ -462,17 +477,9 @@ class AdminService:
         The focus task is the oldest undecided needs-you task, else the newest running task,
         else the newest task. The page and the row both describe it.
         """
-        waiting = sum(
-            1
-            for task_id, meta in mine
-            if meta.status is TaskStatus.NEEDS_YOU and task_id not in decided.by_task
-        )
+        undecided = [(i, m) for i, m in mine if needs_captain(i, m, decided)]
+        waiting = len(undecided)
         running = [(task_id, meta) for task_id, meta in mine if meta.status is TaskStatus.RUNNING]
-        undecided = [
-            (task_id, meta)
-            for task_id, meta in mine
-            if meta.status is TaskStatus.NEEDS_YOU and task_id not in decided.by_task
-        ]
         latest_id, latest = undecided[-1] if undecided else (running or mine)[0]
         if waiting:
             state = "waiting"

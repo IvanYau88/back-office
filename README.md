@@ -291,6 +291,7 @@ The server binds to 127.0.0.1 and accepts requests addressed to that IP and its 
 It has no login, so it must never be reachable from the network.
 
 The page has three columns on a wide window: a left rail, the main view, and a side panel.
+The chat and the subagent pages are exactly as tall as the window on a wide screen: only the message list or the work area scrolls, and the composer stays at the bottom.
 On a narrower window the side panel moves under the main view, and on a phone everything stacks in one column.
 
 The left rail:
@@ -310,6 +311,9 @@ The views:
   A step that nothing records yet, such as the lead's plan, is left out rather than made up.
   "Next decision" opens the oldest undecided task that needs you.
 - **Board** (`#/board`), with four columns: Working, Needs you, Done, and Failed.
+  Needs you holds only undecided tasks, and the count on the rail badge is the same number.
+  Once you have allowed or denied a task it moves to Done with an "Approved" or "Rejected" label.
+  The server decides this in one place, from the decisions file (`is_decided` in `admin/service.py`).
   Each column shows up to 100 cards, newest first.
   A card shows the title, subagent, and task id, then a progress bar and "Step N of M" while it runs, or a one-line summary when it has finished.
   Older records without a title appear as "Untitled task".

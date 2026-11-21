@@ -443,11 +443,41 @@ def test_a_decision_is_final_and_leaves_the_needs_you_count(world: World) -> Non
     world.service.decide(task, Choice.REJECT, task)
     overview = world.service.overview()
     assert overview["needs_you_count"] == 1
-    decided = next(c for c in column(overview, "needs_you")["cards"] if c["id"] == task)
+    assert task not in [c["id"] for c in column(overview, "needs_you")["cards"]]
+    decided = next(c for c in column(overview, "done")["cards"] if c["id"] == task)
     assert decided["decision"]["choice"] == "reject"
     with pytest.raises(DecisionRefusedError, match="already denied"):
         world.service.decide(task, Choice.APPROVE, task)
     assert len(world.decisions_path.read_text().splitlines()) == 1
+
+
+def test_a_decided_task_moves_to_done_and_the_count_matches_the_column(world: World) -> None:
+    approved = "20260101-100000-aaaaaaaa"
+    rejected = "20260101-100001-bbbbbbbb"
+    open_task = "20260101-100002-cccccccc"
+    for task in (approved, rejected, open_task):
+        world.add_task(task, TaskStatus.NEEDS_YOU)
+    world.service.decide(approved, Choice.APPROVE, approved)
+    world.service.decide(rejected, Choice.REJECT, rejected)
+    overview = world.service.overview()
+    needs = column(overview, "needs_you")
+    assert [c["id"] for c in needs["cards"]] == [open_task]
+    assert needs["total"] == overview["needs_you_count"] == 1
+    assert overview["next_decision"] == open_task
+    done = {c["id"]: c["decision"]["choice"] for c in column(overview, "done")["cards"]}
+    assert done == {approved: "approve", rejected: "reject"}
+    assert column(overview, "done")["total"] == 2
+    assert world.service.chat()["waiting"][0]["card"]["id"] == open_task
+    assert len(world.service.chat()["waiting"]) == 1
+
+
+def test_deciding_the_last_task_empties_the_needs_you_column(world: World) -> None:
+    task = "20260101-100000-aaaaaaaa"
+    world.add_task(task, TaskStatus.NEEDS_YOU)
+    world.service.decide(task, Choice.APPROVE, task)
+    overview = world.service.overview()
+    assert column(overview, "needs_you")["total"] == overview["needs_you_count"] == 0
+    assert overview["next_decision"] is None
 
 
 def test_deciding_runs_no_action_and_changes_no_task_record(world: World) -> None:

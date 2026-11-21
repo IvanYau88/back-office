@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 from playwright.sync_api import Browser, Dialog, Page, ViewportSize, expect, sync_playwright
 
+from back_office.admin.chat import ChatMessage, Role, write_chat
 from back_office.admin.launch import admin_server
 from back_office.tasks import TaskStatus
 from tests.admin_world import HOSTILE, make_world, serving
@@ -253,12 +254,12 @@ def test_allow_in_the_chat_records_the_decision_inline(browser: Browser, fresh_d
         page = watched.page
         card = page.locator(".approval", has_text=CATERING)
         card.get_by_role("button", name="Allow").click()
-        expect(card.locator(".pill")).to_have_text("Allowed")
+        expect(card.locator(".pill")).to_have_text("Approved")
         expect(card.get_by_role("button")).to_have_count(0)
         expect(page.locator(".nav-link .badge")).to_contain_text("1")
         page.locator(".nav-link", has_text="Board").click()
         decided = page.locator(".card", has_text=CATERING)
-        expect(decided.locator(".pill")).to_have_text("Allowed")
+        expect(decided.locator(".pill")).to_have_text("Approved")
         watched.assert_nothing_was_injected()
 
 
@@ -309,8 +310,9 @@ def test_board_cards_show_progress_and_waiting_and_the_detail_uses_allow_and_den
     expect(waiting.locator(".pill")).to_have_text("Waiting on you")
     waiting.click()
     expect(page.locator("#panel .actions button")).to_have_text(["Allow", "Deny"])
-    expect(page.locator("body")).not_to_contain_text("Approve")
-    expect(page.locator("body")).not_to_contain_text("Reject")
+    # The buttons say Allow and Deny. "Approved" and "Rejected" only label a decision already made.
+    expect(page.get_by_role("button", name="Approve", exact=True)).to_have_count(0)
+    expect(page.get_by_role("button", name="Reject", exact=True)).to_have_count(0)
 
 
 # ---- the subagent page -----------------------------------------------------------------------
@@ -344,7 +346,7 @@ def test_the_subagent_page_is_read_only_and_points_back_to_the_lead(watched: Wat
     tools = side.locator("table").first
     expect(tools.locator("tbody tr")).to_have_text(["read_text_fileRead"])
     expect(side.locator(".runs tbody tr")).to_have_count(4)
-    expect(side.locator(".runs .pill", has_text="Allowed")).to_have_count(1)
+    expect(side.locator(".runs .pill", has_text="Approved")).to_have_count(1)
     expect(side.locator(".chips").last.locator(".chip")).to_have_count(4)
     bar.get_by_role("link", name="Go to Hugo's chat").click()
     expect(page.locator(".chat-head h1")).to_have_text("Hugo")
@@ -427,3 +429,108 @@ def test_keyboard_focus_is_visible(watched: Watched) -> None:
         " return [s.outlineStyle, s.outlineWidth, s.outlineColor]; }"
     )
     assert outline == ["solid", "2px", "rgb(31, 95, 191)"]
+
+
+def chat_world(root: Path, messages: int) -> Path:
+    path = root / "chat.jsonl"
+    write_chat(
+        path,
+        [
+            ChatMessage(
+                Role.LEAD if n % 2 else Role.CAPTAIN,
+                f"Message {n}. " + "A longer line of chat text. " * (n % 4),
+                f"2026-01-01T10:{n % 60:02d}:00+00:00",
+            )
+            for n in range(messages)
+        ],
+    )
+    return path
+
+
+DOCUMENT_HEIGHT = "document.documentElement.scrollHeight"
+THREAD_FITS = """
+() => { const t = document.querySelector(".thread"); return [t.scrollHeight, t.clientHeight]; }
+"""
+
+
+def test_the_demo_chat_is_exactly_the_viewport_tall_and_only_the_thread_scrolls(
+    browser: Browser, origin: str
+) -> None:
+    with watching(browser, origin, "/#/lead") as watched:
+        page = watched.page
+        expect(page.locator(".thread")).to_be_visible()
+        assert page.evaluate(DOCUMENT_HEIGHT) == DESKTOP["height"]
+        scroll_height, client_height = page.evaluate(THREAD_FITS)
+        assert scroll_height > client_height
+        composer = page.locator(".composer").bounding_box()
+        assert composer is not None
+        assert composer["y"] + composer["height"] <= DESKTOP["height"]
+        page.mouse.wheel(0, 5000)
+        assert page.evaluate("window.scrollY") == 0
+
+
+@pytest.mark.parametrize("count", [1, 120], ids=["few", "many"])
+def test_the_chat_stays_the_viewport_tall_with_few_and_many_messages(
+    browser: Browser, tmp_path: Path, count: int
+) -> None:
+    world = make_world(tmp_path, chat_path=chat_world(tmp_path, count))
+    with serving(world) as client, watching(browser, client.origin, "/#/lead") as watched:
+        page = watched.page
+        expect(page.locator(".messages > li")).to_have_count(count)
+        assert page.evaluate(DOCUMENT_HEIGHT) <= DESKTOP["height"]
+        scroll_height, client_height = page.evaluate(THREAD_FITS)
+        assert (scroll_height > client_height) == (count > 20)
+        composer = page.locator(".composer").bounding_box()
+        assert composer is not None
+        assert composer["y"] + composer["height"] == pytest.approx(DESKTOP["height"], abs=1)
+        watched.assert_nothing_was_injected()
+
+
+def test_the_board_and_logs_still_scroll_the_page(browser: Browser, origin: str) -> None:
+    with watching(browser, origin, "/#/logs") as watched:
+        page = watched.page
+        expect(page.locator(".log-row").first).to_be_visible()
+        assert page.evaluate(DOCUMENT_HEIGHT) > DESKTOP["height"]
+        page.goto(f"{origin}/#/board")
+        expect(page.locator(".card").first).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollWidth") <= DESKTOP["width"]
+
+
+# ---- the badge and the Needs you column agree ------------------------------------------------
+
+
+def count_in_header(page: Page, key: str) -> int:
+    return int(page.locator(f".column.{key} .column-count").inner_text())
+
+
+def badge_count(page: Page) -> int:
+    badge = page.locator(".nav-link .badge")
+    return int(badge.first.inner_text().split()[0]) if badge.count() else 0
+
+
+def test_the_badge_and_the_needs_you_column_agree_before_and_after_a_decision(
+    browser: Browser, fresh_demo: str
+) -> None:
+    with watching(browser, fresh_demo) as watched:
+        page = watched.page
+        page.locator(".nav-link", has_text="Board").click()
+        needs = page.locator(".column.needs_you .card")
+        done = page.locator(".column.done .card")
+        expect(needs).to_have_count(2)
+        assert badge_count(page) == count_in_header(page, "needs_you") == 2
+        # The task the captain already approved is in Done, labelled, and not in Needs you.
+        earlier = page.locator(".card", has_text="Renew the co-working desk")
+        expect(
+            page.locator(".column.done .card", has_text="Renew the co-working desk")
+        ).to_have_count(1)
+        expect(earlier.locator(".pill")).to_have_text("Approved")
+        expect(done).to_have_count(4)
+        needs.filter(has_text=CATERING).click()
+        page.locator("#panel").get_by_role("button", name="Deny").click()
+        expect(needs).to_have_count(1)
+        expect(page.locator(".nav-link .badge")).to_contain_text("1")
+        denied = page.locator(".column.done .card", has_text=CATERING)
+        expect(denied.locator(".pill")).to_have_text("Rejected")
+        expect(done).to_have_count(5)
+        assert badge_count(page) == needs.count() == count_in_header(page, "needs_you") == 1
+        watched.assert_nothing_was_injected()
