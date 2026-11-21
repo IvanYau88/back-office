@@ -1,114 +1,181 @@
-"""Structural guards for what may leave this machine, in the style of the Gmail network guard.
+"""What may leave this machine, proved by running the public entry points of the decision layer.
 
-The decision layer has no real backend yet, so these tests check the shape the later backend
-must fit into: the cloud method is called from exactly one place, the decision package opens no
-connection of its own, and `decide()` can only be handed the gate.
+A counting fake cloud backend records every call. Anything not explicitly switched on must give
+zero cloud calls, and the decision must still be made locally.
 """
 
-import ast
-import inspect
-from pathlib import Path
+from typing import Any
 
-import back_office
-from back_office.decide import core, switch
-from back_office.decide.core import DecisionSetup
-from back_office.decide.source import ACCOUNT_LABEL
-from back_office.decide.switch import CloudGate
-from back_office.gmail.storage import _LABEL
+import pytest
 
-SRC = Path(back_office.__file__).parent
-DECIDE = SRC / "decide"
-NETWORK_MODULES = {
-    "http",
-    "urllib",
-    "socket",
-    "ftplib",
-    "smtplib",
-    "ssl",
-    "asyncio",
-    "httpx",
-    "requests",
-    "aiohttp",
-    "ollama",
-    "google",
-}
+from back_office.config import CloudConfig, DecisionConfig
+from back_office.decide.backends import DecisionRequest
+from back_office.decide.core import BackendSlot, Decided, DecisionSetup, decide
+from back_office.decide.source import Source
+from back_office.decide.switch import CloudGate, CloudPermit, CloudRefused, SourcePolicy
+from back_office.logs import MemoryLogger
+from tests.decide_fakes import CONTEXT, OPTIONS, SCOPE, FakeBackend, FakeCloud, answer
 
+ALLOWED_ACCOUNT = Source("personal")
+ALLOWED_FOLDER = Source("work", "Receipts")
+ENTRIES = (ALLOWED_ACCOUNT, ALLOWED_FOLDER)
 
-def calls_of(method: str) -> list[tuple[str, int]]:
-    found = []
-    for path in sorted(SRC.rglob("*.py")):
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if (
-                isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Attribute)
-                and node.func.attr == method
-            ):
-                found.append((str(path.relative_to(SRC)), node.lineno))
-    return found
+NOT_ALLOWED: list[Any] = [
+    None,
+    Source("other"),
+    Source("work"),
+    Source("work", "Inbox"),
+    Source("work", "receipts"),
+    "personal",
+    ("personal", None),
+    {"account": "personal"},
+    b"personal",
+    object(),
+]
 
 
-def test_the_cloud_method_is_called_from_exactly_one_place_and_it_is_behind_the_check() -> None:
-    calls = calls_of("ask_cloud")
-    assert [path for path, _ in calls] == ["decide/switch.py"]
-    source = inspect.getsource(switch.CloudGate.ask)
-    assert source.index("self._policy.check(") < source.index(".ask_cloud(")
+class ForgedSource(Source):
+    """Looks like an allowed source to `==` and `hash`, but is not exactly a Source."""
+
+    def __eq__(self, other: object) -> bool:
+        return True
+
+    def __hash__(self) -> int:
+        return hash(ALLOWED_ACCOUNT)
 
 
-def test_only_the_policy_makes_permits() -> None:
-    constructions = []
-    for path in sorted(SRC.rglob("*.py")):
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if (
-                isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Name)
-                and node.func.id == "CloudPermit"
-            ):
-                constructions.append(str(path.relative_to(SRC)))
-    assert constructions == ["decide/switch.py"]
+def malformed_source() -> Source:
+    source = Source("work", "Inbox")
+    object.__setattr__(source, "account", "personal")
+    object.__setattr__(source, "folder", " Receipts ")
+    return source
 
 
-def test_the_production_code_builds_the_gate_in_one_place_from_the_config() -> None:
-    builders = []
-    for path in sorted(SRC.rglob("*.py")):
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if (
-                isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Name)
-                and node.func.id == "CloudGate"
-            ):
-                builders.append(str(path.relative_to(SRC)))
-    assert builders == ["decide/core.py"]
+def renamed_source() -> Source:
+    source = Source("other")
+    object.__setattr__(source, "account", "Personal!")
+    return source
 
 
-def test_decide_is_handed_the_gate_and_never_the_cloud_backend() -> None:
-    hints = inspect.get_annotations(DecisionSetup)
-    assert hints["cloud"] == CloudGate | None
-    assert "CloudBackend" not in inspect.getsource(core.decide)
-    assert "CloudBackend" not in inspect.getsource(core._Machine)
+def direct_setup(cloud: FakeCloud, local: FakeBackend) -> DecisionSetup:
+    gate = CloudGate(SourcePolicy(enabled=True, sources=ENTRIES), cloud)
+    return DecisionSetup(
+        threshold=0.8,
+        local=local,
+        escalation=FakeBackend("fake-subagent"),
+        logger=MemoryLogger(),
+        cloud=gate,
+    )
 
 
-def test_the_decision_package_opens_no_connection_of_its_own() -> None:
-    imported = set()
-    for path in sorted(DECIDE.glob("*.py")):
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if isinstance(node, ast.Import):
-                imported |= {alias.name.split(".")[0] for alias in node.names}
-            elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
-                imported.add(node.module.split(".")[0])
-    assert not imported & NETWORK_MODULES, sorted(imported & NETWORK_MODULES)
+def config_setup(cloud: FakeCloud, local: FakeBackend) -> DecisionSetup:
+    return DecisionSetup.from_config(
+        DecisionConfig(cloud=CloudConfig(enabled=True, sources=ENTRIES)),
+        local=local,
+        escalation=FakeBackend("fake-subagent"),
+        logger=MemoryLogger(),
+        cloud_backend=cloud,
+    )
 
 
-def test_the_decision_package_never_imports_the_model_adapter_or_the_gmail_client() -> None:
-    imported = set()
-    for path in sorted(DECIDE.glob("*.py")):
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if isinstance(node, ast.Import):
-                imported |= {alias.name for alias in node.names}
-            elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
-                imported.add(node.module)
-    forbidden = ("back_office.adapter", "back_office.minion", "back_office.runner")
-    assert not {m for m in imported if m.startswith((*forbidden, "back_office.gmail"))}
+ENTRY_POINTS = [direct_setup, config_setup]
 
 
-def test_the_source_label_rule_matches_the_gmail_account_label_rule() -> None:
-    assert ACCOUNT_LABEL.pattern == _LABEL.pattern
+@pytest.mark.parametrize("build", ENTRY_POINTS)
+@pytest.mark.parametrize(
+    "source",
+    [*NOT_ALLOWED, ForgedSource("other"), malformed_source(), renamed_source()],
+)
+def test_a_source_that_is_not_switched_on_sends_nothing_and_is_decided_locally(
+    build: Any, source: object
+) -> None:
+    cloud = FakeCloud([answer("urgent", 1.0)])
+    local = FakeBackend("fake-local", [answer("later", 0.9)])
+    result = decide(
+        "q?", list(OPTIONS), CONTEXT, setup=build(cloud, local), scope=SCOPE, source=source
+    )
+    assert isinstance(result, Decided)
+    assert (result.option, result.backend) == ("later", BackendSlot.LOCAL)
+    assert cloud.requests == []
+    assert cloud.permits == []
+    assert len(local.requests) == 1
+
+
+@pytest.mark.parametrize("build", ENTRY_POINTS)
+@pytest.mark.parametrize("source", [ALLOWED_ACCOUNT, Source("personal", "Any"), ALLOWED_FOLDER])
+def test_a_switched_on_source_is_the_only_thing_that_reaches_the_cloud(
+    build: Any, source: Source
+) -> None:
+    cloud = FakeCloud([answer("urgent", 1.0)])
+    local = FakeBackend("fake-local")
+    result = decide(
+        "q?", list(OPTIONS), CONTEXT, setup=build(cloud, local), scope=SCOPE, source=source
+    )
+    assert isinstance(result, Decided)
+    assert result.backend is BackendSlot.CLOUD
+    assert len(cloud.requests) == 1
+    assert [p.source for p in cloud.permits] == [source]
+    assert local.requests == []
+
+
+@pytest.mark.parametrize("build", ENTRY_POINTS)
+def test_without_a_source_argument_nothing_is_sent(build: Any) -> None:
+    cloud = FakeCloud([answer("urgent", 1.0)])
+    local = FakeBackend("fake-local", [answer("later", 0.9)])
+    result = decide("q?", list(OPTIONS), CONTEXT, setup=build(cloud, local), scope=SCOPE)
+    assert isinstance(result, Decided)
+    assert result.backend is BackendSlot.LOCAL
+    assert cloud.requests == []
+
+
+def test_the_config_never_builds_a_gate_when_cloud_is_off_or_has_no_backend() -> None:
+    cloud = FakeCloud([answer("urgent", 1.0)])
+    off = DecisionConfig(cloud=CloudConfig(enabled=False, sources=ENTRIES))
+    for config, backend in ((off, cloud), (DecisionConfig(cloud=CloudConfig(True, ENTRIES)), None)):
+        local = FakeBackend("fake-local", [answer("later", 0.9)])
+        setup = DecisionSetup.from_config(
+            config,
+            local=local,
+            escalation=FakeBackend("fake-subagent"),
+            logger=MemoryLogger(),
+            cloud_backend=backend,
+        )
+        result = decide(
+            "q?", list(OPTIONS), CONTEXT, setup=setup, scope=SCOPE, source=ALLOWED_ACCOUNT
+        )
+        assert isinstance(result, Decided)
+        assert result.backend is BackendSlot.LOCAL
+    assert cloud.requests == []
+
+
+def test_a_cloud_backend_put_in_a_local_slot_is_never_called() -> None:
+    cloud = FakeCloud([answer("urgent", 1.0)])
+    setup = DecisionSetup(
+        threshold=0.8,
+        local=cloud,  # type: ignore[arg-type]
+        escalation=cloud,  # type: ignore[arg-type]
+        logger=MemoryLogger(),
+    )
+    decide("q?", list(OPTIONS), CONTEXT, setup=setup, scope=SCOPE, source=ALLOWED_ACCOUNT)
+    assert cloud.requests == []
+
+
+def test_the_gate_is_the_only_route_and_it_refuses_before_the_backend_sees_anything() -> None:
+    cloud = FakeCloud([answer("urgent", 1.0)])
+    gate = CloudGate(SourcePolicy(enabled=True, sources=ENTRIES), cloud)
+    request = DecisionRequest("q?", OPTIONS, CONTEXT)
+    for source in NOT_ALLOWED:
+        assert isinstance(gate.ask(request, source), CloudRefused)
+    assert cloud.requests == []
+    assert not hasattr(gate, "__dict__")
+
+
+def test_a_caller_cannot_make_a_permit_to_call_the_backend_directly() -> None:
+    cloud = FakeCloud([answer("urgent", 1.0)])
+    for mint in (None, object(), "mint"):
+        with pytest.raises(TypeError):
+            CloudPermit(Source("other"), _mint=mint)
+    assert cloud.requests == []
+    policy = SourcePolicy(enabled=True, sources=ENTRIES)
+    assert policy.check(Source("other")).permit is None
+    assert policy.check(ALLOWED_ACCOUNT).permit is not None
