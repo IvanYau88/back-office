@@ -65,6 +65,12 @@ def build_parser() -> argparse.ArgumentParser:
         choices=[s.value for s in Suite],
         help="only this suite; repeat for several (default: all suites)",
     )
+    eval_run.add_argument(
+        "--accept-code-fence",
+        action="store_true",
+        help="also accept an answer wrapped in one Markdown code fence, which the subagent "
+        "loop rejects; use a separate results file, since it changes what is measured",
+    )
     eval_report = eval_commands.add_parser("report", help="render a Markdown report")
     eval_report.add_argument("results", type=Path, help="results file")
     eval_report.add_argument(
@@ -167,6 +173,7 @@ def _eval_run(args: argparse.Namespace) -> int:
         runs=args.runs,
         results_path=args.results,
         max_retries=config.limits.max_retries,
+        accept_code_fence=args.accept_code_fence,
         progress=lambda line: print(line, flush=True),
     )
     print(f"results: {args.results}")

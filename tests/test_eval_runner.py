@@ -279,3 +279,42 @@ def test_a_bad_line_in_the_middle_is_an_error(tmp_path: Path) -> None:
     with pytest.raises(ResultsError, match=":1: bad record"):
         read_results(path)
     assert read_results(tmp_path / "missing.jsonl") == []
+
+
+def fenced(label: str) -> Any:
+    def respond(messages: list[Message], tools: tuple[str, ...]) -> ChatResult:
+        return reply(f'```json\n{{"label": "{label}", "reason": "r"}}\n```')
+
+    return respond
+
+
+def test_code_fence_mode_is_recorded_and_never_mixed_with_strict_results(
+    tmp_path: Path, base: ModelConfig
+) -> None:
+    configs = [replace(base, name="a")]
+    host = FakeHost("a", fenced("suspicious"))
+    results = tmp_path / "results.jsonl"
+
+    def go(accept: bool) -> None:
+        run_eval(
+            configs,
+            [email_suite()],
+            runs=1,
+            results_path=results,
+            max_retries=1,
+            accept_code_fence=accept,
+            connect=lambda config: host,
+        )
+
+    go(True)
+    records = attempts(results)
+    assert [r.outcome for r in records] == [Outcome.PASS, Outcome.FAIL]
+    assert all(r.settings["accept_code_fence"] is True for r in records)
+    assert models(results)[0].settings["accept_code_fence"] is True
+    with pytest.raises(ResultsError, match="Use a new results file"):
+        go(False)
+    strict = tmp_path / "strict.jsonl"
+    results = strict
+    go(False)
+    assert {r.error_kind for r in attempts(strict)} == {ErrorKind.INVALID_OUTPUT}
+    assert all("accept_code_fence" not in r.settings for r in attempts(strict))

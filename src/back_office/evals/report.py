@@ -166,6 +166,18 @@ def _setup(
         out.append(f"- {SUITE_TITLES[suite]}: {len(cases)} cases.")
     runs = sorted({summarize(grouped[(m, ALL)]).runs_max for m in evaluated})
     out.append(f"- Runs per case: {', '.join(map(str, runs))}.")
+    fenced = sorted({a.model for a in attempts if a.settings.get("accept_code_fence")})
+    if fenced:
+        out.append(
+            "- Output parsing for "
+            + ", ".join(f"`{m}`" for m in fenced)
+            + ": an answer wrapped in one Markdown code fence is accepted."
+            " The subagent loop itself rejects that; this run measures what the rule costs."
+        )
+    else:
+        out.append(
+            "- Output parsing: only a bare JSON object is accepted, as in the subagent loop."
+        )
     out += [
         "- Pass rate counts every attempt; errors count as not passing.",
         "  The interval is a Wilson 95 percent interval over attempts.",

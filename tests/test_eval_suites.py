@@ -16,6 +16,7 @@ from back_office.evals.suites import (
     case_hash,
     prepare,
     run_attempt,
+    unfence,
 )
 from tests.fakes import ScriptedAdapter, reply
 
@@ -236,3 +237,53 @@ def test_long_output_is_capped() -> None:
     result = run_attempt(adapter, only(TOOL_SUITE), "", max_retries=0)
     assert len(result.output["content"]) < 4100
     assert result.output["content"].endswith("[5000 chars]")
+
+
+FENCED_LABEL = reply('```json\n{"label": "suspicious", "reason": "Lookalike domain."}\n```')
+
+
+@pytest.mark.parametrize(
+    ("text", "inner"),
+    [
+        ("```json\n{}\n```", "{}"),
+        ("```\n{}\n```", "{}"),
+        ('  ```json \n{"a": 1}\n  ```  \n', '{"a": 1}'),
+        ("{}", "{}"),
+        ("Here: ```json\n{}\n```", "Here: ```json\n{}\n```"),
+        ("```json\n{}\n``` thanks", "```json\n{}\n``` thanks"),
+    ],
+)
+def test_unfence_removes_exactly_one_surrounding_fence(text: str, inner: str) -> None:
+    assert unfence(text) == inner
+
+
+def test_a_fenced_answer_is_an_error_by_default_and_graded_when_accepted() -> None:
+    strict = ScriptedAdapter([FENCED_LABEL] * 3)
+    result = run_attempt(strict, only(EMAIL_SUITE), EMAIL_SUITE.context, max_retries=2)
+    assert result.outcome is Outcome.ERROR
+    assert result.error_kind is ErrorKind.INVALID_OUTPUT
+
+    tolerant = ScriptedAdapter([FENCED_LABEL])
+    result = run_attempt(
+        tolerant, only(EMAIL_SUITE), EMAIL_SUITE.context, max_retries=2, accept_code_fence=True
+    )
+    assert result.outcome is Outcome.PASS
+    assert result.retries == 0
+
+
+def test_accepting_a_fence_still_checks_the_answer_shape_and_content() -> None:
+    bad_shape = reply('```json\n{"label": "spam", "reason": "x"}\n```')
+    adapter = ScriptedAdapter([bad_shape] * 3)
+    result = run_attempt(
+        adapter, only(EMAIL_SUITE), EMAIL_SUITE.context, max_retries=2, accept_code_fence=True
+    )
+    assert result.error_kind is ErrorKind.INVALID_OUTPUT
+    wrong = reply('```json\n{"label": "informational", "reason": "A notice."}\n```')
+    result = run_attempt(
+        ScriptedAdapter([wrong]),
+        only(EMAIL_SUITE),
+        EMAIL_SUITE.context,
+        max_retries=2,
+        accept_code_fence=True,
+    )
+    assert result.outcome is Outcome.FAIL

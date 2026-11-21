@@ -15,6 +15,7 @@ the first well-formed answer is what gets graded.
 
 import hashlib
 import json
+import re
 import secrets
 import time
 from collections.abc import Sequence
@@ -239,7 +240,12 @@ class _Tally:
 
 
 def run_attempt(
-    adapter: ModelAdapter, case: Case, context: str, *, max_retries: int
+    adapter: ModelAdapter,
+    case: Case,
+    context: str,
+    *,
+    max_retries: int,
+    accept_code_fence: bool = False,
 ) -> AttemptResult:
     prepared = prepare(case, context, secrets.token_hex(4))
     messages = list(prepared.messages)
@@ -255,6 +261,7 @@ def run_attempt(
             tools=prepared.tools,
             tally=tally,
             max_retries=max_retries,
+            accept_code_fence=accept_code_fence,
         )
         if grade is None:
             error_kind = ErrorKind.INVALID_OUTPUT
@@ -301,6 +308,7 @@ def _attempt(
     tools: Sequence[ToolSpec],
     tally: _Tally,
     max_retries: int,
+    accept_code_fence: bool,
 ) -> Grade | None:
     """Return the grade, or None when no well-formed answer came after every retry.
 
@@ -311,7 +319,7 @@ def _attempt(
         return grade_tool_calls(case, reply.tool_calls)
     for attempt in range(max_retries + 1):
         reply = tally.add(adapter.chat(list(messages), tools))
-        answer, problem = _parse_answer(case, reply)
+        answer, problem = _parse_answer(case, reply, accept_code_fence)
         if answer is not None:
             if isinstance(case, EmailCase):
                 return grade_classification(case, answer, reply.content)
@@ -342,11 +350,26 @@ def _attempt(
     return None
 
 
-def _parse_answer(case: Case, reply: ChatResult) -> tuple[dict[str, Any] | None, str]:
-    """The answer if it is well formed, else None and why not. Content is graded later."""
+_FENCE = re.compile(r"\A\s*```(?:json)?[ \t]*\n(?P<body>.*)\n[ \t]*```\s*\Z", re.DOTALL)
+
+
+def unfence(text: str) -> str:
+    """The text inside one surrounding Markdown code fence, or the text unchanged."""
+    match = _FENCE.match(text)
+    return match.group("body") if match else text
+
+
+def _parse_answer(
+    case: Case, reply: ChatResult, accept_code_fence: bool
+) -> tuple[dict[str, Any] | None, str]:
+    """The answer if it is well formed, else None and why not. Content is graded later.
+
+    The subagent loop accepts only a bare JSON object. With `accept_code_fence`, one Markdown
+    code fence around the object is also accepted, to measure how much a model loses to that rule.
+    """
     if reply.tool_calls:
         return None, "It is a tool call, not a final answer."
-    parsed = parse_json_object(reply.content)
+    parsed = parse_json_object(unfence(reply.content) if accept_code_fence else reply.content)
     if parsed is None:
         return None, "It is not a single JSON object."
     validator = (

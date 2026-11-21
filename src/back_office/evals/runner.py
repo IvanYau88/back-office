@@ -103,8 +103,16 @@ def _candidate(item: Any, base: ModelConfig, where: str) -> ModelConfig:
     return replace(base, name=name, num_ctx=num_ctx, temperature=float(temperature), think=think)
 
 
-def settings_of(config: ModelConfig) -> dict[str, Any]:
-    return {"num_ctx": config.num_ctx, "temperature": config.temperature, "think": config.think}
+def settings_of(config: ModelConfig, *, accept_code_fence: bool = False) -> dict[str, Any]:
+    """What a result depends on. The fence key appears only when on, so older files still match."""
+    settings: dict[str, Any] = {
+        "num_ctx": config.num_ctx,
+        "temperature": config.temperature,
+        "think": config.think,
+    }
+    if accept_code_fence:
+        settings["accept_code_fence"] = True
+    return settings
 
 
 def run_eval(
@@ -114,13 +122,16 @@ def run_eval(
     runs: int,
     results_path: Path,
     max_retries: int,
+    accept_code_fence: bool = False,
     connect: Callable[[ModelConfig], EvalHost] = OllamaAdapter,
     progress: Callable[[str], None] = lambda line: None,
 ) -> None:
     if runs < 1:
         raise ValueError("runs must be at least 1")
     hashes = {(s.suite.value, c.id): case_hash(s, c) for s in suites for c in s.cases}
-    done = _check_existing(read_results(results_path), candidates, suites, hashes)
+    done = _check_existing(
+        read_results(results_path), candidates, suites, hashes, accept_code_fence
+    )
     writer = ResultsWriter(results_path)
     for config in candidates:
         pending = [
@@ -138,6 +149,7 @@ def run_eval(
             writer=writer,
             connect=connect,
             max_retries=max_retries,
+            accept_code_fence=accept_code_fence,
             progress=progress,
         )
 
@@ -155,8 +167,9 @@ def _check_existing(
     candidates: Sequence[ModelConfig],
     suites: Sequence[SuiteCases],
     hashes: dict[tuple[str, str], str],
+    accept_code_fence: bool,
 ) -> set[tuple[str, str, str, int]]:
-    settings = {c.name: settings_of(c) for c in candidates}
+    settings = {c.name: settings_of(c, accept_code_fence=accept_code_fence) for c in candidates}
     running = {s.suite.value for s in suites}
     done: set[tuple[str, str, str, int]] = set()
     for record in records:
@@ -192,9 +205,11 @@ def _run_model(
     writer: ResultsWriter,
     connect: Callable[[ModelConfig], EvalHost],
     max_retries: int,
+    accept_code_fence: bool,
     progress: Callable[[str], None],
 ) -> None:
     host = connect(config)
+    settings = settings_of(config, accept_code_fence=accept_code_fence)
     try:
         version = host.server_version()
         for model in host.loaded():  # only one model on the GPU at a time
@@ -215,7 +230,7 @@ def _run_model(
     writer.write(
         ModelRecord(
             model=config.name,
-            settings=settings_of(config),
+            settings=settings,
             ollama_version=version,
             family=info.family,
             parameter_size=info.parameter_size,
@@ -237,7 +252,13 @@ def _run_model(
     progress(f"{config.name}: loaded in {load_ms / 1000:.1f}s, {gpu}, {len(pending)} attempts")
     try:
         for index, (run, cases, case) in enumerate(pending, start=1):
-            result = run_attempt(host, case, cases.context, max_retries=max_retries)
+            result = run_attempt(
+                host,
+                case,
+                cases.context,
+                max_retries=max_retries,
+                accept_code_fence=accept_code_fence,
+            )
             if result.error_kind is ErrorKind.TRANSPORT and not _reachable(host):
                 raise RunAbortedError(
                     f"lost the model host during {cases.suite.value}/{case.id}; rerun to resume"
@@ -246,7 +267,7 @@ def _run_model(
             writer.write(
                 AttemptRecord(
                     model=config.name,
-                    settings=settings_of(config),
+                    settings=settings,
                     suite=cases.suite.value,
                     case_id=case.id,
                     case_hash=hashes[(cases.suite.value, case.id)],
