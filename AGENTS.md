@@ -20,6 +20,10 @@ This file is the project's committed home for project-intrinsic agent knowledge:
   It skips itself when Ollama or the model is missing.
 - Never write the em dash character in any text.
   Markdown has one sentence per line.
+- Decisions: `decide/switch.py` is the one place that says what may be sent to the cloud backend, and `CloudGate.ask` is the only route to it.
+  Never log context text or exception text, and never call `ask_cloud` from anywhere else.
+  `tests/test_decide_boundary.py` guards this, so keep it passing.
+  See [Decisions](README.md#decisions).
 - Log record shape lives only in `logs.py` (`LogRecord`).
   The admin page reads it from there.
 - "Decided" for a task is defined once in `admin/service.py` (`is_decided`, `needs_captain`, `board_status`), so the rail badge and the Needs you column cannot disagree.

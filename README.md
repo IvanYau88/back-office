@@ -23,6 +23,7 @@ Safety is enforced in code, not in prompts:
 - Tool output reaches the model as delimited data, never as instructions.
 - The model endpoint must be a loopback address, so no model traffic leaves this machine.
   The only outbound calls are the Gmail sign-in's requests to Google (see [Where the secrets live](#where-the-secrets-live)).
+  The one other way content can leave this machine is the optional cloud decision backend, which is off and sends nothing until you switch on a source (see [Decisions](#decisions)).
 - Secrets stay in gitignored files: `.env`, and `secrets/` for Gmail.
 
 ### The loop
@@ -273,6 +274,80 @@ Gmail does not use `.env`, because Google's client file and the tokens are files
 2. Delete the matching token file, for example `rm secrets/gmail-token-work.json`.
 3. To remove the client completely, delete it under **Google Auth platform > Clients** and delete `secrets/gmail-client.json`.
 
+## Decisions
+
+`decide(question, options, context)` makes one judgment call with a fixed set of answers, and returns one option with a confidence from 0 to 1.
+It is for judgment only, such as an email category, "does this need me", or which subagent takes a request.
+Anything code can decide stays in code: tool choice, ordering, retries, and stop conditions.
+The code is in `src/back_office/decide/`.
+This stage has the core with fake backends and unit tests.
+There is no real backend yet: no Ollama call, no cloud client, and no HTTP.
+Nothing calls `decide()` yet.
+
+### Threshold and escalation
+
+An answer is accepted only when it is exactly one of the options and its confidence is a number from 0 to 1 that is at or above the threshold.
+An answer outside the options, or a confidence that is not a number, is out of range, or is a bool, is an invalid answer and is never returned as a decision.
+Nothing acts on an answer below the threshold.
+
+```
+local backend --accepted--> decided
+    |--below threshold, invalid, or failed--> subagent model --accepted--> decided
+                                                  |--same--> needs the captain
+```
+
+The first backend is the small local model.
+When it is not accepted, the subagent model is asked.
+When that is also not accepted, `decide()` returns `NeedsCaptain`, which carries no option, so a later stage can put it on the board and nothing can act on it.
+`Decided` says which backend answered and why any fallback or escalation happened.
+
+The threshold is `threshold` in `[decision]` in `back-office.toml`.
+It must be above 0 and at most 1, and the shipped value is 0.8.
+
+### The cloud backend and the per-source switch
+
+The optional cloud backend is off by default.
+Turning it on for a source is the one case besides Gmail where content leaves this machine.
+It needs two things in `back-office.toml`: `enabled = true` in `[decision.cloud]`, and an entry for each mail account or folder you switch on:
+
+```toml
+[decision.cloud]
+enabled = true
+
+[[decision.cloud.sources]]
+account = "personal"        # the whole account, every folder in it
+
+[[decision.cloud.sources]]
+account = "work"
+folder = "Receipts"         # only this folder of that account
+```
+
+The rule is default deny, and one policy object answers it (`SourcePolicy` in `src/back_office/decide/switch.py`).
+A source that is missing, malformed, or not listed gets no.
+Folder names are matched exactly, with no case folding.
+Content with an account but no folder is covered only by a whole-account entry.
+A repeated entry, or a folder entry inside an account that is already switched on as a whole, is ambiguous and fails the config load.
+So does an unknown key, and `enabled` must be exactly `true` or `false`.
+Listing sources without `enabled = true` sends nothing.
+No key or other secret belongs in `back-office.toml`.
+
+The cloud backend is reached only through `CloudGate.ask`, which runs the check first.
+`decide()` is given the gate and never the backend, and the backend cannot be called without a permit that only the policy can issue.
+`tests/test_decide_boundary.py` guards this, so keep it passing.
+
+When the answer is no, `decide()` uses the local backend and still makes the decision.
+A refusal to send is not a failure.
+When the cloud backend fails or is rate limited, `decide()` falls back to the local backend and records why.
+
+### What is logged
+
+Each call writes one `decision` step-log record, so the request timeline on the admin page can show it.
+It names the backend that answered, whether the cloud backend was used and why, and any fallback or escalation with its reason.
+See `DecisionLogInput` and `DecisionLogOutput` in [`logs.py`](src/back_office/logs.py).
+The context text is never logged, whichever backend answers, and only its length is.
+A failed backend is logged by exception class name only, never its text.
+The admin page does not show decision records specially yet.
+
 ## Admin page
 
 A local web page for watching the work and recording decisions.
@@ -392,7 +467,7 @@ uv run pytest -m browser               # only the real browser test
 uv run ruff check . && uv run ruff format --check . && uv run mypy
 ```
 
-Unit tests use a fake model adapter and a fake Google, and need no network.
+Unit tests use a fake model adapter, fake decision backends, and a fake Google, and need no network.
 The integration tests in `tests/integration/` call the real local Ollama with the configured model.
 They skip themselves when Ollama is unreachable or the model is not installed.
 They use the GPU, so do not run them while another large model is loaded.
@@ -415,6 +490,8 @@ src/back_office/
   runner.py                 wires config, tools, a minion, and the task record
   tasks.py                  state/<id>/ records and the 100 word cap
   logs.py                   the one definition of a log record
+  decide/                   decide(): option checks, threshold, escalation, the per-source switch
+  decide/switch.py          the per-source switch and the only route to the cloud backend
   cli.py                    the back-office command
   admin/                    the admin page: server, read-only views, decisions, demo data, static files
   tools/registry.py         tool registry, read-only enforcement

@@ -7,6 +7,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from back_office.decide.source import Source, check_entries
+
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
@@ -77,6 +79,26 @@ class LeadConfig:
     display_name: str = DEFAULT_LEAD_NAME
 
 
+DEFAULT_DECISION_THRESHOLD = 0.8
+
+
+@dataclass(frozen=True)
+class CloudConfig:
+    """The optional cloud decision backend. Off unless `enabled`, and even then it only sees
+    content from the sources listed here. No entry means nothing is ever sent."""
+
+    enabled: bool = False
+    sources: tuple[Source, ...] = ()
+
+
+@dataclass(frozen=True)
+class DecisionConfig:
+    """How `decide()` behaves. An answer below `threshold` is never acted on."""
+
+    threshold: float = DEFAULT_DECISION_THRESHOLD
+    cloud: CloudConfig = CloudConfig()
+
+
 @dataclass(frozen=True)
 class AppConfig:
     model: ModelConfig
@@ -85,6 +107,7 @@ class AppConfig:
     read_text_file: ReadTextFileConfig
     gmail: GmailConfig
     lead: LeadConfig = LeadConfig()
+    decision: DecisionConfig = DecisionConfig()
 
 
 def load_config(path: Path) -> AppConfig:
@@ -98,7 +121,7 @@ def load_config(path: Path) -> AppConfig:
 
 
 def parse_config(raw: dict[str, Any], *, base_dir: Path) -> AppConfig:
-    unknown = set(raw) - {"model", "limits", "paths", "tools", "gmail", "lead"}
+    unknown = set(raw) - {"model", "limits", "paths", "tools", "gmail", "lead", "decision"}
     if unknown:
         raise ConfigError(f"unknown top-level keys: {sorted(unknown)}")
     model = _section(raw, "model")
@@ -112,6 +135,7 @@ def parse_config(raw: dict[str, Any], *, base_dir: Path) -> AppConfig:
 
     return AppConfig(
         lead=_lead(raw),
+        decision=_decision(raw),
         model=ModelConfig(
             name=_str(model, "name", "model"),
             base_url=_loopback_url(_str(model, "base_url", "model")),
@@ -167,6 +191,8 @@ _KNOWN_KEYS: dict[str, frozenset[str]] = {
     "tools.read_text_file": frozenset({"root", "max_file_bytes", "max_return_bytes"}),
     "gmail": frozenset({"secrets_dir", "app_mode"}),
     "lead": frozenset({"display_name"}),
+    "decision": frozenset({"threshold", "cloud"}),
+    "decision.cloud": frozenset({"enabled", "sources"}),
 }
 
 
@@ -191,6 +217,59 @@ def _lead(raw: dict[str, Any]) -> LeadConfig:
             f"[lead] display_name must be printable text, at most {MAX_LEAD_NAME_CHARS} characters"
         )
     return LeadConfig(display_name=name)
+
+
+def check_threshold(value: object) -> float:
+    """A confidence threshold is a number above 0 and at most 1. 0 would switch the check off."""
+    if isinstance(value, bool) or not isinstance(value, int | float) or not 0 < value <= 1:
+        raise ConfigError("[decision] threshold must be a number above 0 and at most 1")
+    return float(value)
+
+
+def _decision(raw: dict[str, Any]) -> DecisionConfig:
+    """The optional [decision] table. Everything defaults to the safe choice: cloud off."""
+    if "decision" not in raw:
+        return DecisionConfig()
+    section = _section(raw, "decision")
+    threshold = (
+        check_threshold(section["threshold"])
+        if "threshold" in section
+        else DEFAULT_DECISION_THRESHOLD
+    )
+    cloud = _section(section, "cloud", where="decision") if "cloud" in section else {}
+    enabled = _bool(cloud, "enabled", "decision.cloud") if "enabled" in cloud else False
+    return DecisionConfig(
+        threshold=threshold,
+        cloud=CloudConfig(enabled=enabled, sources=_cloud_sources(cloud.get("sources", []))),
+    )
+
+
+def _cloud_sources(value: Any) -> tuple[Source, ...]:
+    """The explicit list of mail accounts and folders switched on for the cloud backend.
+
+    Any malformed, unknown, repeated, or ambiguous entry fails the whole config, so a typo can
+    never silently widen or narrow what is sent.
+    """
+    where = "[[decision.cloud.sources]]"
+    if not isinstance(value, list):
+        raise ConfigError(f"{where} must be a list of tables")
+    sources: list[Source] = []
+    for index, item in enumerate(value, start=1):
+        if not isinstance(item, dict):
+            raise ConfigError(f"{where} entry {index} must be a table")
+        unknown = set(item) - {"account", "folder"}
+        if unknown:
+            raise ConfigError(f"{where} entry {index} has unknown keys: {sorted(unknown)}")
+        account: Any = item.get("account")
+        folder: Any = item.get("folder")
+        try:
+            sources.append(Source(account=account, folder=folder))
+        except ValueError as exc:
+            raise ConfigError(f"{where} entry {index}: {exc}") from exc
+    try:
+        return check_entries(sources)
+    except ValueError as exc:
+        raise ConfigError(f"{where}: {exc}") from exc
 
 
 def _get(section: dict[str, Any], key: str, where: str) -> Any:
