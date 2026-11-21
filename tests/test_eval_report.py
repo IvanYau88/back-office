@@ -187,3 +187,14 @@ def test_eval_usage_errors(
         full += ["--results", str(tmp_path / "r.jsonl")]
     assert main(full) == EXIT_USAGE
     assert capsys.readouterr().err.startswith("error:")
+
+
+def test_models_that_share_no_cases_cannot_be_paired() -> None:
+    mixed: list[Record] = [
+        model("a"),
+        model("b"),
+        attempt("a", "tool_calling", "only-a", 1, Outcome.PASS),
+        attempt("b", "tool_calling", "only-b", 1, Outcome.PASS),
+    ]
+    text = render(mixed, source_name="r.jsonl")
+    assert "`a` and `b` share no cases, so they cannot be paired." in text

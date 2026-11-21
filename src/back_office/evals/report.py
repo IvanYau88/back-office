@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from back_office.evals.cases import Suite
+from back_office.evals.events import Event, attempt_span
 from back_office.evals.results import AttemptRecord, ModelRecord, Record
 from back_office.evals.stats import (
     PairedComparison,
@@ -107,7 +108,13 @@ def latest_models(records: Sequence[Record]) -> dict[str, ModelRecord]:
     return models
 
 
-def render(records: Sequence[Record], *, source_name: str, notes: str = "") -> str:
+def render(
+    records: Sequence[Record],
+    *,
+    source_name: str,
+    notes: str = "",
+    events: Sequence[Event] = (),
+) -> str:
     attempts = latest_attempts(records)
     models = latest_models(records)
     order = list(dict.fromkeys([*models, *(a.model for a in attempts)]))
@@ -128,6 +135,7 @@ def render(records: Sequence[Record], *, source_name: str, notes: str = "") -> s
     out += _models(order, models)
     for suite in [*suites, ALL]:
         out += _suite_table(suite, evaluated, grouped)
+    out += _events(events, evaluated, attempts)
     out += _comparison(evaluated, grouped, suites)
     out += _per_case(suites, evaluated, attempts)
     out += _reasons(evaluated, attempts)
@@ -239,6 +247,67 @@ def _suite_table(
     return [*out, ""]
 
 
+def _events(
+    events: Sequence[Event], evaluated: Sequence[str], attempts: Sequence[AttemptRecord]
+) -> list[str]:
+    if not events:
+        return []
+    out = [
+        "## Disturbances during the run",
+        "",
+        "Known events on the machine while the eval ran, from the events file.",
+        "An attempt is flagged when its time span overlaps an event.",
+        "Flagged attempts stay in the numbers above, so the effect can be read here.",
+        "",
+        "| Kind | Window (UTC) | Note | Flagged attempts |",
+        "|---|---|---|---|",
+    ]
+    flagged: dict[tuple[str, str, str, int], AttemptRecord] = {}
+    for event in events:
+        hits = [a for a in attempts if event.overlaps(a)]
+        flagged.update({a.key: a for a in hits})
+        out.append(
+            f"| {event.kind} | {_stamp(event.start)} to {_stamp(event.end)} "
+            f"| {_inline(event.label)} | {len(hits)} |"
+        )
+    out.append("")
+    if not flagged:
+        return [*out, "No attempt overlaps any event.", ""]
+    out += [
+        "| Model | Attempts | Flagged | p50 all | p50 without flagged | p90 all "
+        "| p90 without flagged |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    for model in evaluated:
+        mine = [a for a in attempts if a.model == model]
+        hit = [a for a in mine if a.key in flagged]
+        if not hit:
+            continue
+        everything = [a.latency_ms for a in mine if a.outcome is not Outcome.ERROR]
+        clean = [
+            a.latency_ms for a in mine if a.outcome is not Outcome.ERROR and a.key not in flagged
+        ]
+        out.append(
+            f"| `{model}` | {len(mine)} | {len(hit)} | {_seconds(percentile(everything, 50))} "
+            f"| {_seconds(percentile(clean, 50) if clean else None)} "
+            f"| {_seconds(percentile(everything, 90))} "
+            f"| {_seconds(percentile(clean, 90) if clean else None)} |"
+        )
+    out += ["", "Flagged attempts:", ""]
+    for a in sorted(flagged.values(), key=lambda a: attempt_span(a)[1]):
+        started, finished = attempt_span(a)
+        out.append(
+            f"- `{a.model}` {a.suite}/{a.case_id} run {a.run}: {a.outcome.value}, "
+            f"{a.latency_ms / 1000:.1f} s, {started:%H:%M:%S} to {finished:%H:%M:%S} UTC "
+            f"on {finished:%Y-%m-%d}"
+        )
+    return [*out, ""]
+
+
+def _stamp(moment: Any) -> str:
+    return f"{moment:%Y-%m-%d %H:%M:%S}"
+
+
 def _comparison(
     evaluated: Sequence[str],
     grouped: dict[tuple[str, str], list[AttemptRecord]],
@@ -249,6 +318,25 @@ def _comparison(
         return [*out, "Fewer than two models were evaluated.", ""]
     ranked = sorted(evaluated, key=lambda m: -summarize(grouped[(m, ALL)]).rate)
     a, b = ranked[0], ranked[1]
+    rows: list[str] = []
+    verdicts: list[str] = []
+    for suite in [*suites, ALL]:
+        left, right = grouped.get((a, suite)), grouped.get((b, suite))
+        if not left or not right:
+            continue
+        left_runs, right_runs = by_case(left), by_case(right)
+        if not left_runs.keys() & right_runs.keys():
+            continue
+        result = paired_bootstrap(left_runs, right_runs)
+        rows.append(
+            f"| {SUITE_TITLES[suite]} | {result.cases} | {result.rate_a:.0%} "
+            f"| {result.rate_b:.0%} | {_points(result.difference)} "
+            f"| {_points(result.low)} to {_points(result.high)} | {result.a_better} "
+            f"| {result.b_better} | {'yes' if result.beyond_noise else 'no'} |"
+        )
+        verdicts.append(_verdict(SUITE_TITLES[suite], a, b, result))
+    if not rows:
+        return [*out, f"`{a}` and `{b}` share no cases, so they cannot be paired.", ""]
     out += [
         f"`{a}` (A) and `{b}` (B) have the highest pass rates over all suites.",
         "Each case is compared on its own pass rate over its runs, and cases are resampled "
@@ -258,21 +346,12 @@ def _comparison(
         "| Suite | Cases | A | B | Gap (A - B) | 95% CI of gap | Cases A better "
         "| Cases B better | Bigger than noise |",
         "|---|---|---|---|---|---|---|---|---|",
+        *rows,
+        "",
+        *verdicts,
+        "",
     ]
-    verdicts: list[str] = []
-    for suite in [*suites, ALL]:
-        left, right = grouped.get((a, suite)), grouped.get((b, suite))
-        if not left or not right:
-            continue
-        result = paired_bootstrap(by_case(left), by_case(right))
-        out.append(
-            f"| {SUITE_TITLES[suite]} | {result.cases} | {result.rate_a:.0%} "
-            f"| {result.rate_b:.0%} | {_points(result.difference)} "
-            f"| {_points(result.low)} to {_points(result.high)} | {result.a_better} "
-            f"| {result.b_better} | {'yes' if result.beyond_noise else 'no'} |"
-        )
-        verdicts.append(_verdict(SUITE_TITLES[suite], a, b, result))
-    return [*out, "", *verdicts, ""]
+    return out
 
 
 def _verdict(title: str, a: str, b: str, result: PairedComparison) -> str:

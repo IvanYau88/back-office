@@ -1,0 +1,54 @@
+# Disturbances while the 2026-11-20 eval run was going, for `back-office eval report --events`.
+# Times were given in the machine's local time, CST (UTC-6), and are written here with that
+# offset, so the report converts them to UTC.
+#
+# sleep: Windows power log, "from about 13:28 to 19:08". The run stopped for about 5 h 40 m.
+# browser: real browser sessions run by other work on this machine, during the qwen3-vl:8b part.
+
+[[event]]
+kind = "sleep"
+label = "Windows PC asleep (about 13:28 to 19:08 local); the run made no progress"
+start = 2026-11-20T13:28:00-06:00
+end = 2026-11-20T19:08:00-06:00
+
+[[event]]
+kind = "browser"
+label = "real browser run by other work"
+start = 2026-11-20T19:25:13-06:00
+end = 2026-11-20T19:25:26-06:00
+
+[[event]]
+kind = "browser"
+label = "real browser run by other work"
+start = 2026-11-20T19:26:58-06:00
+end = 2026-11-20T19:27:14-06:00
+
+[[event]]
+kind = "browser"
+label = "real browser run by other work"
+start = 2026-11-20T19:27:23-06:00
+end = 2026-11-20T19:27:39-06:00
+
+[[event]]
+kind = "browser"
+label = "real browser run by other work"
+start = 2026-11-20T19:28:08-06:00
+end = 2026-11-20T19:28:18-06:00
+
+[[event]]
+kind = "browser"
+label = "real browser run by other work"
+start = 2026-11-20T19:28:48-06:00
+end = 2026-11-20T19:28:53-06:00
+
+[[event]]
+kind = "browser"
+label = "real browser run by other work"
+start = 2026-11-20T19:29:03-06:00
+end = 2026-11-20T19:29:16-06:00
+
+[[event]]
+kind = "browser"
+label = "real browser run by other work"
+start = 2026-11-20T19:29:31-06:00
+end = 2026-11-20T19:29:39-06:00

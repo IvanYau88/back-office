@@ -496,10 +496,11 @@ A full run of 5 models takes several hours on a 16 GB GPU and keeps it busy, so 
 Render the report from a results file, without calling any model:
 
 ```
-uv run back-office eval report evals/results.jsonl --notes notes.md --output report.md
+uv run back-office eval report evals/results.jsonl --notes notes.md --events events.toml --output report.md
 ```
 
 `--notes` puts your own Markdown, such as the recommendation, at the top.
+`--events` takes a TOML file of known disturbances during the run, such as the machine sleeping or a browser running, and flags every attempt that overlaps one; see `docs/evals/` for an example.
 How to read the report:
 
 - Pass rate counts every attempt, and an error never counts as a pass.

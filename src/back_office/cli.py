@@ -10,6 +10,7 @@ from back_office.admin.launch import add_admin_parser, run_admin
 from back_office.brief import BriefError, load_brief
 from back_office.config import ConfigError, load_config
 from back_office.evals.cases import CaseError, Suite, load_all
+from back_office.evals.events import EventsError, load_events
 from back_office.evals.report import render
 from back_office.evals.results import ResultsError, read_results
 from back_office.evals.runner import RunAbortedError, load_candidates, run_eval
@@ -68,6 +69,11 @@ def build_parser() -> argparse.ArgumentParser:
     eval_report.add_argument("results", type=Path, help="results file")
     eval_report.add_argument(
         "--notes", type=Path, help="Markdown to put at the top, such as the recommendation"
+    )
+    eval_report.add_argument(
+        "--events",
+        type=Path,
+        help="TOML file of known disturbances during the run, to flag overlapping attempts",
     )
     eval_report.add_argument(
         "--output", type=Path, help="write the report here instead of standard output"
@@ -131,7 +137,7 @@ def _eval_main(args: argparse.Namespace) -> int:
         if args.eval_command == "report":
             return _eval_report(args)
         return _eval_run(args)
-    except (ConfigError, CaseError, ResultsError) as exc:
+    except (ConfigError, CaseError, ResultsError, EventsError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_USAGE
     except RunAbortedError as exc:
@@ -181,7 +187,8 @@ def _eval_report(args: argparse.Namespace) -> int:
             notes = args.notes.read_text(encoding="utf-8")
         except OSError as exc:
             raise ConfigError(f"cannot read notes {args.notes}: {exc}") from exc
-    report = render(records, source_name=args.results.name, notes=notes)
+    events = load_events(args.events) if args.events else ()
+    report = render(records, source_name=args.results.name, notes=notes, events=events)
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(report, encoding="utf-8")
