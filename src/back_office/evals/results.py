@@ -79,7 +79,13 @@ type Record = ModelRecord | AttemptRecord
 
 
 def to_json(record: Record) -> str:
-    return json.dumps(asdict(record), ensure_ascii=False, separators=(",", ":"))
+    """One compact JSON line.
+
+    Model replies can hold an em dash. The project writes none, so that one character is stored
+    as its JSON escape, which reads back as the same text.
+    """
+    line = json.dumps(asdict(record), ensure_ascii=False, separators=(",", ":"))
+    return line.replace("\u2014", "\\u2014")
 
 
 def from_json(line: str) -> Record:

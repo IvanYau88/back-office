@@ -464,7 +464,7 @@ It is never written into the real `state/`, `logs/`, or `data/` folders, and dec
 ## Model evals
 
 The eval measures candidate models on the jobs this system gives them, so the lead model and the subagent model can be chosen from data.
-The latest report is in [`docs/evals/`](docs/evals/).
+The latest report is [`docs/evals/2026-11-20-report.md`](docs/evals/2026-11-20-report.md), rendered from the results file next to it.
 The email cases are synthetic samples for now and get rerun on real mail after the email triage stage.
 
 Three suites, each case a few lines of TOML in `evals/cases/`:
@@ -487,6 +487,8 @@ uv run back-office eval run
 
 This runs every case 5 times on each model in `evals/candidates.toml` and appends one JSON line per attempt to `evals/results.jsonl`.
 Options: `--runs N`, `--model NAME` and `--suite NAME` (both repeatable), `--results PATH`, `--cases DIR`, `--candidates PATH`.
+`--accept-code-fence` also accepts a final answer wrapped in one Markdown code fence, which the subagent loop rejects.
+It measures how much a model loses to that rule, and results from it go in their own file because the setting is recorded with every attempt.
 Only one model is loaded at a time: the runner unloads everything first, times the load, records how much of the model sits on the GPU, and unloads it when done.
 An interrupted run resumes where it stopped when you rerun the same command.
 If a case, its prompt, or a model setting changed since the results were recorded, the runner refuses to mix them and asks for a new results file.
@@ -500,6 +502,7 @@ uv run back-office eval report evals/results.jsonl --notes notes.md --events eve
 ```
 
 `--notes` puts your own Markdown, such as the recommendation, at the top.
+`--compare A B` adds a paired comparison of two named models after the always-present one for the top two, and can be repeated.
 `--events` takes a TOML file of known disturbances during the run, such as the machine sleeping or a browser running, and flags every attempt that overlaps one; see `docs/evals/` for an example.
 How to read the report:
 

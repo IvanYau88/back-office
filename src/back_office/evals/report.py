@@ -114,7 +114,9 @@ def render(
     source_name: str,
     notes: str = "",
     events: Sequence[Event] = (),
+    compare: Sequence[tuple[str, str]] = (),
 ) -> str:
+    """Render the report. The top two models are always paired; `compare` adds more pairs."""
     attempts = latest_attempts(records)
     models = latest_models(records)
     order = list(dict.fromkeys([*models, *(a.model for a in attempts)]))
@@ -136,7 +138,9 @@ def render(
     for suite in [*suites, ALL]:
         out += _suite_table(suite, evaluated, grouped)
     out += _events(events, evaluated, attempts)
-    out += _comparison(evaluated, grouped, suites)
+    out += _comparison(evaluated, grouped, suites, None)
+    for pair in compare:
+        out += _comparison(evaluated, grouped, suites, pair)
     out += _per_case(suites, evaluated, attempts)
     out += _reasons(evaluated, attempts)
     out += _raw_failures(evaluated, attempts, suites)
@@ -324,12 +328,22 @@ def _comparison(
     evaluated: Sequence[str],
     grouped: dict[tuple[str, str], list[AttemptRecord]],
     suites: Sequence[str],
+    compare: tuple[str, str] | None,
 ) -> list[str]:
-    out = ["## Paired comparison of the top two models", ""]
-    if len(evaluated) < 2:
-        return [*out, "Fewer than two models were evaluated.", ""]
-    ranked = sorted(evaluated, key=lambda m: -summarize(grouped[(m, ALL)]).rate)
-    a, b = ranked[0], ranked[1]
+    if compare is None:
+        out = ["## Paired comparison of the top two models", ""]
+        if len(evaluated) < 2:
+            return [*out, "Fewer than two models were evaluated.", ""]
+        ranked = sorted(evaluated, key=lambda m: -summarize(grouped[(m, ALL)]).rate)
+        a, b = ranked[0], ranked[1]
+        why = "have the highest pass rates over all suites"
+    else:
+        out = [f"## Paired comparison: {compare[0]} and {compare[1]}", ""]
+        a, b = compare
+        missing = [m for m in compare if m not in evaluated]
+        if missing:
+            raise ValueError(f"cannot compare models without results: {missing}")
+        why = "were chosen for this comparison"
     rows: list[str] = []
     verdicts: list[str] = []
     for suite in [*suites, ALL]:
@@ -350,7 +364,7 @@ def _comparison(
     if not rows:
         return [*out, f"`{a}` and `{b}` share no cases, so they cannot be paired.", ""]
     out += [
-        f"`{a}` (A) and `{b}` (B) have the highest pass rates over all suites.",
+        f"`{a}` (A) and `{b}` (B) {why}.",
         "Each case is compared on its own pass rate over its runs, and cases are resampled "
         "10,000 times (paired bootstrap, fixed seed).",
         "The gap is bigger than the noise when the 95 percent interval of the gap excludes zero.",

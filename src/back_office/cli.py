@@ -82,6 +82,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="TOML file of known disturbances during the run, to flag overlapping attempts",
     )
     eval_report.add_argument(
+        "--compare",
+        nargs=2,
+        action="append",
+        default=[],
+        metavar=("A", "B"),
+        help="also pair these two models (repeatable); the top two are always paired",
+    )
+    eval_report.add_argument(
         "--output", type=Path, help="write the report here instead of standard output"
     )
     gmail_login = commands.add_parser("gmail-login", help="sign in one Gmail account, read-only")
@@ -195,7 +203,16 @@ def _eval_report(args: argparse.Namespace) -> int:
         except OSError as exc:
             raise ConfigError(f"cannot read notes {args.notes}: {exc}") from exc
     events = load_events(args.events) if args.events else ()
-    report = render(records, source_name=args.results.name, notes=notes, events=events)
+    try:
+        report = render(
+            records,
+            source_name=args.results.name,
+            notes=notes,
+            events=events,
+            compare=[(a, b) for a, b in args.compare],
+        )
+    except ValueError as exc:
+        raise ResultsError(str(exc)) from exc
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(report, encoding="utf-8")

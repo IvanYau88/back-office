@@ -318,3 +318,15 @@ def test_code_fence_mode_is_recorded_and_never_mixed_with_strict_results(
     go(False)
     assert {r.error_kind for r in attempts(strict)} == {ErrorKind.INVALID_OUTPUT}
     assert all("accept_code_fence" not in r.settings for r in attempts(strict))
+
+
+def test_an_em_dash_in_a_model_reply_is_stored_as_a_json_escape(tmp_path: Path) -> None:
+    dash = chr(0x2014)  # built from the code point so this file holds no literal dash
+    configs = [make_config(tmp_path).model]
+    host = FakeHost(configs[0].name, lambda m, t: reply(f"Two words {dash} one dash"))
+    path, _ = run(tmp_path, {configs[0].name: host}, configs, [email_suite()], runs=1)
+    text = path.read_text(encoding="utf-8")
+    assert dash not in text
+    assert "\\u2014" in text
+    first = next(r for r in read_results(path) if isinstance(r, AttemptRecord))
+    assert dash in first.output["content"]

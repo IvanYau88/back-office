@@ -198,3 +198,24 @@ def test_models_that_share_no_cases_cannot_be_paired() -> None:
     ]
     text = render(mixed, source_name="r.jsonl")
     assert "`a` and `b` share no cases, so they cannot be paired." in text
+
+
+def test_chosen_pairs_are_added_after_the_top_two() -> None:
+    text = render(records(), source_name="r.jsonl", compare=[("weak", "strong")])
+    assert "## Paired comparison of the top two models" in text
+    assert "## Paired comparison: weak and strong" in text
+    chosen = text.split("## Paired comparison: weak and strong", 1)[1]
+    assert "`weak` (A) and `strong` (B) were chosen for this comparison." in chosen
+    assert "`strong` is ahead by 70 pts" in chosen
+    with pytest.raises(ValueError, match="without results"):
+        render(records(), source_name="r.jsonl", compare=[("weak", "nobody")])
+
+
+def test_report_command_compare_option(tmp_path: Path) -> None:
+    results = tmp_path / "results.jsonl"
+    ResultsWriter(results).write_all(records())
+    out = tmp_path / "r.md"
+    base = ["eval", "report", str(results), "--output", str(out)]
+    assert main([*base, "--compare", "weak", "strong"]) == EXIT_OK
+    assert "Paired comparison: weak and strong" in out.read_text()
+    assert main([*base, "--compare", "weak", "nobody"]) == EXIT_USAGE
