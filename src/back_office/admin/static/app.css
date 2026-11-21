@@ -835,6 +835,7 @@ body[data-view="subagents"] .main > .banner.error {
 }
 
 .thread {
+  position: relative; /* contains .sr-only children, which would otherwise stretch the document */
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -1318,6 +1319,7 @@ body[data-view="subagents"] .main > .banner.error {
 }
 
 .work {
+  position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -1789,6 +1791,7 @@ body.panel-open.has-side .shell {
 }
 
 .panel-body {
+  position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;

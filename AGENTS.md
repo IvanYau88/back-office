@@ -22,6 +22,8 @@ This file is the project's committed home for project-intrinsic agent knowledge:
   Markdown has one sentence per line.
 - Log record shape lives only in `logs.py` (`LogRecord`).
   The admin page reads it from there.
+- "Decided" for a task is defined once in `admin/service.py` (`is_decided`, `needs_captain`, `board_status`), so the rail badge and the Needs you column cannot disagree.
+  Every scrolling box in `app.css` must be `position: relative` or sticky, because `.sr-only` is absolutely positioned and would otherwise stretch the document.
 - New code uses the names "lead" and "subagent".
 - The [admin page](README.md#admin-page) must never import the adapter, runner, or minion (`tests/test_admin_isolation.py`).
   Only `admin/decisions.py` touches the append-only decisions file.

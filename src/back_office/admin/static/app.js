@@ -35,7 +35,7 @@ const EMPTY_COLUMN = {
   done: "No task has finished yet.",
   failed: "No task has failed.",
 };
-const DECISION_WORD = { approve: "Allowed", reject: "Denied" };
+const DECISION_WORD = { approve: "Approved", reject: "Rejected" };
 const NO_OK_NEEDED = "Nothing is sent, deleted, or changed without your OK. Your decision is recorded and cannot be edited.";
 
 /* Fixed stroke icons, 24 by 24. Path data only: nothing here comes from records. */
