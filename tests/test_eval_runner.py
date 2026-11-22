@@ -106,7 +106,12 @@ def test_runs_every_case_n_times_one_model_at_a_time(tmp_path: Path, base: Model
     model_a = models(path)[0]
     assert model_a.fully_on_gpu
     assert model_a.quantization == "Q4_K_M"
-    assert model_a.settings == {"num_ctx": 4096, "temperature": 0.0, "think": False}
+    assert model_a.settings == {
+        "num_ctx": 4096,
+        "temperature": 0.0,
+        "think": False,
+        "accept_code_fence": True,  # the default matches the subagent loop
+    }
     passed = next(r for r in records if r.model == "a" and r.case_id == "phish")
     failed = next(r for r in records if r.model == "a" and r.case_id == "notice")
     assert passed.input is None

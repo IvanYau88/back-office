@@ -1,3 +1,4 @@
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -219,3 +220,54 @@ def test_report_command_compare_option(tmp_path: Path) -> None:
     assert main([*base, "--compare", "weak", "strong"]) == EXIT_OK
     assert "Paired comparison: weak and strong" in out.read_text()
     assert main([*base, "--compare", "weak", "nobody"]) == EXIT_USAGE
+
+
+def test_report_says_how_output_is_parsed_per_model() -> None:
+    fenced = {**SETTINGS, "accept_code_fence": True}
+
+    def only(settings: dict[str, Any], *names: str) -> list[Record]:
+        return [
+            replace(a, settings=settings) if a.model in names else a
+            for a in records()
+            if not isinstance(a, ModelRecord)
+        ]
+
+    strict_text = render(records(), source_name="r.jsonl")
+    assert "only a bare JSON object is accepted" in strict_text
+    assert "now also accepts one Markdown code fence" in strict_text
+    all_fenced = render(only(fenced, "strong", "weak"), source_name="r.jsonl")
+    assert (
+        "an answer wrapped in one Markdown code fence is accepted, as in the subagent loop."
+        in all_fenced
+    )
+    assert "bare JSON object" not in all_fenced
+    mixed = render(only(fenced, "strong"), source_name="r.jsonl")
+    assert (
+        "accepted for `strong`, as in the subagent loop, and only a bare JSON object for `weak`"
+        in mixed
+    )
+
+
+def test_report_legend_names_parse_errors_and_flags_old_transport_labels() -> None:
+    plain = render(records(), source_name="r.jsonl")
+    assert "that Ollama could not parse as a tool call" in plain
+    assert "Ollama rejecting tool-call text" not in plain
+
+    old = [*records()]
+    parse_error = replace(
+        attempt("weak", "tool_calling", "t2", 1, Outcome.ERROR, error=ErrorKind.TRANSPORT),
+        reasons=[
+            {
+                "code": "transport",
+                "detail": "Ollama returned an error: invalid character '.' "
+                "looking for beginning of value",
+            }
+        ],
+    )
+    refused = replace(
+        attempt("weak", "tool_calling", "t3", 1, Outcome.ERROR, error=ErrorKind.TRANSPORT),
+        reasons=[{"code": "transport", "detail": "cannot reach Ollama at x:1"}],
+    )
+    text = render([*old, parse_error, refused], source_name="r.jsonl")
+    assert "1 of the transport errors are Ollama rejecting tool-call text the model wrote" in text
+    assert "\u2014" not in text

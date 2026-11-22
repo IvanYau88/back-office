@@ -54,6 +54,8 @@ Errors go back to the model as structured JSON with a code, a message, and a hin
 
 The done check is code, not opinion.
 The final answer must be one JSON object with a summary of at most 100 words and evidence.
+The object may be wrapped in one Markdown code fence, because models often add it.
+Two fences, or any text outside the object or the fence, are rejected.
 Each evidence quote must appear verbatim in output that a tool actually returned.
 A rejected answer goes back to the model with the reason.
 
@@ -487,13 +489,19 @@ uv run back-office eval run
 
 This runs every case 5 times on each model in `evals/candidates.toml` and appends one JSON line per attempt to `evals/results.jsonl`.
 Options: `--runs N`, `--model NAME` and `--suite NAME` (both repeatable), `--results PATH`, `--cases DIR`, `--candidates PATH`.
-`--accept-code-fence` also accepts a final answer wrapped in one Markdown code fence, which the subagent loop rejects.
+A final answer wrapped in one Markdown code fence is accepted, because the subagent loop accepts it.
+`--strict-output` accepts only a bare JSON object, as the subagent loop did before.
 It measures how much a model loses to that rule, and results from it go in their own file because the setting is recorded with every attempt.
+`--accept-code-fence` is still accepted and is now the default.
 Only one model is loaded at a time: the runner unloads everything first, times the load, records how much of the model sits on the GPU, and unloads it when done.
 An interrupted run resumes where it stopped when you rerun the same command.
 If a case, its prompt, or a model setting changed since the results were recorded, the runner refuses to mix them and asks for a new results file.
 A candidate is skipped and the reason recorded when Ollama does not list tool calling for it, or thinking when `think` is on.
 A full run of 5 models takes several hours on a 16 GB GPU and keeps it busy, so do not run anything else on it meanwhile.
+An overnight run needs the PC awake, because a sleeping PC stops Ollama and the run with it.
+Set the Windows "When plugged in, put my device to sleep after" timeout to Never (Settings, System, Power & battery, Screen, sleep & hibernate timeouts).
+To check it, run `powercfg /query SCHEME_CURRENT SUB_SLEEP STANDBYIDLE` in a Windows terminal.
+"Current AC Power Setting Index: 0x00000000" means the PC never sleeps while plugged in.
 
 Render the report from a results file, without calling any model:
 
@@ -510,7 +518,8 @@ How to read the report:
   The range after it is a Wilson 95 percent confidence interval.
 - pass^k is the share of cases that passed all k runs, which is what matters for a job that runs every morning.
 - Wrong answers and errors are separate columns.
-  An error is a transport failure, a timeout, output still invalid after every retry, or a prompt over the context window.
+  An error is a transport failure (Ollama unreachable or refusing the request), a timeout, output still invalid after every retry or that Ollama could not parse as a tool call, or a prompt over the context window.
+  Reports from before tool-call parse errors counted as invalid output list them under transport, and the report says how many.
 - p50 and p90 are wall time per attempt over attempts that gave a gradable answer.
 - The paired comparison puts the top two models on the same cases and says whether the gap is bigger than the noise, using a paired bootstrap over cases.
 - Raw failures show up to five failed attempts per model with the exact input, the output, and why it failed.
