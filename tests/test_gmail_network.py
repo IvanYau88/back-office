@@ -94,7 +94,9 @@ def env_for(out: io.StringIO) -> Env:
     return Env(logger=MemoryLogger(), out=out, err=io.StringIO(), clock=lambda: NOW)
 
 
-def test_login_and_status_contact_only_allowed_hosts(tmp_path: Path, recorder: Recorder) -> None:
+def test_login_status_and_labels_contact_only_allowed_hosts(
+    tmp_path: Path, recorder: Recorder
+) -> None:
     gmail: GmailConfig = make_gmail_config(tmp_path)
     write_client(gmail)
     browser = BrowserTerminal()
@@ -102,12 +104,16 @@ def test_login_and_status_contact_only_allowed_hosts(tmp_path: Path, recorder: R
     assert commands.login(gmail, ACCOUNT, env_for(browser)) == EXIT_OK
     browser.join()
     assert commands.status(gmail, env_for(io.StringIO())) == EXIT_OK
+    assert commands.labels(gmail, ACCOUNT, env_for(io.StringIO())) == EXIT_OK
 
     assert recorder.https == [
         ("oauth2.googleapis.com", None, "POST", "/token"),
         ("gmail.googleapis.com", None, "GET", "/gmail/v1/users/me/profile"),
         ("oauth2.googleapis.com", None, "POST", "/token"),
         ("gmail.googleapis.com", None, "GET", "/gmail/v1/users/me/profile"),
+        ("oauth2.googleapis.com", None, "POST", "/token"),
+        ("gmail.googleapis.com", None, "GET", "/gmail/v1/users/me/profile"),
+        ("gmail.googleapis.com", None, "GET", "/gmail/v1/users/me/labels"),
     ]
     assert {host for host, *_ in recorder.https} <= ALLOWED_HOSTS
     # The only real sockets were the simulated browser reaching the loopback redirect.

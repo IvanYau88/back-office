@@ -2,8 +2,10 @@
 
 import re
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import TypeGuard
 
+from back_office.decide.source import check_folder
 from back_office.gmail.errors import (
     AccountMismatchError,
     GoogleApiError,
@@ -12,7 +14,7 @@ from back_office.gmail.errors import (
 )
 from back_office.gmail.http import GoogleHttp, JsonResponse
 from back_office.gmail.oauth import AccessToken, refresh_access_token
-from back_office.gmail.policy import PROFILE_URL, require_readonly_scope
+from back_office.gmail.policy import LABELS_URL, PROFILE_URL, require_readonly_scope
 from back_office.gmail.storage import ClientInfo, StoredToken
 
 _EMAIL = re.compile(r"[^@\s]{1,64}@[^@\s]{1,255}")
@@ -21,6 +23,21 @@ _EMAIL = re.compile(r"[^@\s]{1,64}@[^@\s]{1,255}")
 @dataclass(frozen=True)
 class Profile:
     email: str
+
+
+class LabelType(StrEnum):
+    SYSTEM = "system"  # made by Gmail, such as INBOX, UNREAD, or CATEGORY_UPDATES
+    USER = "user"  # made by the account owner
+
+
+@dataclass(frozen=True)
+class Label:
+    """One Gmail label. `id` is what the API puts in a message's `labelIds`; `name` is the
+    display name, which the owner can change and which may hold any text."""
+
+    id: str
+    name: str
+    type: LabelType
 
 
 class GmailClient:
@@ -44,15 +61,29 @@ class GmailClient:
 
     def profile(self) -> Profile:
         """`users.getProfile`: the account address. Reads no message."""
-        response = self._http.get_json(PROFILE_URL, self._token.value)
+        data = self._get(PROFILE_URL)
+        email = data.get("emailAddress")
+        if not isinstance(email, str) or not _EMAIL.fullmatch(email):
+            raise GoogleApiError("Gmail's profile response had no valid email address.")
+        return Profile(email)
+
+    def labels(self) -> tuple[Label, ...]:
+        """`users.labels.list`: every label's id, name, and type, in the API's order.
+
+        It reads no message and changes nothing. Gmail returns every label in one response.
+        """
+        raw = self._get(LABELS_URL).get("labels", [])
+        if not isinstance(raw, list):
+            raise GoogleApiError("Gmail's label list response had no list of labels.")
+        return tuple(_label(item) for item in raw)
+
+    def _get(self, url: str) -> dict[str, object]:
+        response = self._http.get_json(url, self._token.value)
         if response.status == 401:
             raise TokenRevokedError("Gmail rejected the access token.")
         if not response.ok:
             raise GoogleApiError(f"Gmail API error: {_api_message(response)}")
-        email = response.data.get("emailAddress")
-        if not isinstance(email, str) or not _EMAIL.fullmatch(email):
-            raise GoogleApiError("Gmail's profile response had no valid email address.")
-        return Profile(email)
+        return response.data
 
 
 def connect(
@@ -77,6 +108,23 @@ def connect(
             token.account,
         )
     return gmail, profile
+
+
+def _label(item: object) -> Label:
+    """One label resource, checked. Any other field Gmail sends is ignored."""
+    if not isinstance(item, dict):
+        raise GoogleApiError("Gmail returned a label that is not an object.")
+    try:
+        label_id = check_folder(item.get("id"))
+    except ValueError:
+        raise GoogleApiError("Gmail returned a label id that is not plain text.") from None
+    name = item.get("name")
+    if not isinstance(name, str):
+        raise GoogleApiError("Gmail returned a label with no name.")
+    kind = item.get("type")
+    if not isinstance(kind, str) or kind not in set(LabelType):
+        raise GoogleApiError("Gmail returned a label that is neither system nor user.")
+    return Label(label_id, name, LabelType(kind))
 
 
 def same_address(a: str, b: str) -> bool:

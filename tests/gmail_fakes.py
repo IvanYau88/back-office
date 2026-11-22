@@ -13,7 +13,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from back_office.config import GmailConfig
 from back_office.gmail.http import HttpResponse
-from back_office.gmail.policy import GMAIL_READONLY_SCOPE, PROFILE_URL, TOKEN_URL
+from back_office.gmail.policy import GMAIL_READONLY_SCOPE, LABELS_URL, PROFILE_URL, TOKEN_URL
 
 # Distinctive values, so a leak anywhere is easy to find.
 CLIENT_ID = "1234-test.apps.googleusercontent.com"
@@ -121,6 +121,19 @@ def profile_ok(email: str = EMAIL) -> tuple[int, dict[str, Any]]:
     return 200, {"emailAddress": email, "messagesTotal": 10, "historyId": "1"}
 
 
+LABELS = [  # in the API's order, which is not the order gmail-labels prints
+    {"id": "Label_7", "name": "Receipts", "type": "user", "labelListVisibility": "labelShow"},
+    {"id": "INBOX", "name": "INBOX", "type": "system", "messageListVisibility": "hide"},
+    {"id": "CATEGORY_UPDATES", "name": "CATEGORY_UPDATES", "type": "system"},
+    {"id": "Label_12", "name": "accounts/2026", "type": "user"},
+    {"id": "UNREAD", "name": "UNREAD", "type": "system"},
+]
+
+
+def labels_ok(labels: list[dict[str, Any]] | None = None) -> tuple[int, dict[str, Any]]:
+    return 200, {"labels": LABELS if labels is None else labels}
+
+
 @dataclass
 class Request:
     method: str
@@ -134,17 +147,19 @@ type Reply = tuple[int, dict[str, Any]] | Exception
 
 @dataclass
 class FakeGoogle:
-    """Answers the token endpoint and the profile endpoint, and records every request.
+    """Answers the token, profile, and label list endpoints, and records every request.
 
-    `refresh_by_token` and `profile_by_token` give per-account answers, keyed by the refresh
-    token sent and the bearer token sent; anything else gets the default reply.
+    `refresh_by_token`, `profile_by_token`, and `labels_by_token` give per-account answers,
+    keyed by the refresh token sent and the bearer token sent; anything else gets the default.
     """
 
     code_reply: Reply = field(default_factory=token_ok)
     refresh_reply: Reply = field(default_factory=refresh_ok)
     profile_reply: Reply = field(default_factory=profile_ok)
+    labels_reply: Reply = field(default_factory=labels_ok)
     refresh_by_token: dict[str, Reply] = field(default_factory=dict)
     profile_by_token: dict[str, Reply] = field(default_factory=dict)
+    labels_by_token: dict[str, Reply] = field(default_factory=dict)
     requests: list[Request] = field(default_factory=list)
 
     def __call__(
@@ -167,6 +182,8 @@ class FakeGoogle:
                 return self.refresh_by_token.get(form.get("refresh_token", ""), self.refresh_reply)
         if method == "GET" and url == PROFILE_URL:
             return self.profile_by_token.get(auth.removeprefix("Bearer "), self.profile_reply)
+        if method == "GET" and url == LABELS_URL:
+            return self.labels_by_token.get(auth.removeprefix("Bearer "), self.labels_reply)
         return 404, {"error": "not_found"}
 
 

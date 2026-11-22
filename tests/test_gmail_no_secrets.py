@@ -175,6 +175,38 @@ def status_missing(s: Scenario) -> Callable[[Env], int]:
     return lambda env: commands.status(s.gmail, env)
 
 
+def labels_ok(s: Scenario) -> Callable[[Env], int]:
+    write_client(s.gmail)
+    write_token(s.gmail)
+    return lambda env: commands.labels(s.gmail, ACCOUNT, env)
+
+
+def labels_extra_fields(s: Scenario) -> Callable[[Env], int]:
+    # Fields the command does not use are never printed or logged, whatever they hold.
+    s.google.labels_reply = (200, {"labels": [], "nextPageToken": ECHO, "error": ECHO})
+    return labels_ok(s)
+
+
+def labels_api_error(s: Scenario) -> Callable[[Env], int]:
+    s.google.labels_reply = ECHO_API_ERROR
+    return labels_ok(s)
+
+
+def labels_unauthorized(s: Scenario) -> Callable[[Env], int]:
+    s.google.labels_reply = (401, {"error": {"message": ECHO}})
+    return labels_ok(s)
+
+
+def labels_malformed(s: Scenario) -> Callable[[Env], int]:
+    s.google.labels_reply = (200, {"labels": [{"id": ECHO + "\x00", "name": ECHO, "type": ECHO}]})
+    return labels_ok(s)
+
+
+def labels_revoked(s: Scenario) -> Callable[[Env], int]:
+    s.google.refresh_reply = ECHO_ERROR
+    return labels_ok(s)
+
+
 SCENARIOS = [
     login_ok,
     login_code_refused,
@@ -195,6 +227,12 @@ SCENARIOS = [
     login_switches_mailbox,
     login_duplicate_mailbox,
     status_missing,
+    labels_ok,
+    labels_extra_fields,
+    labels_api_error,
+    labels_unauthorized,
+    labels_malformed,
+    labels_revoked,
 ]
 
 

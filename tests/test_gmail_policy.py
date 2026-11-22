@@ -96,7 +96,7 @@ def test_a_gmail_client_cannot_be_built_with_another_scope() -> None:
 
 def test_the_gmail_client_only_reads() -> None:
     public = {name for name in vars(GmailClient) if not name.startswith("_")}
-    assert public == {"profile", "scopes"}
+    assert public == {"labels", "profile", "scopes"}
 
 
 def test_a_secret_never_prints_its_value() -> None:

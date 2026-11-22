@@ -16,8 +16,9 @@ GMAIL_READONLY_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 PROFILE_URL = "https://gmail.googleapis.com/gmail/v1/users/me/profile"
+LABELS_URL = "https://gmail.googleapis.com/gmail/v1/users/me/labels"
 
-ALLOWED_HOSTS = frozenset({urlsplit(TOKEN_URL).hostname, urlsplit(PROFILE_URL).hostname})
+ALLOWED_HOSTS = frozenset(urlsplit(url).hostname for url in (TOKEN_URL, PROFILE_URL, LABELS_URL))
 """Hosts this package may connect to: Google's OAuth token endpoint and the Gmail API."""
 
 
