@@ -150,7 +150,7 @@ def test_the_toml_shape_in_the_comments_of_the_shipped_config_parses(tmp_path: P
     path.write_text(uncommented)
     cloud = load_config(path).decision.cloud
     assert cloud.enabled is True
-    assert cloud.sources == (Source("personal"), Source("work", "Receipts"))
+    assert cloud.sources == (Source("personal"), Source("work", "Label_7"))
 
 
 # --- config to setup ---------------------------------------------------------------------
