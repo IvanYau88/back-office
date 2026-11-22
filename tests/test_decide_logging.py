@@ -8,7 +8,7 @@ import pytest
 
 from back_office.decide.backends import BackendError
 from back_office.decide.core import DecisionSetup, LogScope, decide
-from back_office.decide.source import Source
+from back_office.decide.source import Content, Source
 from back_office.decide.switch import CloudGate, SourcePolicy
 from back_office.logs import JsonlLogger, LogRecord, StepStatus, StepType
 from tests.decide_fakes import (
@@ -20,14 +20,18 @@ from tests.decide_fakes import (
     RateLimit,
     World,
     answer,
+    forced,
+    local,
+    mail,
 )
 
 PERSONAL = Source("personal")
 KEY = "KEY-CANARY-s3cr3t"
 
 
-def one_record(world: World, **kwargs: Any) -> LogRecord:
-    decide("How urgent?", list(OPTIONS), CONTEXT, setup=world.setup, scope=SCOPE, **kwargs)
+def one_record(world: World, content: Content | None = None) -> LogRecord:
+    content = local() if content is None else content
+    decide("How urgent?", list(OPTIONS), content, setup=world.setup, scope=SCOPE)
     assert len(world.logger.records) == 1
     return world.logger.records[0]
 
@@ -69,12 +73,12 @@ def test_the_record_names_the_backend_that_answered() -> None:
 
 def test_a_cloud_answer_is_named_as_cloud_with_the_source() -> None:
     world = World(cloud=[answer("urgent", 0.9)], sources=[PERSONAL])
-    record = one_record(world, source=Source("personal", "INBOX"))
+    record = one_record(world, mail("personal", "INBOX", "Label_3"))
     assert isinstance(record.output, dict)
     assert (record.output["backend"], record.output["cloud_send"]) == ("cloud", "allowed_account")
     assert record.model == "fake-cloud"
     assert isinstance(record.input, dict)
-    assert record.input["source"] == {"account": "personal", "folder": "INBOX"}
+    assert record.input["source"] == {"account": "personal", "labels": ["INBOX", "Label_3"]}
 
 
 @pytest.mark.parametrize(
@@ -82,7 +86,7 @@ def test_a_cloud_answer_is_named_as_cloud_with_the_source() -> None:
 )
 def test_a_fallback_to_local_is_visible_with_its_reason(failure: Exception, reason: str) -> None:
     world = World(cloud=[failure], local=[answer("later", 0.9)], sources=[PERSONAL])
-    record = one_record(world, source=PERSONAL)
+    record = one_record(world, mail("personal"))
     assert isinstance(record.output, dict)
     assert record.output["backend"] == "local"
     assert record.output["fallback"] == reason
@@ -123,7 +127,7 @@ def test_needs_the_captain_is_logged_without_an_answer() -> None:
 
 def test_a_denied_source_is_logged_with_the_reason_and_no_context() -> None:
     world = World(cloud=[answer()], local=[answer("later", 0.9)], sources=[PERSONAL])
-    record = one_record(world, source=Source("other"))
+    record = one_record(world, mail("other"))
     assert isinstance(record.output, dict)
     assert record.output["cloud_send"] == "not_listed"
     assert record.output["backend"] == "local"
@@ -131,16 +135,16 @@ def test_a_denied_source_is_logged_with_the_reason_and_no_context() -> None:
 
 def test_a_malformed_source_is_logged_as_none() -> None:
     world = World(cloud=[answer()], local=[answer("later", 0.9)], sources=[PERSONAL])
-    record = one_record(world, source="personal")
+    record = one_record(world, forced("personal"))
     assert isinstance(record.input, dict)
     assert record.input["source"] is None
     assert isinstance(record.output, dict)
     assert record.output["cloud_send"] == "unknown_source"
 
 
-@pytest.mark.parametrize("source", [None, Source("other"), PERSONAL])
+@pytest.mark.parametrize("content", [local(), mail("other"), mail("personal")])
 def test_the_context_text_is_never_logged_whichever_way_the_decision_goes(
-    tmp_path: Path, source: Source | None
+    tmp_path: Path, content: Content
 ) -> None:
     world = World(
         cloud=[BackendError(f"bad request {CONTEXT} {KEY}")],
@@ -156,7 +160,7 @@ def test_the_context_text_is_never_logged_whichever_way_the_decision_goes(
         logger=JsonlLogger(path),
         cloud=world.setup.cloud,
     )
-    decide("How urgent?", list(OPTIONS), CONTEXT, setup=world.setup, scope=SCOPE, source=source)
+    decide("How urgent?", list(OPTIONS), content, setup=world.setup, scope=SCOPE)
     text = path.read_text(encoding="utf-8")
     assert "CONTEXT-CANARY" not in text
     assert "the contract" not in text
@@ -186,7 +190,7 @@ def test_the_record_round_trips_through_the_one_log_record_definition(tmp_path: 
         logger=JsonlLogger(path),
     )
     scope = LogScope(request_id="req-9", task_id="task-9", agent="mail", step=3)
-    decide("q?", list(OPTIONS), CONTEXT, setup=world.setup, scope=scope)
+    decide("q?", list(OPTIONS), local(), setup=world.setup, scope=scope)
     (line,) = path.read_text(encoding="utf-8").splitlines()
     record = LogRecord.from_json(line)
     assert record.step_type is StepType.DECISION
@@ -203,7 +207,7 @@ def test_the_record_round_trips_through_the_one_log_record_definition(tmp_path: 
 def test_a_bad_call_writes_no_record() -> None:
     world = World()
     with pytest.raises(ValueError, match="options"):
-        decide("q?", [], CONTEXT, setup=world.setup, scope=SCOPE)
+        decide("q?", [], local(), setup=world.setup, scope=SCOPE)
     assert world.logger.records == []
     assert FakeBackend("x").requests == []
 
@@ -218,7 +222,7 @@ def aborted_world(**kwargs: Any) -> World:
 def test_a_record_is_written_when_a_later_step_is_cut_short_after_the_cloud_was_asked() -> None:
     world = aborted_world(cloud=[RateLimit(f"429 {KEY}")], local=[Abort()])
     with pytest.raises(Abort):
-        decide("q?", list(OPTIONS), CONTEXT, setup=world.setup, scope=SCOPE, source=PERSONAL)
+        decide("q?", list(OPTIONS), mail("personal"), setup=world.setup, scope=SCOPE)
     assert world.cloud is not None
     assert len(world.cloud.requests) == 1
     (record,) = world.logger.records
@@ -240,7 +244,7 @@ def test_a_record_is_written_when_a_later_step_is_cut_short_after_the_cloud_was_
 def test_a_record_says_the_send_was_allowed_when_the_cloud_backend_itself_is_cut_short() -> None:
     world = aborted_world(cloud=[Abort()])
     with pytest.raises(Abort):
-        decide("q?", list(OPTIONS), CONTEXT, setup=world.setup, scope=SCOPE, source=PERSONAL)
+        decide("q?", list(OPTIONS), mail("personal"), setup=world.setup, scope=SCOPE)
     (record,) = world.logger.records
     assert isinstance(record.output, dict)
     assert record.output["outcome"] == "aborted"
@@ -248,11 +252,11 @@ def test_a_record_says_the_send_was_allowed_when_the_cloud_backend_itself_is_cut
     assert record.output["attempts"] == []
 
 
-@pytest.mark.parametrize(("source", "reason"), [(None, "no_source"), (Source("x"), "not_listed")])
-def test_an_aborted_call_that_sent_nothing_says_so(source: Source | None, reason: str) -> None:
+@pytest.mark.parametrize(("content", "reason"), [(local(), "no_source"), (mail("x"), "not_listed")])
+def test_an_aborted_call_that_sent_nothing_says_so(content: Content, reason: str) -> None:
     world = aborted_world(cloud=[answer()], local=[Abort()])
     with pytest.raises(Abort):
-        decide("q?", list(OPTIONS), CONTEXT, setup=world.setup, scope=SCOPE, source=source)
+        decide("q?", list(OPTIONS), content, setup=world.setup, scope=SCOPE)
     (record,) = world.logger.records
     assert isinstance(record.output, dict)
     assert record.output["cloud_send"] == reason
@@ -324,7 +328,7 @@ def test_every_model_string_is_read_once_however_many_decisions_and_attempts_run
     logger = World().logger
     setup = probe_setup(local, subagent, probe_gate(cloud), logger)
     for _ in range(2):
-        decide("q?", list(OPTIONS), CONTEXT, setup=setup, scope=SCOPE, source=PERSONAL)
+        decide("q?", list(OPTIONS), mail("personal"), setup=setup, scope=SCOPE)
     assert (local.reads, subagent.reads, cloud.reads) == (1, 1, 1)
     models = {
         a["model"]

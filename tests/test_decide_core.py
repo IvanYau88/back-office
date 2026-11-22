@@ -17,12 +17,22 @@ from back_office.decide.core import (
     decide,
     validate_answer,
 )
+from back_office.decide.source import Content
 from back_office.decide.switch import SendReason
-from tests.decide_fakes import CONTEXT, OPTIONS, SCOPE, THRESHOLD, RateLimit, World, answer
+from tests.decide_fakes import (
+    CONTEXT,
+    OPTIONS,
+    SCOPE,
+    THRESHOLD,
+    RateLimit,
+    World,
+    answer,
+    local,
+)
 
 
 def run(world: World, **kwargs: Any) -> Decided | NeedsCaptain:
-    return decide("How urgent?", list(OPTIONS), CONTEXT, setup=world.setup, scope=SCOPE, **kwargs)
+    return decide("How urgent?", list(OPTIONS), local(), setup=world.setup, scope=SCOPE, **kwargs)
 
 
 # --- options -----------------------------------------------------------------------------
@@ -49,7 +59,7 @@ def run(world: World, **kwargs: Any) -> Decided | NeedsCaptain:
 def test_bad_options_are_refused_before_any_backend_is_called(options: Any) -> None:
     world = World()
     with pytest.raises(DecisionInputError):
-        decide("q?", options, CONTEXT, setup=world.setup, scope=SCOPE)
+        decide("q?", options, local(), setup=world.setup, scope=SCOPE)
     assert world.local.requests == []
     assert world.logger.records == []
 
@@ -63,13 +73,20 @@ def test_options_that_differ_only_by_case_are_distinct_and_matched_exactly() -> 
 def test_a_bad_question_is_refused(question: Any) -> None:
     world = World()
     with pytest.raises(DecisionInputError):
-        decide(question, ["a"], CONTEXT, setup=world.setup, scope=SCOPE)
+        decide(question, ["a"], local(), setup=world.setup, scope=SCOPE)
 
 
-def test_the_context_must_be_text() -> None:
+@pytest.mark.parametrize("content", [None, CONTEXT, 3])
+def test_the_content_must_be_a_carrier(content: Any) -> None:
     world = World()
-    with pytest.raises(DecisionInputError):
-        decide("q?", ["a"], None, setup=world.setup, scope=SCOPE)  # type: ignore[arg-type]
+    with pytest.raises(DecisionInputError, match="Content"):
+        decide("q?", ["a"], content, setup=world.setup, scope=SCOPE)
+
+
+@pytest.mark.parametrize("text", [None, 3, b"x"])
+def test_the_content_text_must_be_a_string(text: Any) -> None:
+    with pytest.raises(TypeError, match="string"):
+        Content(text)
 
 
 # --- answers -----------------------------------------------------------------------------

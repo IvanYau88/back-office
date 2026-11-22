@@ -17,7 +17,7 @@ from back_office.config import (
 from back_office.decide.core import BackendSlot, Decided, DecisionSetup, decide
 from back_office.decide.source import Source
 from back_office.logs import MemoryLogger
-from tests.decide_fakes import CONTEXT, OPTIONS, SCOPE, FakeBackend, FakeCloud, answer
+from tests.decide_fakes import OPTIONS, SCOPE, FakeBackend, FakeCloud, answer, mail
 from tests.test_config import REPO_ROOT, raw_config
 
 
@@ -174,7 +174,7 @@ def test_the_cloud_is_off_in_the_default_config_even_when_a_backend_is_supplied(
     cloud = FakeCloud([answer("urgent", 1.0)])
     setup, local = setup_from(DecisionConfig(), cloud)
     assert setup.cloud is None
-    result = decide("q?", list(OPTIONS), CONTEXT, setup=setup, scope=SCOPE, source=Source("a"))
+    result = decide("q?", list(OPTIONS), mail("a"), setup=setup, scope=SCOPE)
     assert isinstance(result, Decided)
     assert result.backend is BackendSlot.LOCAL
     assert cloud.requests == []
@@ -188,12 +188,12 @@ def test_a_listed_source_reaches_the_cloud_only_when_the_config_turns_it_on() ->
     for config, reached in ((on, True), (off, False)):
         cloud = FakeCloud([answer("urgent", 0.95)])
         setup, _ = setup_from(config, cloud)
-        decide("q?", list(OPTIONS), CONTEXT, setup=setup, scope=SCOPE, source=Source("personal"))
+        decide("q?", list(OPTIONS), mail("personal"), setup=setup, scope=SCOPE)
         assert bool(cloud.requests) is reached
 
 
 def test_an_enabled_cloud_with_no_sources_sends_nothing() -> None:
     cloud = FakeCloud([answer("urgent", 0.95)])
     setup, _ = setup_from(DecisionConfig(cloud=CloudConfig(enabled=True)), cloud)
-    decide("q?", list(OPTIONS), CONTEXT, setup=setup, scope=SCOPE, source=Source("personal"))
+    decide("q?", list(OPTIONS), mail("personal"), setup=setup, scope=SCOPE)
     assert cloud.requests == []

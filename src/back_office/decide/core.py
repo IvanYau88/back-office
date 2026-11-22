@@ -1,4 +1,4 @@
-"""`decide(question, options, context)`: one judgment call with a fixed set of answers.
+"""`decide(question, options, content)`: one judgment call with a fixed set of answers.
 
 Use it for judgment only, such as an email category or which subagent takes a request. Anything
 code can decide stays in code. It returns `Decided` with one of the options and a confidence, or
@@ -7,7 +7,7 @@ code can decide stays in code. It returns `Decided` with one of the options and 
 The path is a plain state machine. Code, not a model, picks every transition:
 
 ```
-CLOUD    only when the source is switched on (switch.py); else straight to LOCAL
+CLOUD    only when the content's source is switched on (switch.py); else straight to LOCAL
 CLOUD --failed or rate limited--> LOCAL        (the fallback)
 CLOUD --answer below threshold or invalid--> ESCALATE
 LOCAL --answer below threshold, invalid, or failed--> ESCALATE
@@ -34,7 +34,7 @@ from back_office.decide.backends import (
     problem_for,
     read_model,
 )
-from back_office.decide.source import Source, check_fields
+from back_office.decide.source import Content, MailSource, check_fields, check_labels
 from back_office.decide.switch import (
     CloudAnswered,
     CloudBackend,
@@ -179,25 +179,23 @@ class LogScope:
 def decide(
     question: str,
     options: list[str] | tuple[str, ...],
-    context: str,
+    content: Content,
     *,
     setup: DecisionSetup,
     scope: LogScope,
-    source: Source | None = None,
 ) -> Decision:
     """Make one judgment call.
 
-    `question` and `options` are fixed text written by code and are logged. `context` is the
-    content to judge: it may be mail text, it goes only to a backend, and it is never logged.
-    `source` says where the content came from. Without one, or when the source is not switched
-    on for the cloud backend, the decision is made by the local backend. One DECISION record is
+    `question` and `options` are fixed text written by code and are logged. `content` carries
+    the text to judge: it may be mail text, it goes only to a backend, and it is never logged.
+    Its source is bound to it by the Gmail builder (`back_office.gmail.content`), and there is
+    no other way to name one. Content with no source, or whose source is not switched on for
+    the cloud backend, is decided by the local backend. One DECISION record is
     written for every call that gets this far, including one that is cut short by an exception
     that is not an `Exception` (such as `KeyboardInterrupt`), which is then raised again.
     """
-    request = DecisionRequest(
-        _check_question(question), check_options(options), _check_text(context)
-    )
-    machine = _Machine(setup, request, source)
+    request = DecisionRequest(_check_question(question), check_options(options), _check(content))
+    machine = _Machine(setup, request)
     started = time.perf_counter()
     try:
         result = machine.run()
@@ -208,7 +206,6 @@ def decide(
             setup,
             scope,
             request,
-            source=source,
             trace=machine.trace(),
             result=None,
             error=type(exc).__name__,
@@ -220,7 +217,6 @@ def decide(
         setup,
         scope,
         request,
-        source=source,
         trace=result,
         result=result,
         error=None,
@@ -247,10 +243,10 @@ def _check_question(question: object) -> str:
     return question
 
 
-def _check_text(context: object) -> str:
-    if type(context) is not str:
-        raise DecisionInputError("the context must be a string")
-    return context
+def _check(content: object) -> Content:
+    if type(content) is not Content:
+        raise DecisionInputError("the content must be a Content, such as Content(text)")
+    return content
 
 
 def validate_answer(raw: RawAnswer, options: tuple[str, ...]) -> tuple[str, float] | Problem:
@@ -280,10 +276,9 @@ class _State(StrEnum):
 
 
 class _Machine:
-    def __init__(self, setup: DecisionSetup, request: DecisionRequest, source: object) -> None:
+    def __init__(self, setup: DecisionSetup, request: DecisionRequest) -> None:
         self._setup = setup
         self._request = request
-        self._source = source
         self._cloud_send = SendReason.CLOUD_DISABLED
         self._fallback: Problem | None = None
         self._escalation: Problem | None = None
@@ -339,7 +334,7 @@ class _Machine:
         gate = self._setup.cloud
         if gate is None:
             return _State.LOCAL
-        reply = gate.ask(self._request, self._source, on_verdict=self._note_verdict)
+        reply = gate.ask(self._request, on_verdict=self._note_verdict)
         match reply:
             case CloudRefused():
                 return _State.LOCAL  # nothing was sent, and the decision is still made
@@ -387,7 +382,6 @@ def _write_log(
     scope: LogScope,
     request: DecisionRequest,
     *,
-    source: object,
     trace: _Result,
     result: Decision | None,
     error: str | None,
@@ -409,7 +403,7 @@ def _write_log(
         "question": request.question,
         "options": list(request.options),
         "context_chars": len(request.context),
-        "source": _source_log(source),
+        "source": _source_log(request.content.source),
         "threshold": setup.threshold,
     }
     log_output: DecisionLogOutput = {
@@ -447,10 +441,11 @@ def _write_log(
 
 
 def _source_log(source: object) -> DecisionSourceLog | None:
-    if type(source) is not Source:
+    if type(source) is not MailSource:
         return None
     try:
-        account, folder = check_fields(source.account, source.folder)
+        account, _ = check_fields(source.account, None)
+        labels = check_labels(source.labels)
     except ValueError:
         return None
-    return {"account": account, "folder": folder}
+    return {"account": account, "labels": sorted(labels)}

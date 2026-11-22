@@ -24,8 +24,10 @@ This file is the project's committed home for project-intrinsic agent knowledge:
   Markdown has one sentence per line.
 - Decisions: `decide/switch.py` is the one place that says what may be sent to the cloud backend, and `CloudGate.ask` is the only route to it.
   Never log context text or exception text.
-  `tests/test_decide_boundary.py` drives `decide()` with a counting fake cloud backend, and one test there scans `src/` so that only `decide/switch.py` refers to `ask_cloud` or the permit mint.
-  Keep it passing, and route new code through `CloudGate.ask` instead of editing that test.
+  A mail source is never an argument: it is bound to `Content`, and only `gmail/content.py` sets it, from the fetching account and the API's `labelIds`.
+  A real cloud backend's `ask_cloud` must start with `redeem_permit(request, permit)`.
+  `tests/test_decide_boundary.py` drives `decide()` with a counting fake cloud backend, and its source scans enforce all of the above.
+  Keep it passing, and route new code through `CloudGate.ask` and the Gmail builder instead of editing that test.
   See [Decisions](README.md#decisions).
 - Model evals live in `src/back_office/evals/`, with cases in `evals/cases/` and committed reports and results in `docs/evals/`; README "Model evals" covers running and reading them.
   The done check's one-code-fence rule is `unfence` in `minion.py`, and the eval harness reuses it, so keep one copy.

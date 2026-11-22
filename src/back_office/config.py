@@ -245,7 +245,9 @@ def _decision(raw: dict[str, Any]) -> DecisionConfig:
 
 
 def _cloud_sources(value: Any) -> tuple[Source, ...]:
-    """The explicit list of mail accounts and folders switched on for the cloud backend.
+    """The explicit list of mail accounts and Gmail label ids switched on for the cloud backend.
+
+    `folder` is a Gmail label id such as `INBOX` or `Label_7`, never a label's display name.
 
     Any malformed, unknown, repeated, or ambiguous entry fails the whole config, so a typo can
     never silently widen or narrow what is sent.
