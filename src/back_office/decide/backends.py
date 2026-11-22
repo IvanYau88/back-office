@@ -5,9 +5,11 @@ and unit tests use fakes. A backend returns whatever it got as a `RawAnswer`, un
 `core.py` decides whether the answer is valid.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol
+
+from back_office.decide.source import Content, MailSource
 
 
 class BackendError(Exception):
@@ -35,13 +37,28 @@ def problem_for(error: Exception) -> Problem:
     return Problem.RATE_LIMITED if isinstance(error, BackendRateLimited) else Problem.BACKEND_ERROR
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class DecisionRequest:
-    """One judgment call. `options` is already checked: distinct, non-blank strings."""
+    """One judgment call. `options` is already checked: distinct, non-blank strings.
+
+    `content` carries the text to judge and the source it came from, bound together, so the
+    switch checks the source of exactly the text that would be sent. Requests compare by
+    identity: a cloud permit names one request object, never an equal-looking copy.
+    """
 
     question: str
     options: tuple[str, ...]
-    context: str = field(repr=False)  # may be mail text; never printed or logged
+    content: Content
+
+    @property
+    def context(self) -> str:
+        """The text to judge. It may be mail text: never printed or logged."""
+        return self.content.text
+
+    @property
+    def source(self) -> MailSource | None:
+        """Where the text came from, or None if it is not mail the Gmail builder fetched."""
+        return self.content.source
 
 
 @dataclass(frozen=True)

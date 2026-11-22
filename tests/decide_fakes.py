@@ -4,8 +4,9 @@ from collections.abc import Sequence
 
 from back_office.decide.backends import BackendRateLimited, DecisionRequest, RawAnswer
 from back_office.decide.core import DecisionSetup, LogScope
-from back_office.decide.source import Source
-from back_office.decide.switch import CloudGate, CloudPermit, SourcePolicy
+from back_office.decide.source import Content, MailSource, Source
+from back_office.decide.switch import CloudGate, CloudPermit, SourcePolicy, redeem_permit
+from back_office.gmail.content import message_content
 from back_office.logs import MemoryLogger
 
 OPTIONS = ("urgent", "later", "ignore")
@@ -16,6 +17,24 @@ THRESHOLD = 0.8
 # Every fake records a call it has no scripted reply for here, instead of raising into code that
 # catches exceptions. An autouse fixture in conftest.py fails the test if this is not empty.
 UNSCRIPTED_CALLS: list[str] = []
+
+
+def mail(account: str, *labels: str, text: str = CONTEXT) -> Content:
+    """Mail content built the only way it can be: by the Gmail builder, from an API resource."""
+    resource = {"id": "m1", "labelIds": list(labels), "snippet": text}
+    return message_content(account, resource)
+
+
+def forced(source: object, text: str = CONTEXT) -> Content:
+    """Real mail content whose bound source was then swapped by force, as an attacker might."""
+    content = mail("other", text=text)
+    object.__setattr__(content, "source", source)
+    return content
+
+
+def local(text: str = CONTEXT) -> Content:
+    """Content with no source, which is never sent to the cloud backend."""
+    return Content(text)
 
 
 def answer(option: object = "urgent", confidence: object = 0.9) -> RawAnswer:
@@ -42,17 +61,21 @@ class FakeBackend:
 
 
 class FakeCloud:
-    """A cloud backend that records every request and the permit it came with."""
+    """A cloud backend that redeems its permit first, as a real one must, then records the
+    request, the permit, and the source the permit allowed. A refused permit records nothing."""
 
     def __init__(self, replies: Sequence[RawAnswer | BaseException] = ()) -> None:
         self.model = "fake-cloud"
         self._replies = list(replies)
         self.requests: list[DecisionRequest] = []
         self.permits: list[CloudPermit] = []
+        self.sources: list[MailSource] = []
 
     def ask_cloud(self, request: DecisionRequest, permit: CloudPermit) -> RawAnswer:
+        source = redeem_permit(request, permit)
         self.requests.append(request)
         self.permits.append(permit)
+        self.sources.append(source)
         if not self._replies:
             UNSCRIPTED_CALLS.append(self.model)
             return RawAnswer(None, None)

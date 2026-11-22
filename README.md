@@ -279,13 +279,19 @@ Gmail does not use `.env`, because Google's client file and the tokens are files
 
 ## Decisions
 
-`decide(question, options, context)` makes one judgment call with a fixed set of answers, and returns one option with a confidence from 0 to 1.
+`decide(question, options, content)` makes one judgment call with a fixed set of answers, and returns one option with a confidence from 0 to 1.
 It is for judgment only, such as an email category, "does this need me", or which subagent takes a request.
 Anything code can decide stays in code: tool choice, ordering, retries, and stop conditions.
 The code is in `src/back_office/decide/`.
 This stage has the core with fake backends and unit tests.
 There is no real backend yet: no Ollama call, no cloud client, and no HTTP.
 Nothing calls `decide()` yet.
+
+`content` is a `Content` carrier: the text to judge, bound to where it came from (`src/back_office/decide/source.py`).
+`Content(text)` has no source, so it is always decided on this machine.
+Mail gets its source only from the Gmail builder (`src/back_office/gmail/content.py`), which turns a Gmail API message or thread resource into `Content`.
+The source is the account label the mail was fetched with and the `labelIds` the API returned, never anything in the headers or body text.
+Headers and body go into the text to judge, and only there.
 
 ### Threshold and escalation
 
@@ -311,36 +317,43 @@ It must be above 0 and at most 1, and the shipped value is 0.8.
 
 The optional cloud backend is off by default.
 Turning it on for a source is the one case besides Gmail where content leaves this machine.
-It needs two things in `back-office.toml`: `enabled = true` in `[decision.cloud]`, and an entry for each mail account or folder you switch on:
+It needs two things in `back-office.toml`: `enabled = true` in `[decision.cloud]`, and an entry for each mail account or Gmail label you switch on:
 
 ```toml
 [decision.cloud]
 enabled = true
 
 [[decision.cloud.sources]]
-account = "personal"        # the whole account, every folder in it
+account = "personal"        # the whole account, every label in it
 
 [[decision.cloud.sources]]
 account = "work"
-folder = "Receipts"         # only this folder of that account
+folder = "Label_7"          # one Gmail label id of that account
 ```
 
 The rule is default deny, and one policy object answers it (`SourcePolicy` in `src/back_office/decide/switch.py`).
 A source that is missing, malformed, or not listed gets no.
-Folder names are matched exactly, with no case folding.
-Content with an account but no folder is covered only by a whole-account entry.
+A `folder` is a Gmail label id as the API returns it, such as `INBOX` for a system label or `Label_7` for one you made, matched exactly with no case folding.
+A label's display name never matches, so renaming a label cannot switch anything on.
+Mail is covered by folder entries only when every one of its label ids is listed, the strictest rule, and a thread needs every label of every message.
+State labels count too: mail that is also `UNREAD` or `IMPORTANT` needs those listed, or its whole account switched on.
+Mail with no label is covered only by a whole-account entry.
 A repeated entry, or a folder entry inside an account that is already switched on as a whole, is ambiguous and fails the config load.
 So does an unknown key, and `enabled` must be exactly `true` or `false`.
 Listing sources without `enabled = true` sends nothing.
 No key or other secret belongs in `back-office.toml`.
 
 The cloud backend is reached only through `CloudGate.ask`, which runs the check first.
-`decide()` is given the gate and never the backend, and the backend cannot be called without a permit that only the policy can issue.
+`decide()` is given the gate and never the backend, and the source is not an argument: the gate reads the one bound to the request's content.
+The backend cannot be called without a `CloudPermit`, which only the policy issues.
+A permit is immutable, names the one request object it was issued for, and is live only while `CloudGate.ask` is calling the backend with it.
+Every real cloud backend must call `redeem_permit(request, permit)` first in `ask_cloud`, which refuses a permit that is forged, kept for later, used twice, or presented with another request.
+The gate does not trust an answer from a backend that did not redeem its permit, and falls back to local.
 `DecisionSetup` accepts exactly a `CloudGate` or nothing in its cloud slot, and refuses a local or escalation backend that has `ask_cloud`.
 `CloudGate` refuses a cloud backend that has `answer`, so one object cannot fill both roles.
 Every backend's model name is read once, before anything is sent.
-`tests/test_decide_boundary.py` runs `decide()` with a counting fake cloud backend and denied, unknown, malformed, and allowed sources.
-It also scans the production code in `src/` and fails if anything outside `decide/switch.py` refers to `ask_cloud` or the permit mint, because no behaviour test can show that future code never does.
+`tests/test_decide_boundary.py` runs `decide()` with a counting fake cloud backend and denied, unknown, malformed, forged, multi-label, and allowed sources, and tries to forge a source through headers and body text and to reuse or change a permit.
+It also scans the production code in `src/` and fails if anything outside `decide/switch.py` refers to `ask_cloud` or the permit mint, if anything but `decide/source.py` and `gmail/content.py` touches the content mint, or if any `ask_cloud` does not start by redeeming its permit, because no behaviour test can show that future code never does.
 Keep it passing, and route new code through `CloudGate.ask` instead of editing that test.
 
 When the answer is no, `decide()` uses the local backend and still makes the decision.
@@ -567,6 +580,7 @@ src/back_office/
   tasks.py                  state/<id>/ records and the 100 word cap
   logs.py                   the one definition of a log record
   decide/                   decide(): option checks, threshold, escalation, the per-source switch
+  decide/source.py          config entries, mail sources, and the Content carrier
   decide/switch.py          the per-source switch and the only route to the cloud backend
   cli.py                    the back-office command
   admin/                    the admin page: server, read-only views, decisions, demo data, static files
@@ -579,6 +593,7 @@ src/back_office/
   gmail/oauth.py            installed-app OAuth with PKCE and a 127.0.0.1 redirect
   gmail/storage.py          secrets/: the client file and one token per account
   gmail/client.py           the read-only Gmail client and the account check
+  gmail/content.py          the only code that gives decide() content a mail source
   gmail/commands.py         gmail-login and gmail-status
   evals/                    model evals: cases, graders, stats, runner, report
 docs/                       admin page screenshots

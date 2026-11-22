@@ -31,10 +31,13 @@ class StepStatus(StrEnum):
 
 
 class DecisionSourceLog(TypedDict):
-    """The mail account label and optional folder a decision is about. Never any mail text."""
+    """The mail account label and Gmail label ids a decision is about. Never any mail text.
+
+    `labels` are label ids as the Gmail API returned them, sorted, and may be empty.
+    """
 
     account: str
-    folder: str | None
+    labels: list[str]
 
 
 class DecisionLogInput(TypedDict):
@@ -47,7 +50,7 @@ class DecisionLogInput(TypedDict):
     question: str
     options: list[str]
     context_chars: int
-    source: DecisionSourceLog | None  # None when the call named no valid source
+    source: DecisionSourceLog | None  # None when the content has no valid mail source
     threshold: float
 
 
@@ -79,7 +82,7 @@ class DecisionLogOutput(TypedDict):
     the accepted answer, None otherwise.
     `cloud_send` says why the cloud backend was or was not used: "allowed_account" or
     "allowed_folder" when the source is switched on, otherwise a denial reason such as
-    "not_listed".
+    "not_listed", or "label_not_listed" when only some of the mail's labels are switched on.
     `fallback` is why a cloud failure fell back to local ("backend_error" or "rate_limited").
     `escalation` is why the first-pass backend's answer was not accepted and the subagent model
     was asked. Each is None when it did not happen.
