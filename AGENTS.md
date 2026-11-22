@@ -29,6 +29,8 @@ This file is the project's committed home for project-intrinsic agent knowledge:
   See [Decisions](README.md#decisions).
 - Model evals live in `src/back_office/evals/`, with cases in `evals/cases/` and committed reports and results in `docs/evals/`; README "Model evals" covers running and reading them.
   The done check's one-code-fence rule is `unfence` in `minion.py`, and the eval harness reuses it, so keep one copy.
+  The report's fence counts come from `check_fence` next to it, which calls the same parser.
+  The real loop retries an Ollama tool-call parse error (`MalformedResponseError`) within `max_retries`, like the eval does.
   Eval inputs reuse the subagent prompt builders in `minion.py`, so editing those prompts changes every case hash and an older results file can no longer be resumed.
   Real-model eval runs stay out of CI.
 - Log record shape lives only in `logs.py` (`LogRecord`).

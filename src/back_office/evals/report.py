@@ -18,6 +18,7 @@ from back_office.evals.stats import (
     wilson_interval,
 )
 from back_office.evals.suites import ErrorKind, Outcome
+from back_office.minion import FenceUse, check_fence
 
 RAW_FAILURES_PER_MODEL = 5
 ALL = "all"
@@ -144,6 +145,7 @@ def render(
         out += _comparison(evaluated, grouped, suites, pair)
     out += _per_case(suites, evaluated, attempts)
     out += _reasons(evaluated, attempts)
+    out += _fences(evaluated, attempts)
     out += _raw_failures(evaluated, attempts, suites)
     return "\n".join(out).rstrip() + "\n"
 
@@ -499,6 +501,63 @@ def pick_failures(
             if queue and len(picked) < limit:
                 picked.append(queue.pop(0))
     return picked
+
+
+def _fences(evaluated: Sequence[str], attempts: Sequence[AttemptRecord]) -> list[str]:
+    """How often each model wrapped its answer in a code fence, and whether the done check takes it.
+
+    Every attempt is judged by `check_fence`, which calls the done check's own parser, whatever
+    rule the run used. Only the last reply of an attempt is recorded, so a fence in an earlier,
+    retried reply is not seen.
+    """
+    replies: Counter[str] = Counter()
+    uses: Counter[tuple[str, FenceUse]] = Counter()
+    variants: Counter[tuple[str, str]] = Counter()
+    for a in attempts:
+        content = a.output.get("content", "")
+        if not content:
+            continue
+        replies[a.model] += 1
+        check = check_fence(content)
+        uses[(a.model, check.use)] += 1
+        if check.use is FenceUse.REJECTED:
+            variants[(a.model, check.variant)] += 1
+    out = [
+        "## Code fences in final answers",
+        "",
+        "Attempts whose last reply was text, by how it uses a Markdown code fence around a "
+        "JSON object.",
+        "The subagent loop's done check accepts one fence, with or without a lowercase `json` "
+        "tag, and nothing else around the object.",
+        "Both counts come from calling that check's own parser on the recorded reply, "
+        "whichever parsing rule the run used.",
+        "Only the last reply of each attempt is recorded, so a fence in an earlier reply that "
+        "was retried is not counted.",
+        "",
+        "| Model | Text replies | Single fence accepted | Fence rejected |",
+        "|---|---|---|---|",
+    ]
+    for m in evaluated:
+        out.append(
+            f"| `{m}` | {replies[m]} | {uses[(m, FenceUse.ACCEPTED)]} "
+            f"| {uses[(m, FenceUse.REJECTED)]} |"
+        )
+    out.append("")
+    if variants:
+        out += [
+            "Rejected fences by variant:",
+            "",
+            "| Model | Variant | Attempts |",
+            "|---|---|---|",
+        ]
+        for (m, variant), count in sorted(
+            variants.items(), key=lambda kv: (kv[0][0], -kv[1], kv[0][1])
+        ):
+            out.append(f"| `{m}` | `` {variant} `` | {count} |")
+        out.append("")
+    else:
+        out += ["No model used a fence that the done check rejects.", ""]
+    return out
 
 
 def _raw_failures(

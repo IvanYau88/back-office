@@ -27,6 +27,7 @@ from back_office.adapter import (
     AdapterError,
     ChatResult,
     ContextOverflowError,
+    MalformedResponseError,
     Message,
     ModelAdapter,
     ToolCall,
@@ -210,6 +211,8 @@ class _Run:
                 started,
                 StepStatus.ERROR,
             )
+            if isinstance(exc, MalformedResponseError):
+                return self.retry_malformed_reply(exc)
             overflow = isinstance(exc, ContextOverflowError)
             reason = FailureReason.CONTEXT_OVERFLOW if overflow else FailureReason.MODEL_ERROR
             return self.fail(reason, str(exc))
@@ -234,8 +237,25 @@ class _Run:
         if reply.tool_calls:
             self.pending_calls = reply.tool_calls
             return State.VALIDATE_CALLS
+        self.invalid_streak = 0
         self.final_text = reply.content
         return State.CHECK_DONE
+
+    def retry_malformed_reply(self, exc: MalformedResponseError) -> State:
+        """A tool call the backend could not parse is an invalid tool call, not a model outage.
+
+        There is no reply to answer, so the error goes back as a user message. It counts in the
+        same consecutive streak as invalid tool calls, so it spends the same `max_retries`.
+        """
+        self.invalid_streak += 1
+        if self.invalid_streak > self.limits.max_retries:
+            return self.fail(
+                FailureReason.INVALID_TOOL_CALLS,
+                f"{self.invalid_streak} invalid tool calls in a row "
+                f"(retries allowed: {self.limits.max_retries}); the last one: {exc}",
+            )
+        self.messages.append({"role": "user", "content": malformed_reply_prompt(str(exc))})
+        return State.CALL_MODEL
 
     def validate_calls(self) -> State:
         self.verdicts = []
@@ -522,6 +542,15 @@ def rejection_prompt(problem: str) -> str:
     )
 
 
+def malformed_reply_prompt(error: str) -> str:
+    """What the model is told when the backend could not parse its tool call."""
+    return (
+        f"Your last reply could not be parsed: {error} "
+        "Make the tool call again with valid JSON arguments, "
+        "or reply with only the final JSON object if you are finished."
+    )
+
+
 def system_prompt(delimiter: str) -> str:
     return (
         "You are a minion: a worker that does one bounded job and reports back.\n"
@@ -561,3 +590,47 @@ def unfence(text: str) -> str:
     """The text inside one surrounding Markdown code fence, or the text unchanged."""
     match = _FENCE.match(text)
     return match.group("body") if match else text
+
+
+class FenceUse(StrEnum):
+    """How a final reply uses Markdown code fences, judged by the done check's own parser."""
+
+    NONE = "none"  # no fence around an answer
+    ACCEPTED = "accepted"  # one fence that `unfence` removes, around a JSON object
+    REJECTED = "rejected"  # a fence around a JSON object that the done check does not accept
+
+
+@dataclass(frozen=True)
+class FenceCheck:
+    use: FenceUse
+    variant: str  # the opening fence as written, for example "```JSON"; "" when use is NONE
+
+
+_ANY_FENCE = re.compile(r"```(?P<tag>[^\n`]*)\n(?P<body>.*?)\n[ \t]*```", re.DOTALL)
+
+
+def check_fence(text: str) -> FenceCheck:
+    """Say whether a final reply used a code fence, and whether the done check accepts it.
+
+    Acceptance is decided by the done check's own steps, `unfence` then `parse_json_object`, so
+    this cannot drift from `judge_final_answer`. A rejected fence is one that the done check
+    leaves in place but that holds a JSON object, for example an uppercase tag, text around the
+    fence, or two fences. A fence around something that is not JSON is not counted.
+    """
+    unfenced = unfence(text)
+    if parse_json_object(unfenced) is not None:
+        if unfenced == text:
+            return FenceCheck(FenceUse.NONE, "")  # a bare object, even if a string holds ```
+        match = _ANY_FENCE.search(text)
+        return FenceCheck(FenceUse.ACCEPTED, _opening(match.group("tag")) if match else "```")
+    for match in _ANY_FENCE.finditer(text):
+        if parse_json_object(match.group("body")) is not None:
+            variant = _opening(match.group("tag"))
+            if (text[: match.start()] + text[match.end() :]).strip():
+                variant += " plus other text"  # prose, or a second fence, outside this one
+            return FenceCheck(FenceUse.REJECTED, variant)
+    return FenceCheck(FenceUse.NONE, "")
+
+
+def _opening(tag: str) -> str:
+    return "```" + tag.strip()
