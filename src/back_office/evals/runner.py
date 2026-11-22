@@ -103,8 +103,12 @@ def _candidate(item: Any, base: ModelConfig, where: str) -> ModelConfig:
     return replace(base, name=name, num_ctx=num_ctx, temperature=float(temperature), think=think)
 
 
-def settings_of(config: ModelConfig, *, accept_code_fence: bool = False) -> dict[str, Any]:
-    """What a result depends on. The fence key appears only when on, so older files still match."""
+def settings_of(config: ModelConfig, *, accept_code_fence: bool = True) -> dict[str, Any]:
+    """What a result depends on.
+
+    The fence key is recorded when the fence is accepted, which is how the subagent loop now
+    behaves. Strict runs have no key, exactly as in files recorded before the loop accepted it.
+    """
     settings: dict[str, Any] = {
         "num_ctx": config.num_ctx,
         "temperature": config.temperature,
@@ -122,7 +126,7 @@ def run_eval(
     runs: int,
     results_path: Path,
     max_retries: int,
-    accept_code_fence: bool = False,
+    accept_code_fence: bool = True,
     connect: Callable[[ModelConfig], EvalHost] = OllamaAdapter,
     progress: Callable[[str], None] = lambda line: None,
 ) -> None:

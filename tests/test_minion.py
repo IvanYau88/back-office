@@ -319,15 +319,68 @@ def test_done_check_gives_up_after_two_retries(
 
 @pytest.mark.parametrize(
     "wrap",
-    ["```json\n{}\n```", "Here is my answer: {}", "{} Hope that helps.", "[{}]"],
+    [
+        "Here is my answer: {}",
+        "{} Hope that helps.",
+        "[{}]",
+        "Here it is:\n```json\n{}\n```",
+        "```json\n{}\n```\nHope that helps.",
+    ],
 )
-def test_only_a_bare_json_object_is_accepted(
+def test_text_outside_the_json_object_or_fence_is_rejected(
     brief: Brief, registry: ToolRegistry, logger: MemoryLogger, wrap: str
 ) -> None:
     wrapped = reply(wrap.format(GOOD_FINAL.content))
     result, adapter = run(brief, registry, logger, [reply(calls=[READ]), wrapped, GOOD_FINAL])
     assert result.ok
     assert "not a single JSON object" in adapter.requests[2][0][-1]["content"]
+
+
+@pytest.mark.parametrize(
+    "fence",
+    ["```json\n{}\n```", "```\n{}\n```", "\n  ```json \n{}\n  ```  \n"],
+)
+def test_one_code_fence_around_the_json_object_is_accepted(
+    brief: Brief, registry: ToolRegistry, logger: MemoryLogger, fence: str
+) -> None:
+    fenced = reply(fence.format(GOOD_FINAL.content))
+    result, adapter = run(brief, registry, logger, [reply(calls=[READ]), fenced])
+    assert result.ok
+    assert result.summary == "The launch is on Friday."
+    assert len(adapter.requests) == 2  # accepted at once, no retry
+    done = [r for r in logger.records if r.step_type is StepType.DONE_CHECK]
+    assert [r.output for r in done] == ["accepted"]
+
+
+def test_two_code_fences_are_rejected(
+    brief: Brief, registry: ToolRegistry, logger: MemoryLogger
+) -> None:
+    block = f"```json\n{GOOD_FINAL.content}\n```"
+    two = reply(f"{block}\n\n{block}")
+    result, adapter = run(brief, registry, logger, [reply(calls=[READ]), two, GOOD_FINAL])
+    assert result.ok
+    assert len(adapter.requests) == 3
+    assert "not a single JSON object" in adapter.requests[2][0][-1]["content"]
+
+
+def test_a_fence_does_not_relax_the_other_done_checks(
+    brief: Brief, registry: ToolRegistry, logger: MemoryLogger
+) -> None:
+    def fenced(final: Any) -> Any:
+        return reply(f"```json\n{final.content}\n```")
+
+    wrong_shape = fenced(reply(json.dumps({"summary": "x"})))
+    long = fenced(final_answer("word " * 101, "notes.txt", "The launch is on Friday."))
+    invented = fenced(final_answer("Launch.", "notes.txt", "The launch is on Monday."))
+    replies = [reply(calls=[READ]), wrong_shape, long, invented, fenced(GOOD_FINAL)]
+    result, adapter = run(
+        brief, registry, logger, replies, limits=replace(DEFAULT_LIMITS, max_retries=3)
+    )
+    assert result.ok
+    feedback = [adapter.requests[i][0][-1]["content"] for i in (2, 3, 4)]
+    assert "required shape" in feedback[0]
+    assert "101 words" in feedback[1]
+    assert "does not appear verbatim" in feedback[2]
 
 
 @pytest.mark.parametrize("summary", ["", " ", "\n\t "])

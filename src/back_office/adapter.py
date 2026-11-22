@@ -37,6 +37,21 @@ class MalformedResponseError(AdapterError):
 
 _CONTEXT_OVERFLOW_MARKER = "exceeds the available context size"
 
+# Ollama answers a /api/chat request with an error when the model wrote a tool call it cannot
+# decode. The server is reachable and the model produced something unparseable, so this is
+# invalid model output, not a transport failure. The second pair are Go's JSON decoder messages
+# that Ollama passes through, for example "invalid character '.' looking for beginning of value".
+_TOOL_CALL_PARSE_MARKERS = (
+    "error parsing tool call",
+    "looking for beginning of value",
+    "unexpected end of JSON input",
+)
+
+
+def is_tool_call_parse_error(error: str) -> bool:
+    """Whether an Ollama error message says it could not decode the model's tool call."""
+    return any(marker in error for marker in _TOOL_CALL_PARSE_MARKERS)
+
 
 @dataclass(frozen=True)
 class ToolSpec:
@@ -204,6 +219,8 @@ class OllamaAdapter:
             error = str(response["error"])
             if _CONTEXT_OVERFLOW_MARKER in error:
                 raise ContextOverflowError(f"Ollama refused the prompt: {error}")
+            if is_tool_call_parse_error(error):
+                raise MalformedResponseError(f"Ollama could not parse the model output: {error}")
             raise AdapterError(f"Ollama returned an error: {error}")
         message = response.get("message")
         if not isinstance(message, dict):

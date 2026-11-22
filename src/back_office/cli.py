@@ -65,11 +65,18 @@ def build_parser() -> argparse.ArgumentParser:
         choices=[s.value for s in Suite],
         help="only this suite; repeat for several (default: all suites)",
     )
-    eval_run.add_argument(
+    fence = eval_run.add_mutually_exclusive_group()
+    fence.add_argument(
         "--accept-code-fence",
         action="store_true",
-        help="also accept an answer wrapped in one Markdown code fence, which the subagent "
-        "loop rejects; use a separate results file, since it changes what is measured",
+        help="accept an answer wrapped in one Markdown code fence; this is now the default, "
+        "because the subagent loop accepts it, and the flag is kept for old command lines",
+    )
+    fence.add_argument(
+        "--strict-output",
+        action="store_true",
+        help="accept only a bare JSON object, as the subagent loop used to; use a separate "
+        "results file, since it changes what is measured",
     )
     eval_report = eval_commands.add_parser("report", help="render a Markdown report")
     eval_report.add_argument("results", type=Path, help="results file")
@@ -181,7 +188,7 @@ def _eval_run(args: argparse.Namespace) -> int:
         runs=args.runs,
         results_path=args.results,
         max_retries=config.limits.max_retries,
-        accept_code_fence=args.accept_code_fence,
+        accept_code_fence=not args.strict_output,
         progress=lambda line: print(line, flush=True),
     )
     print(f"results: {args.results}")

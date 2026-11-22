@@ -16,8 +16,8 @@ from back_office.evals.suites import (
     case_hash,
     prepare,
     run_attempt,
-    unfence,
 )
+from back_office.minion import unfence
 from tests.fakes import ScriptedAdapter, reply
 
 TOOL_SUITE = parse_suite(
@@ -174,7 +174,7 @@ def test_a_tool_case_gets_one_call_and_is_graded() -> None:
 
 
 def test_format_problems_are_retried_with_feedback() -> None:
-    adapter = ScriptedAdapter([reply("```json\n{}\n```"), GOOD_LABEL])
+    adapter = ScriptedAdapter([reply("The label is suspicious."), GOOD_LABEL])
     result = run_attempt(adapter, only(EMAIL_SUITE), EMAIL_SUITE.context, max_retries=2)
     assert result.outcome is Outcome.PASS
     assert result.retries == 1
@@ -257,18 +257,35 @@ def test_unfence_removes_exactly_one_surrounding_fence(text: str, inner: str) ->
     assert unfence(text) == inner
 
 
-def test_a_fenced_answer_is_an_error_by_default_and_graded_when_accepted() -> None:
-    strict = ScriptedAdapter([FENCED_LABEL] * 3)
-    result = run_attempt(strict, only(EMAIL_SUITE), EMAIL_SUITE.context, max_retries=2)
-    assert result.outcome is Outcome.ERROR
-    assert result.error_kind is ErrorKind.INVALID_OUTPUT
-
-    tolerant = ScriptedAdapter([FENCED_LABEL])
+def test_a_fenced_answer_is_graded_by_default_as_in_the_subagent_loop() -> None:
     result = run_attempt(
-        tolerant, only(EMAIL_SUITE), EMAIL_SUITE.context, max_retries=2, accept_code_fence=True
+        ScriptedAdapter([FENCED_LABEL]), only(EMAIL_SUITE), EMAIL_SUITE.context, max_retries=2
     )
     assert result.outcome is Outcome.PASS
     assert result.retries == 0
+
+
+def test_strict_mode_rejects_a_fenced_answer() -> None:
+    strict = ScriptedAdapter([FENCED_LABEL] * 3)
+    result = run_attempt(
+        strict, only(EMAIL_SUITE), EMAIL_SUITE.context, max_retries=2, accept_code_fence=False
+    )
+    assert result.outcome is Outcome.ERROR
+    assert result.error_kind is ErrorKind.INVALID_OUTPUT
+
+
+def test_two_fences_and_text_around_a_fence_are_rejected_in_both_modes() -> None:
+    block = '```json\n{"label": "suspicious", "reason": "Lookalike domain."}\n```'
+    for text in (f"{block}\n{block}", f"Sure!\n{block}", f"{block}\nDone."):
+        for accept in (True, False):
+            result = run_attempt(
+                ScriptedAdapter([reply(text)] * 3),
+                only(EMAIL_SUITE),
+                EMAIL_SUITE.context,
+                max_retries=2,
+                accept_code_fence=accept,
+            )
+            assert result.error_kind is ErrorKind.INVALID_OUTPUT
 
 
 def test_accepting_a_fence_still_checks_the_answer_shape_and_content() -> None:

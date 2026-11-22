@@ -15,7 +15,6 @@ the first well-formed answer is what gets graded.
 
 import hashlib
 import json
-import re
 import secrets
 import time
 from collections.abc import Sequence
@@ -65,6 +64,7 @@ from back_office.minion import (
     parse_json_object,
     rejection_prompt,
     system_prompt,
+    unfence,
 )
 from back_office.tools import read_text_file
 
@@ -245,7 +245,7 @@ def run_attempt(
     context: str,
     *,
     max_retries: int,
-    accept_code_fence: bool = False,
+    accept_code_fence: bool = True,
 ) -> AttemptResult:
     prepared = prepare(case, context, secrets.token_hex(4))
     messages = list(prepared.messages)
@@ -350,22 +350,14 @@ def _attempt(
     return None
 
 
-_FENCE = re.compile(r"\A\s*```(?:json)?[ \t]*\n(?P<body>.*)\n[ \t]*```\s*\Z", re.DOTALL)
-
-
-def unfence(text: str) -> str:
-    """The text inside one surrounding Markdown code fence, or the text unchanged."""
-    match = _FENCE.match(text)
-    return match.group("body") if match else text
-
-
 def _parse_answer(
     case: Case, reply: ChatResult, accept_code_fence: bool
 ) -> tuple[dict[str, Any] | None, str]:
     """The answer if it is well formed, else None and why not. Content is graded later.
 
-    The subagent loop accepts only a bare JSON object. With `accept_code_fence`, one Markdown
-    code fence around the object is also accepted, to measure how much a model loses to that rule.
+    The subagent loop accepts a JSON object, bare or inside one Markdown code fence, and so does
+    this by default. Without `accept_code_fence` only a bare object is accepted, which is how the
+    subagent loop used to behave, so older strict results can be reproduced and compared.
     """
     if reply.tool_calls:
         return None, "It is a tool call, not a final answer."

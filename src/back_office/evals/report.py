@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from back_office.adapter import is_tool_call_parse_error
 from back_office.evals.cases import Suite
 from back_office.evals.events import Event, attempt_span
 from back_office.evals.results import AttemptRecord, ModelRecord, Record
@@ -171,16 +172,25 @@ def _setup(
     runs = sorted({summarize(grouped[(m, ALL)]).runs_max for m in evaluated})
     out.append(f"- Runs per case: {', '.join(map(str, runs))}.")
     fenced = sorted({a.model for a in attempts if a.settings.get("accept_code_fence")})
-    if fenced:
+    strict = sorted({a.model for a in attempts} - set(fenced))
+    if not strict:
         out.append(
-            "- Output parsing for "
-            + ", ".join(f"`{m}`" for m in fenced)
-            + ": an answer wrapped in one Markdown code fence is accepted."
-            " The subagent loop itself rejects that; this run measures what the rule costs."
+            "- Output parsing: an answer wrapped in one Markdown code fence is accepted, "
+            "as in the subagent loop."
+        )
+    elif not fenced:
+        out.append(
+            "- Output parsing: only a bare JSON object is accepted. "
+            "The subagent loop accepted only that when these results were recorded, "
+            "and now also accepts one Markdown code fence."
         )
     else:
         out.append(
-            "- Output parsing: only a bare JSON object is accepted, as in the subagent loop."
+            "- Output parsing: an answer wrapped in one Markdown code fence is accepted for "
+            + ", ".join(f"`{m}`" for m in fenced)
+            + ", as in the subagent loop, and only a bare JSON object for "
+            + ", ".join(f"`{m}`" for m in strict)
+            + "."
         )
     out += [
         "- Pass rate counts every attempt; errors count as not passing.",
@@ -190,11 +200,29 @@ def _setup(
         "- Latency is wall time per attempt, retries included, over attempts that gave a "
         "gradable answer.",
         "- Wrong answers and errors are separate columns.",
-        "  An error is a transport failure, a timeout, output that was still invalid after "
-        "every retry, or a prompt over the context window.",
+        "  An error is a transport failure (Ollama unreachable or refusing the request), "
+        "a timeout, output that was still invalid after every retry or that Ollama could not "
+        "parse as a tool call, or a prompt over the context window.",
+        *_legacy_parse_errors(attempts),
         "",
     ]
     return out
+
+
+def _legacy_parse_errors(attempts: Sequence[AttemptRecord]) -> list[str]:
+    """Older results file tool-call parse errors under transport; say so, they are not network."""
+    count = sum(
+        a.error_kind is ErrorKind.TRANSPORT
+        and any(is_tool_call_parse_error(r.get("detail", "")) for r in a.reasons)
+        for a in attempts
+    )
+    if not count:
+        return []
+    return [
+        f"  {count} of the transport errors are Ollama rejecting tool-call text the model wrote, "
+        "not network failures; results recorded before the adapter classed them as invalid "
+        "output keep the old label."
+    ]
 
 
 def _models(order: Sequence[str], models: dict[str, ModelRecord]) -> list[str]:

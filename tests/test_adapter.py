@@ -101,6 +101,27 @@ def test_error_response_raises(tmp_path: Any) -> None:
     assert not isinstance(info.value, ContextOverflowError)
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        "invalid character '.' looking for beginning of value",
+        "error parsing tool call: raw='{\"path\": ...}', err=unexpected end of JSON input",
+        "unexpected end of JSON input",
+    ],
+)
+def test_a_tool_call_parse_error_is_invalid_output_not_transport(tmp_path: Any, error: str) -> None:
+    with pytest.raises(MalformedResponseError, match="could not parse the model output"):
+        adapter(Recorder({"error": error}), tmp_path).chat([], [])
+
+
+def test_host_queries_keep_a_parse_looking_error_as_a_plain_adapter_error(tmp_path: Any) -> None:
+    # Only /api/chat can carry a model's tool call, so the other endpoints are unaffected.
+    routes = Recorder({"error": "invalid character '.' looking for beginning of value"})
+    with pytest.raises(AdapterError) as info:
+        adapter(routes, tmp_path).server_version()
+    assert not isinstance(info.value, MalformedResponseError)
+
+
 def test_refused_over_long_prompt_raises_context_overflow(tmp_path: Any) -> None:
     error = (
         "request (6040 tokens) exceeds the available context size (1024 tokens), try increasing it"

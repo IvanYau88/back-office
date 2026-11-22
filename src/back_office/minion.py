@@ -13,6 +13,7 @@ the allowed tool set, the limits, and the done check.
 """
 
 import json
+import re
 import secrets
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -361,8 +362,12 @@ class _Run:
         return None
 
     def judge_final_answer(self, text: str) -> tuple[dict[str, Any] | None, str]:
-        """The done check. Returns the parsed answer, or None and why it was rejected."""
-        parsed = parse_json_object(text)
+        """The done check. Returns the parsed answer, or None and why it was rejected.
+
+        One Markdown code fence around the whole JSON object is accepted, because models often
+        add it. Anything else around the object is rejected, and so is every later check.
+        """
+        parsed = parse_json_object(unfence(text))
         if parsed is None:
             return None, "It is not a single JSON object."
         errors = sorted(
@@ -547,3 +552,12 @@ def parse_json_object(text: str) -> dict[str, Any] | None:
     except json.JSONDecodeError:
         return None
     return value if isinstance(value, dict) else None
+
+
+_FENCE = re.compile(r"\A\s*```(?:json)?[ \t]*\n(?P<body>.*)\n[ \t]*```\s*\Z", re.DOTALL)
+
+
+def unfence(text: str) -> str:
+    """The text inside one surrounding Markdown code fence, or the text unchanged."""
+    match = _FENCE.match(text)
+    return match.group("body") if match else text
