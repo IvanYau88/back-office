@@ -104,7 +104,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--account", required=True, help="a short label you pick for the mailbox, e.g. personal"
     )
     gmail_status = commands.add_parser("gmail-status", help="show every Gmail sign-in")
-    for command in (run, gmail_login, gmail_status):
+    gmail_labels = commands.add_parser(
+        "gmail-labels", help="list one Gmail account's label ids and names, read-only"
+    )
+    gmail_labels.add_argument(
+        "--account", required=True, help="the account's label, as given to gmail-login"
+    )
+    for command in (run, gmail_login, gmail_status, gmail_labels):
         _config_option(command)
     add_admin_parser(commands)
     return parser
@@ -121,7 +127,7 @@ def _config_option(parser: argparse.ArgumentParser) -> None:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    if args.command in {"gmail-login", "gmail-status"}:
+    if args.command in {"gmail-login", "gmail-status", "gmail-labels"}:
         return _gmail(args)
     if args.command == "admin":
         return run_admin(args)
@@ -150,6 +156,8 @@ def _gmail(args: argparse.Namespace) -> int:
     env = gmail.Env(logger=JsonlLogger(config.paths.log_path))
     if args.command == "gmail-login":
         return gmail.login(config.gmail, args.account, env)
+    if args.command == "gmail-labels":
+        return gmail.labels(config.gmail, args.account, env)
     return gmail.status(config.gmail, env)
 
 

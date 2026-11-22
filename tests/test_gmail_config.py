@@ -1,4 +1,4 @@
-"""The [gmail] config section and the gmail-login and gmail-status CLI commands."""
+"""The [gmail] config section and the gmail-login, gmail-status, and gmail-labels commands."""
 
 from pathlib import Path
 
@@ -75,6 +75,30 @@ def test_cli_gmail_login_without_a_client_file(
 def test_cli_gmail_login_requires_an_account(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as exit_info:
         main(["gmail-login"])
+    assert exit_info.value.code == EXIT_USAGE
+    assert "--account" in capsys.readouterr().err
+
+
+def test_cli_gmail_labels_without_a_sign_in(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = str(write_config(tmp_path))
+    secrets = tmp_path / "secrets"
+    secrets.mkdir(mode=0o700)
+    (secrets / "gmail-client.json").write_text('{"installed": {}}')
+    (secrets / "gmail-client.json").chmod(0o600)
+
+    assert main(["gmail-labels", "--account", "work", "--config", config]) == EXIT_FAILED
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "Run `back-office gmail-login --account work` to sign in." in captured.err
+    assert (tmp_path / "out" / "steps.jsonl").read_text().count("\n") == 1
+
+
+def test_cli_gmail_labels_requires_an_account(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        main(["gmail-labels"])
     assert exit_info.value.code == EXIT_USAGE
     assert "--account" in capsys.readouterr().err
 

@@ -1,4 +1,5 @@
-"""gmail-login and gmail-status end to end, against a fake Google and a simulated browser."""
+"""gmail-login, gmail-status, and gmail-labels end to end, against a fake Google and a
+simulated browser."""
 
 import io
 import itertools
@@ -16,7 +17,7 @@ from back_office.config import GmailAppMode, GmailConfig
 from back_office.gmail import commands
 from back_office.gmail.commands import EXIT_FAILED, EXIT_OK, Env
 from back_office.gmail.errors import GoogleApiError
-from back_office.gmail.policy import GMAIL_READONLY_SCOPE, PROFILE_URL, TOKEN_URL
+from back_office.gmail.policy import GMAIL_READONLY_SCOPE, LABELS_URL, PROFILE_URL, TOKEN_URL
 from back_office.logs import MemoryLogger, StepStatus, StepType
 from tests.fakes import make_gmail_config
 from tests.gmail_fakes import (
@@ -24,15 +25,18 @@ from tests.gmail_fakes import (
     AUTH_CODE,
     CLIENT_ID,
     EMAIL,
+    FRESH_ACCESS_TOKEN,
     INVALID_GRANT,
     NOW,
     REFRESH_TOKEN,
+    WORK_ACCESS_TOKEN,
     WORK_EMAIL,
     WORK_REFRESH_TOKEN,
     BrowserTerminal,
     FakeGoogle,
     client_json,
     client_path,
+    labels_ok,
     profile_ok,
     token_path,
     two_accounts,
@@ -625,3 +629,187 @@ def test_status_refuses_a_too_permissive_token_file(gmail: GmailConfig) -> None:
     assert commands.status(gmail, env) == EXIT_FAILED
     assert f"Run: chmod 600 {token_path(gmail)}" in text(env.out)
     assert google.requests == []
+
+
+# --- gmail-labels ------------------------------------------------------------------------
+
+
+def test_labels_lists_ids_types_and_names_read_only(gmail: GmailConfig) -> None:
+    write_client(gmail)
+    write_token(gmail)
+    google = FakeGoogle()
+    env, logger = make_env(google)
+
+    assert commands.labels(gmail, ACCOUNT, env) == EXIT_OK
+
+    # System labels first, then user labels, each by name. The id is what a folder entry takes.
+    assert text(env.out).splitlines() == [
+        f"Gmail labels for account '{ACCOUNT}' ({EMAIL}):",
+        "",
+        "  id                type    name",
+        "  CATEGORY_UPDATES  system  CATEGORY_UPDATES",
+        "  INBOX             system  INBOX",
+        "  UNREAD            system  UNREAD",
+        "  Label_12          user    accounts/2026",
+        "  Label_7           user    Receipts",
+        "",
+        "3 system labels, made by Gmail, and 2 user labels, made by you.",
+        "A folder in [[decision.cloud.sources]] is a label id from this list, not its name.",
+    ]
+    assert text(env.err) == ""
+    # A token refresh, the mailbox check, and one read of the label list. Nothing else.
+    assert [(r.method, r.url) for r in google.requests] == [
+        ("POST", TOKEN_URL),
+        ("GET", PROFILE_URL),
+        ("GET", LABELS_URL),
+    ]
+    assert google.requests[2].headers["Authorization"] == f"Bearer {FRESH_ACCESS_TOKEN}"
+    http = [r for r in logger.records if r.step_type is StepType.HTTP_REQUEST]
+    assert [r.input for r in http][-1] == {
+        "method": "GET",
+        "host": "gmail.googleapis.com",
+        "path": "/gmail/v1/users/me/labels",
+        "account": ACCOUNT,
+    }
+    assert [r.output for r in http][-1] == {"http_status": 200}
+    last = logger.records[-1]
+    assert last.step_type is StepType.TERMINAL
+    assert last.input == {"command": "gmail-labels", "account": ACCOUNT}
+    assert last.output == {"outcome": "listed", "labels": {"system": 3, "user": 2}}
+    assert last.status is StepStatus.OK
+    # Label names are not logged: the step log holds only requests and counts.
+    assert "Receipts" not in json.dumps([r.to_json() for r in logger.records])
+
+
+def test_labels_reads_only_the_named_account(gmail: GmailConfig) -> None:
+    write_client(gmail)
+    write_token(gmail)
+    write_token(gmail, account="work", email=WORK_EMAIL, refresh_token=WORK_REFRESH_TOKEN)
+    google = two_accounts(FakeGoogle())
+    google.labels_by_token[WORK_ACCESS_TOKEN] = labels_ok(
+        [{"id": "Label_3", "name": "Clients", "type": "user"}]
+    )
+    env, _ = make_env(google)
+
+    assert commands.labels(gmail, "work", env) == EXIT_OK
+
+    out = text(env.out)
+    assert f"Gmail labels for account 'work' ({WORK_EMAIL}):" in out
+    assert "  Label_3  user    Clients" in out
+    assert "0 system labels, made by Gmail, and 1 user label, made by you." in out
+    assert "Receipts" not in out
+    assert google.requests[0].form["refresh_token"] == WORK_REFRESH_TOKEN
+    assert {r.headers.get("Authorization") for r in google.requests[1:]} == {
+        f"Bearer {WORK_ACCESS_TOKEN}"
+    }
+
+
+def test_labels_escapes_a_name_that_could_drive_the_terminal(gmail: GmailConfig) -> None:
+    write_client(gmail)
+    write_token(gmail)
+    name = "\x1b[2J\x1b[31mBills\u202eexe.txt\nINBOX"
+    env, _ = make_env(
+        FakeGoogle(labels_reply=labels_ok([{"id": "Label_9", "name": name, "type": "user"}]))
+    )
+
+    assert commands.labels(gmail, ACCOUNT, env) == EXIT_OK
+
+    out = text(env.out)
+    assert "  Label_9  user    \\x1b[2J\\x1b[31mBills\\u202eexe.txt\\nINBOX" in out.splitlines()
+    assert "\x1b" not in out
+    assert "\u202e" not in out
+
+
+def test_labels_for_an_account_that_is_not_signed_in(gmail: GmailConfig) -> None:
+    write_client(gmail)
+    google = FakeGoogle()
+    env, logger = make_env(google)
+
+    assert commands.labels(gmail, ACCOUNT, env) == EXIT_FAILED
+
+    assert text(env.out) == ""
+    assert f"Run `back-office gmail-login --account {ACCOUNT}` to sign in." in text(env.err)
+    assert google.requests == []
+    assert logger.records[-1].output["error"] == "TokenMissingError"
+    assert logger.records[-1].input == {"command": "gmail-labels", "account": ACCOUNT}
+
+
+@pytest.mark.parametrize("label", ["", "Personal", "../x", "a b"])
+def test_labels_refuses_an_account_label_that_is_not_a_plain_name(
+    gmail: GmailConfig, label: str
+) -> None:
+    google = FakeGoogle()
+    env, _ = make_env(google)
+    assert commands.labels(gmail, label, env) == EXIT_FAILED
+    assert "is not allowed" in text(env.err)
+    assert google.requests == []
+
+
+def test_labels_never_reads_a_mailbox_other_than_the_one_recorded(gmail: GmailConfig) -> None:
+    write_client(gmail)
+    write_token(gmail)
+    google = FakeGoogle(profile_reply=profile_ok("intruder@example.com"))
+    env, _ = make_env(google)
+
+    assert commands.labels(gmail, ACCOUNT, env) == EXIT_FAILED
+
+    assert f"now opens intruder@example.com, but it was made for {EMAIL}" in text(env.err)
+    assert LABELS_URL not in [r.url for r in google.requests]
+    assert text(env.out) == ""
+
+
+def test_labels_when_gmail_rejects_the_access_token(gmail: GmailConfig) -> None:
+    write_client(gmail)
+    write_token(gmail)
+    env, logger = make_env(FakeGoogle(labels_reply=(401, {"error": {"code": 401}})))
+    assert commands.labels(gmail, ACCOUNT, env) == EXIT_FAILED
+    assert LOGIN_AGAIN in text(env.err)
+    assert logger.records[-1].output["error"] == "TokenRevokedError"
+
+
+def test_labels_reports_a_gmail_api_error_by_its_reason_code(gmail: GmailConfig) -> None:
+    write_client(gmail)
+    write_token(gmail)
+    reply = (403, {"error": {"code": 403, "message": "free text", "status": "PERMISSION_DENIED"}})
+    env, _ = make_env(FakeGoogle(labels_reply=reply))
+    assert commands.labels(gmail, ACCOUNT, env) == EXIT_FAILED
+    assert text(env.err) == "error: Gmail API error: HTTP 403 (PERMISSION_DENIED).\n"
+
+
+@pytest.mark.parametrize(
+    ("data", "message"),
+    [
+        ({"labels": "INBOX"}, "had no list of labels"),
+        ({"labels": ["INBOX"]}, "a label that is not an object"),
+        ({"labels": [{"name": "INBOX", "type": "system"}]}, "a label id that is not plain text"),
+        ({"labels": [{"id": "IN\x1bBOX", "name": "x", "type": "system"}]}, "not plain text"),
+        ({"labels": [{"id": " INBOX", "name": "x", "type": "system"}]}, "not plain text"),
+        ({"labels": [{"id": "INBOX", "type": "system"}]}, "a label with no name"),
+        ({"labels": [{"id": "INBOX", "name": 7, "type": "system"}]}, "a label with no name"),
+        ({"labels": [{"id": "INBOX", "name": "INBOX"}]}, "neither system nor user"),
+        ({"labels": [{"id": "INBOX", "name": "INBOX", "type": "SYSTEM"}]}, "neither system"),
+    ],
+)
+def test_labels_refuses_a_malformed_label_list(
+    gmail: GmailConfig, data: dict[str, object], message: str
+) -> None:
+    write_client(gmail)
+    write_token(gmail)
+    env, logger = make_env(FakeGoogle(labels_reply=(200, data)))
+    assert commands.labels(gmail, ACCOUNT, env) == EXIT_FAILED
+    assert message in text(env.err)
+    assert text(env.out) == ""
+    assert logger.records[-1].output["error"] == "GoogleApiError"
+
+
+def test_labels_with_no_labels_at_all(gmail: GmailConfig) -> None:
+    write_client(gmail)
+    write_token(gmail)
+    env, _ = make_env(FakeGoogle(labels_reply=(200, {})))
+    assert commands.labels(gmail, ACCOUNT, env) == EXIT_OK
+    assert text(env.out).splitlines()[2:] == [
+        "  id  type    name",
+        "",
+        "0 system labels, made by Gmail, and 0 user labels, made by you.",
+        "A folder in [[decision.cloud.sources]] is a label id from this list, not its name.",
+    ]

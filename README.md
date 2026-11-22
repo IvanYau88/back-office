@@ -22,7 +22,7 @@ Safety is enforced in code, not in prompts:
 - The tool set and the limits are fixed before the loop starts, so nothing in a file can widen or change them.
 - Tool output reaches the model as delimited data, never as instructions.
 - The model endpoint must be a loopback address, so no model traffic leaves this machine.
-  The only outbound calls are the Gmail sign-in's requests to Google (see [Where the secrets live](#where-the-secrets-live)).
+  The only outbound calls are the Gmail commands' read-only requests to Google (see [Where the secrets live](#where-the-secrets-live)).
   The one other way content can leave this machine is the optional cloud decision backend, which is off and sends nothing until you switch on a source (see [Decisions](#decisions)).
 - Secrets stay in gitignored files: `.env`, and `secrets/` for Gmail.
 
@@ -255,6 +255,37 @@ When a sign-in has expired or was revoked, when its token file is corrupt, or wh
 The accounts it lists are the token files that exist, so an account whose token file was deleted is not listed.
 With no token files at all it prints "Gmail: no accounts signed in." and exits 1.
 
+### List an account's labels
+
+```
+uv run back-office gmail-labels --account personal
+```
+
+This lists one account's Gmail labels, one per line, with the label id, its type, and its name:
+
+```
+Gmail labels for account 'personal' (you@example.com):
+
+  id                type    name
+  CATEGORY_UPDATES  system  CATEGORY_UPDATES
+  INBOX             system  INBOX
+  UNREAD            system  UNREAD
+  Label_7           user    Receipts
+
+3 system labels, made by Gmail, and 1 user label, made by you.
+A folder in [[decision.cloud.sources]] is a label id from this list, not its name.
+```
+
+`system` labels are made by Gmail and `user` labels are ones you made.
+System labels come first, then user labels, each sorted by name.
+The id is what a `folder` entry under [`[[decision.cloud.sources]]`](#the-cloud-backend-and-the-per-source-switch) takes, so use this list to find the id of a label you see by name in Gmail.
+A character in a name that could control the terminal is shown escaped, such as `\x1b`.
+
+It is read-only: it refreshes the token, checks the mailbox through the profile endpoint as `gmail-status` does, and reads the label list (`GET /gmail/v1/users/me/labels`) with the `gmail.readonly` scope.
+It never creates, changes, or deletes a label, and reads no message.
+It prints no token and no message content, and the step log records only the requests and the number of labels of each type, never a label name.
+The exit code is 0 when the list was read and 1 otherwise, for example when the account is not signed in, in which case it names the `gmail-login` command to run.
+
 ### Where the secrets live
 
 The client file and the tokens live in `secrets/`, which is gitignored.
@@ -355,6 +386,11 @@ Every backend's model name is read once, before anything is sent.
 `tests/test_decide_boundary.py` runs `decide()` with a counting fake cloud backend and denied, unknown, malformed, forged, multi-label, and allowed sources, and tries to forge a source through headers and body text and to reuse or change a permit.
 It also scans the production code in `src/` and fails if anything outside `decide/switch.py` refers to `ask_cloud` or the permit mint, if anything but `decide/source.py` and `gmail/content.py` touches the content mint, or if any `ask_cloud` does not start by redeeming its permit, because no behaviour test can show that future code never does.
 Keep it passing, and route new code through `CloudGate.ask` instead of editing that test.
+
+A backend's raw answer can echo the mail it was given, so it is never printed, logged, or put in an error message.
+Only an answer that passed the check keeps its option and confidence, and those are always one of the options and a number.
+`RawAnswer` shows neither value in its repr and is not a dataclass, so `asdict`, which the step log uses, cannot copy them into a log line.
+`tests/test_decide_no_echo.py` sends hostile answers from every backend and looks for them in the step log, reprs, printed output, Python logging, and exception text.
 
 When the answer is no, `decide()` uses the local backend and still makes the decision.
 A refusal to send is not a failure.
@@ -594,7 +630,7 @@ src/back_office/
   gmail/storage.py          secrets/: the client file and one token per account
   gmail/client.py           the read-only Gmail client and the account check
   gmail/content.py          the only code that gives decide() content a mail source
-  gmail/commands.py         gmail-login and gmail-status
+  gmail/commands.py         gmail-login, gmail-status, and gmail-labels
   evals/                    model evals: cases, graders, stats, runner, report
 docs/                       admin page screenshots
 tests/                      offline unit and browser tests

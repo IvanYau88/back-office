@@ -61,16 +61,39 @@ class DecisionRequest:
         return self.content.source
 
 
-@dataclass(frozen=True)
 class RawAnswer:
     """An answer exactly as the backend produced it. Any type can arrive here, so it is `object`.
 
     It is never returned to a caller. `core.validate_answer` turns it into a checked answer or
-    a reason it was refused.
+    a reason it was refused. Both values are raw model output, which can echo the mail it was
+    given, so the repr shows neither, and it is deliberately not a dataclass: `asdict`, which
+    `LogRecord.to_json` uses, would otherwise copy the values into a log line. It cannot be
+    changed after it is made.
     """
+
+    __slots__ = ("confidence", "option")
 
     option: object
     confidence: object
+
+    def __init__(self, option: object, confidence: object) -> None:
+        object.__setattr__(self, "option", option)
+        object.__setattr__(self, "confidence", confidence)
+
+    def __setattr__(self, name: str, value: object) -> None:
+        raise AttributeError("a RawAnswer cannot be changed")
+
+    def __delattr__(self, name: str) -> None:
+        raise AttributeError("a RawAnswer cannot be changed")
+
+    def __repr__(self) -> str:
+        return "RawAnswer()"
+
+    def __copy__(self) -> RawAnswer:
+        return self  # immutable, so a copy is the same answer
+
+    def __deepcopy__(self, memo: dict[int, object]) -> RawAnswer:
+        return self
 
 
 class DecisionBackend(Protocol):

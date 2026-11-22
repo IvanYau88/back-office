@@ -1,9 +1,9 @@
-"""The `gmail-login` and `gmail-status` commands, for one or more Gmail accounts.
+"""The `gmail-login`, `gmail-status`, and `gmail-labels` commands, for one or more accounts.
 
 Each account has a short label the captain picks, such as `personal` or `work`. Signing in to
-one account writes only that account's token file. Both commands print plain messages and never
-a token, client secret, or authorization code. Each run writes its outbound requests and its
-outcome to the JSON-lines step log.
+one account writes only that account's token file. The commands print plain messages and never
+a token, client secret, authorization code, or any message content. Each run writes its
+outbound requests and its outcome to the JSON-lines step log.
 """
 
 import secrets
@@ -14,7 +14,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, TextIO
 
 from back_office.config import GmailAppMode, GmailConfig
-from back_office.gmail.client import GmailClient, connect, same_address
+from back_office.gmail.client import GmailClient, Label, LabelType, connect, same_address
 from back_office.gmail.errors import (
     LOGIN_COMMAND,
     GmailAuthError,
@@ -143,6 +143,56 @@ def status(config: GmailConfig, env: Env) -> int:
     ok = all(outcome == "signed_in" for outcome in results.values())
     run.finish({"accounts": results}, StepStatus.OK if ok else StepStatus.FAILED)
     return EXIT_OK if ok else EXIT_FAILED
+
+
+def labels(config: GmailConfig, account: str, env: Env) -> int:
+    """List one account's labels: id, whether Gmail made it (system) or you did (user), name.
+
+    It refreshes the token, checks the mailbox through the profile endpoint, and reads the
+    label list. No label is created, changed, or deleted, and no message is read.
+    """
+    run = _Run("gmail-labels", env, account)
+    try:
+        check_label(account)
+        store = _store(config)
+        store.check()
+        token = store.load_token(account)
+        client = store.load_client()
+        gmail, profile = connect(run.http(), client, token)
+        found = sorted(gmail.labels(), key=_label_order)
+    except GmailAuthError as exc:
+        if isinstance(exc, SignInRequiredError):
+            exc.account = account
+        run.fail(str(exc), type(exc).__name__)
+        return EXIT_FAILED
+    run.say(f"Gmail labels for account '{account}' ({profile.email}):")
+    run.say("")
+    width = max([len("id"), *(len(label.id) for label in found)])
+    run.say(f"  {'id':<{width}}  type    name")
+    for label in found:
+        run.say(f"  {label.id:<{width}}  {label.type.value:<6}  {_shown(label.name)}")
+    counts = {kind.value: sum(label.type is kind for label in found) for kind in LabelType}
+    run.say("")
+    system, user = _plural(counts["system"], "system label"), _plural(counts["user"], "user label")
+    run.say(f"{system}, made by Gmail, and {user}, made by you.")
+    run.say("A folder in [[decision.cloud.sources]] is a label id from this list, not its name.")
+    run.finish({"outcome": "listed", "labels": counts})
+    return EXIT_OK
+
+
+def _plural(count: int, noun: str) -> str:
+    return f"{count} {noun}{'' if count == 1 else 's'}"
+
+
+def _label_order(label: Label) -> tuple[bool, str, str]:
+    """System labels first, then user labels, each by name."""
+    return label.type is LabelType.USER, label.name.casefold(), label.id
+
+
+def _shown(text: str) -> str:
+    """`text` with each character that is not printable escaped, such as ESC as `\\x1b`, so a
+    label name cannot move the cursor, recolour, or reorder the terminal's text."""
+    return "".join(c if c.isprintable() else c.encode("unicode_escape").decode() for c in text)
 
 
 class _StatusChecker:
@@ -280,7 +330,7 @@ class _Run:
 
     def finish(self, output: dict[str, Any], status: StepStatus = StepStatus.OK) -> None:
         command: dict[str, Any] = {"command": self._command}
-        if self._command == "gmail-login":
+        if self._command in {"gmail-login", "gmail-labels"}:
             command["account"] = self.account
         self._write(StepType.TERMINAL, command, output, 0.0, status)
 
