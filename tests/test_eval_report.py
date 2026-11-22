@@ -271,3 +271,44 @@ def test_report_legend_names_parse_errors_and_flags_old_transport_labels() -> No
     text = render([*old, parse_error, refused], source_name="r.jsonl")
     assert "1 of the transport errors are Ollama rejecting tool-call text the model wrote" in text
     assert "\u2014" not in text
+
+
+def fenced_attempt(name: str, case: str, content: str) -> AttemptRecord:
+    done = attempt(name, "email_classification", case, 1, Outcome.PASS)
+    return replace(done, output={"content": content, "tool_calls": []})
+
+
+def test_report_counts_accepted_and_rejected_fences_from_the_recorded_output() -> None:
+    body = '{"label": "a"}'
+    extra = [
+        fenced_attempt("strong", "f1", f"```json\n{body}\n```"),
+        fenced_attempt("strong", "f2", f"```\n{body}\n```"),
+        fenced_attempt("weak", "f3", f"```JSON\n{body}\n```"),
+        fenced_attempt("weak", "f4", f"```JSON\n{body}\n```"),
+        fenced_attempt("weak", "f5", f"Sure:\n```json\n{body}\n```"),
+        fenced_attempt("weak", "f6", "```python\nprint(1)\n```"),
+        fenced_attempt("weak", "f7", "no fence, not json"),
+    ]
+    text = render([*records(), *extra], source_name="r.jsonl")
+    assert "## Code fences in final answers" in text
+    # records() has 33 bare text replies for each model, and the extra attempts add to them.
+    assert "| `strong` | 35 | 2 | 0 |" in text
+    assert "| `weak` | 38 | 0 | 3 |" in text
+    assert "| `weak` | `` ```JSON `` | 2 |" in text
+    assert "| `weak` | `` ```json plus other text `` | 1 |" in text
+    assert "\u2014" not in text
+
+
+def test_report_says_when_no_fence_was_rejected() -> None:
+    text = render(records(), source_name="r.jsonl")
+    assert "| `strong` | 33 | 0 | 0 |" in text
+    assert "No model used a fence that the done check rejects." in text
+
+
+def test_attempts_that_ended_in_a_tool_call_are_not_text_replies() -> None:
+    call = replace(
+        attempt("strong", "tool_calling", "t9", 1, Outcome.PASS),
+        output={"content": "", "tool_calls": [{"name": "x", "arguments": {}}]},
+    )
+    text = render([*records(), call], source_name="r.jsonl")
+    assert "| `strong` | 33 | 0 | 0 |" in text

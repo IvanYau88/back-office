@@ -4,11 +4,18 @@ from typing import Any
 
 import pytest
 
-from back_office.adapter import AdapterError, ContextOverflowError
+from back_office.adapter import AdapterError, ContextOverflowError, MalformedResponseError
 from back_office.brief import Brief
 from back_office.config import Limits
 from back_office.logs import MemoryLogger, StepStatus, StepType
-from back_office.minion import FailureReason, Minion, MinionResult, State
+from back_office.minion import (
+    FailureReason,
+    FenceUse,
+    Minion,
+    MinionResult,
+    State,
+    check_fence,
+)
 from back_office.tools.registry import Tool, ToolOutput, ToolRegistry
 from tests.fakes import DEFAULT_LIMITS, ScriptedAdapter, final_answer, reply
 
@@ -286,6 +293,88 @@ def test_model_error_fails_the_task(
     assert logger.records[0].status is StepStatus.ERROR
 
 
+PARSE_ERROR = "Ollama could not parse the model output: invalid character '.' looking for"
+
+
+def test_a_tool_call_parse_error_is_sent_back_and_retried(
+    brief: Brief, registry: ToolRegistry, logger: MemoryLogger
+) -> None:
+    broken = MalformedResponseError(PARSE_ERROR)
+    result, adapter = run(brief, registry, logger, [broken, reply(calls=[READ]), GOOD_FINAL])
+    assert result.ok
+    retry = adapter.requests[1][0]
+    assert retry[-1]["role"] == "user"
+    assert "could not be parsed" in retry[-1]["content"]
+    assert "invalid character '.'" in retry[-1]["content"]
+    assert logger.records[0].status is StepStatus.ERROR
+
+
+def test_parse_errors_spend_max_retries_then_fail_as_invalid_tool_calls(
+    brief: Brief, registry: ToolRegistry, logger: MemoryLogger
+) -> None:
+    broken = [MalformedResponseError(PARSE_ERROR) for _ in range(3)]
+    result, adapter = run(brief, registry, logger, [*broken, GOOD_FINAL])
+    assert result.state is State.FAILED
+    assert result.failure_reason is FailureReason.INVALID_TOOL_CALLS
+    assert "invalid character '.'" in result.details
+    assert len(adapter.requests) == 3  # the first try plus 2 retries
+
+
+def test_parse_errors_and_invalid_calls_share_one_retry_budget(
+    brief: Brief, registry: ToolRegistry, logger: MemoryLogger
+) -> None:
+    bad = ("read_text_file", {"nope": 1})
+    replies = [reply(calls=[bad]), MalformedResponseError(PARSE_ERROR), reply(calls=[bad])]
+    result, adapter = run(brief, registry, logger, [*replies, GOOD_FINAL])
+    assert result.failure_reason is FailureReason.INVALID_TOOL_CALLS
+    assert len(adapter.requests) == 3
+
+
+def test_a_valid_reply_resets_the_parse_error_streak(
+    brief: Brief, registry: ToolRegistry, logger: MemoryLogger
+) -> None:
+    broken = MalformedResponseError(PARSE_ERROR)
+    other = ("read_text_file", {"path": "other.txt"})
+    replies = [
+        broken,
+        broken,
+        reply(calls=[READ]),
+        broken,
+        broken,
+        reply(calls=[other]),
+        GOOD_FINAL,
+    ]
+    result, _ = run(brief, registry, logger, replies)
+    assert result.ok
+
+
+def test_zero_retries_fails_on_the_first_parse_error(
+    brief: Brief, registry: ToolRegistry, logger: MemoryLogger
+) -> None:
+    limits = replace(DEFAULT_LIMITS, max_retries=0)
+    result, adapter = run(brief, registry, logger, [MalformedResponseError(PARSE_ERROR)], limits)
+    assert result.failure_reason is FailureReason.INVALID_TOOL_CALLS
+    assert len(adapter.requests) == 1
+
+
+def test_parse_error_retries_still_count_against_max_steps(
+    brief: Brief, registry: ToolRegistry, logger: MemoryLogger
+) -> None:
+    limits = replace(DEFAULT_LIMITS, max_steps=2, max_retries=5)
+    broken = [MalformedResponseError(PARSE_ERROR) for _ in range(3)]
+    result, adapter = run(brief, registry, logger, broken, limits)
+    assert result.failure_reason is FailureReason.MAX_STEPS
+    assert len(adapter.requests) == 2
+
+
+def test_other_adapter_errors_still_fail_at_once(
+    brief: Brief, registry: ToolRegistry, logger: MemoryLogger
+) -> None:
+    result, adapter = run(brief, registry, logger, [AdapterError("refused"), GOOD_FINAL])
+    assert result.failure_reason is FailureReason.MODEL_ERROR
+    assert len(adapter.requests) == 1
+
+
 def test_failed_result_summary_respects_the_word_cap(
     brief: Brief, registry: ToolRegistry, logger: MemoryLogger
 ) -> None:
@@ -489,3 +578,50 @@ def test_failure_is_logged_as_a_terminal_step(
     assert last.step_type is StepType.TERMINAL
     assert last.status is StepStatus.FAILED
     assert last.output["reason"] == "invalid_tool_calls"
+
+
+# --- fence check ---------------------------------------------------------------------------
+
+BODY = GOOD_FINAL.content
+
+
+@pytest.mark.parametrize(
+    ("text", "use", "variant"),
+    [
+        (BODY, FenceUse.NONE, ""),
+        (f"```json\n{BODY}\n```", FenceUse.ACCEPTED, "```json"),
+        (f"```\n{BODY}\n```", FenceUse.ACCEPTED, "```"),
+        (f"\n  ```json \n{BODY}\n  ```  \n", FenceUse.ACCEPTED, "```json"),
+        (f"```JSON\n{BODY}\n```", FenceUse.REJECTED, "```JSON"),
+        (f"```jsonc\n{BODY}\n```", FenceUse.REJECTED, "```jsonc"),
+        (f"~~~\n{BODY}\n~~~", FenceUse.NONE, ""),
+        (f"Here it is:\n```json\n{BODY}\n```", FenceUse.REJECTED, "```json plus other text"),
+        (f"```json\n{BODY}\n```\nHope that helps.", FenceUse.REJECTED, "```json plus other text"),
+        (
+            f"```json\n{BODY}\n```\n\n```json\n{BODY}\n```",
+            FenceUse.REJECTED,
+            "```json plus other text",
+        ),
+        ("```json\nnot json\n```", FenceUse.NONE, ""),
+        ("```python\nprint(1)\n```", FenceUse.NONE, ""),
+        ("", FenceUse.NONE, ""),
+        ('{"summary": "uses ```json fences"}', FenceUse.NONE, ""),
+    ],
+)
+def test_check_fence_agrees_with_the_done_check(text: str, use: FenceUse, variant: str) -> None:
+    assert check_fence(text).use is use
+    assert check_fence(text).variant == variant
+
+
+@pytest.mark.parametrize(
+    "text",
+    [BODY, f"```json\n{BODY}\n```", f"```JSON\n{BODY}\n```", f"Here:\n```json\n{BODY}\n```"],
+)
+def test_an_accepted_fence_is_exactly_what_the_done_check_takes(
+    brief: Brief, registry: ToolRegistry, logger: MemoryLogger, text: str
+) -> None:
+    """Run the real loop: the fence verdict must match whether it retried on format."""
+    result, adapter = run(brief, registry, logger, [reply(calls=[READ]), reply(text), GOOD_FINAL])
+    accepted_at_once = len(adapter.requests) == 2
+    assert result.ok
+    assert accepted_at_once == (check_fence(text).use is not FenceUse.REJECTED)

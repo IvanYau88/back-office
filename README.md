@@ -45,6 +45,7 @@ Loop controls, all set in `back-office.toml`:
   The task then fails with `context_overflow`.
   A reply that runs past the window while it is being generated is not detected.
 - `max_retries`: how often the model may retry after invalid tool calls or a rejected final answer.
+  A tool call that Ollama cannot parse counts as an invalid tool call: the error goes back to the model and uses the same retries.
   The shipped value is 2, and the next failure marks the task failed.
 - `max_repeated_calls`: an identical tool call is never run twice.
   The model gets an error the first time it repeats, and the task fails if it keeps going.
@@ -522,6 +523,8 @@ How to read the report:
   Reports from before tool-call parse errors counted as invalid output list them under transport, and the report says how many.
 - p50 and p90 are wall time per attempt over attempts that gave a gradable answer.
 - The paired comparison puts the top two models on the same cases and says whether the gap is bigger than the noise, using a paired bootstrap over cases.
+- Code fences in final answers counts, per model, the text replies that wrap a JSON object in one accepted fence and those that use a fence the done check rejects, such as an uppercase `JSON` tag.
+  It calls the done check's own parser on each recorded reply, and only the last reply of an attempt is recorded.
 - Raw failures show up to five failed attempts per model with the exact input, the output, and why it failed.
 
 To add a case, add a `[[case]]` table to the suite file; loading checks it, for example that required facts appear in the source text.
