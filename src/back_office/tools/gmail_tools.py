@@ -17,7 +17,7 @@ from typing import Any
 
 from back_office.gmail.client import MAX_UNREAD, GmailClient
 from back_office.gmail.content import message_content, message_headers
-from back_office.gmail.errors import GmailAuthError
+from back_office.gmail.errors import GmailAuthError, SignInRequiredError
 from back_office.tasks import one_line
 from back_office.tools.registry import Tool, ToolError, ToolOutput
 
@@ -79,7 +79,7 @@ type OpenAccount = Callable[[str], GmailClient]
 def make_gmail_list_unread(open_account: OpenAccount) -> Tool:
     def run(arguments: dict[str, Any]) -> ToolOutput:
         account = arguments["account"]
-        limit = arguments.get("limit", DEFAULT_LIST)
+        limit = int(arguments.get("limit", DEFAULT_LIST))
         try:
             gmail = open_account(account)
             page = gmail.unread(limit)
@@ -112,7 +112,12 @@ def make_gmail_read_message(open_account: OpenAccount) -> Tool:
 
 
 def _summary_line(gmail: GmailClient, message_id: str) -> str:
-    headers = message_headers(gmail.message(message_id, headers_only=True))
+    try:
+        headers = message_headers(gmail.message(message_id, headers_only=True))
+    except SignInRequiredError:
+        raise
+    except GmailAuthError as exc:
+        return f"{message_id} | could not be read ({type(exc).__name__})"
     shown = [_clip(headers.get(name, "")) for name in ("Date", "From", "Subject")]
     return " | ".join([message_id, *shown])
 

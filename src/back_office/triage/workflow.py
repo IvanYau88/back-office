@@ -29,7 +29,7 @@ from enum import StrEnum, auto
 from back_office.decide.core import Decided, DecisionSetup, LogScope, decide
 from back_office.decide.source import Content
 from back_office.evals.cases import LABELS
-from back_office.gmail.client import GmailClient
+from back_office.gmail.client import MAX_UNREAD, GmailClient
 from back_office.gmail.content import message_content, message_headers
 from back_office.gmail.errors import GmailAuthError, SignInRequiredError
 from back_office.tasks import TaskStore, make_title, new_request_id, new_task_id, truncate_words
@@ -76,8 +76,8 @@ class TriageSetup:
     max_messages: int = DEFAULT_MAX_MESSAGES
 
     def __post_init__(self) -> None:
-        if type(self.max_messages) is not int or self.max_messages < 1:
-            raise ValueError("max_messages must be a whole number of at least 1")
+        if type(self.max_messages) is not int or not 1 <= self.max_messages <= MAX_UNREAD:
+            raise ValueError(f"max_messages must be a whole number from 1 to {MAX_UNREAD}")
 
 
 @dataclass(frozen=True)

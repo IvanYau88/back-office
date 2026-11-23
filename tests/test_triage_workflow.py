@@ -13,6 +13,7 @@ from back_office.decide.backends import BackendError
 from back_office.decide.source import MailSource, Source
 from back_office.decide.switch import SendReason
 from back_office.evals.cases import EmailCase, Suite, load_suite
+from back_office.gmail.client import MAX_UNREAD
 from back_office.gmail.errors import GoogleApiError
 from back_office.logs import StepStatus, StepType
 from back_office.tasks import TaskStatus, parse_result
@@ -220,9 +221,9 @@ def test_only_max_messages_are_read_and_the_report_says_there_is_more(tmp_path: 
     assert "maxResults=2" in google.requests[0].url
 
 
-def test_max_messages_must_be_a_positive_whole_number(tmp_path: Path) -> None:
+def test_max_messages_must_be_a_whole_number_gmail_can_list(tmp_path: Path) -> None:
     world = TriageWorld(tmp_path)
-    for bad in (0, -1, True, 1.5):
+    for bad in (0, -1, True, 1.5, MAX_UNREAD + 1):
         with pytest.raises(ValueError, match="max_messages"):
             type(world.setup)(
                 decisions=world.setup.decisions,

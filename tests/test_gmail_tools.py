@@ -85,6 +85,28 @@ def test_list_unread_passes_the_limit_and_says_when_more_exist(world: World) -> 
     assert "maxResults=1" in world.google.requests[0].url
 
 
+def test_list_unread_takes_a_whole_number_limit_written_as_a_float(world: World) -> None:
+    world.run(LIST_NAME, account="personal", limit=1.0)
+    assert "maxResults=1" in world.google.requests[0].url
+
+
+def test_list_unread_names_a_message_it_could_not_read_and_lists_the_rest(world: World) -> None:
+    echo = "ECHOED-FROM-GOOGLE"
+    world.google.messages["a1"] = (404, {"error": {"status": "NOT_FOUND", "message": echo}})
+    lines = world.run(LIST_NAME, account="personal").content.splitlines()
+    assert lines[1] == "a1 | could not be read (GoogleApiError)"
+    assert lines[2].startswith("b2 | ")
+    assert echo not in "\n".join(lines)
+
+
+def test_list_unread_stops_when_a_message_read_needs_a_new_sign_in(world: World) -> None:
+    world.google.messages["a1"] = (401, {"error": {"status": "UNAUTHENTICATED"}})
+    with pytest.raises(ToolError) as error:
+        world.run(LIST_NAME, account="personal")
+    assert error.value.code == "gmail_unavailable"
+    assert len(world.google.requests) == 2
+
+
 def test_read_message_returns_headers_then_the_plain_text_body(world: World) -> None:
     out = world.run(READ_NAME, account="personal", message_id="a1")
     assert out.source == "gmail:personal:a1"
