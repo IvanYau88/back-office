@@ -12,9 +12,13 @@ from back_office.gmail.policy import (
     ALLOWED_HOSTS,
     AUTH_URL,
     GMAIL_READONLY_SCOPE,
+    MESSAGES_URL,
     PROFILE_URL,
     TOKEN_URL,
+    check_get_url,
+    check_message_id,
     check_url,
+    message_url,
     require_readonly_scope,
 )
 from back_office.gmail.secret import REDACTED, Secret
@@ -96,7 +100,7 @@ def test_a_gmail_client_cannot_be_built_with_another_scope() -> None:
 
 def test_the_gmail_client_only_reads() -> None:
     public = {name for name in vars(GmailClient) if not name.startswith("_")}
-    assert public == {"labels", "profile", "scopes"}
+    assert public == {"labels", "message", "profile", "scopes", "unread"}
 
 
 def test_a_secret_never_prints_its_value() -> None:
@@ -110,3 +114,45 @@ def test_a_secret_never_prints_its_value() -> None:
         pickle.dumps(secret)
     with pytest.raises(ValueError, match="non-empty"):
         Secret("")
+
+
+def test_a_get_url_may_carry_only_allow_listed_query_keys() -> None:
+    ok = f"{MESSAGES_URL}?q=is%3Aunread&maxResults=5&metadataHeaders=From&metadataHeaders=Date"
+    assert check_get_url(ok) == ok
+    assert check_get_url(PROFILE_URL) == PROFILE_URL
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        f"{MESSAGES_URL}?access_token=x",
+        f"{MESSAGES_URL}?q=a&includeSpamTrash=true",
+        f"{MESSAGES_URL}?q=a#frag",
+        f"{MESSAGES_URL}?q",
+        "https://evil.example/gmail/v1/users/me/messages?q=a",
+        "http://gmail.googleapis.com/gmail/v1/users/me/messages?q=a",
+    ],
+)
+def test_a_get_url_with_anything_else_is_refused(url: str) -> None:
+    with pytest.raises(NetworkPolicyError):
+        check_get_url(url)
+
+
+def test_a_post_can_never_carry_a_query() -> None:
+    google = FakeGoogle()
+    http = GoogleHttp(google, lambda *args: None)
+    with pytest.raises(NetworkPolicyError):
+        http.post_form(f"{TOKEN_URL}?q=a", {"a": "b"})
+    assert google.requests == []
+
+
+@pytest.mark.parametrize("bad", ["", "../profile", "a/b", "a?b", "a b", "x" * 129, 5, None])
+def test_a_message_id_is_plain_id_characters(bad: object) -> None:
+    with pytest.raises(NetworkPolicyError):
+        check_message_id(bad)
+
+
+def test_a_message_url_is_under_the_messages_endpoint() -> None:
+    assert message_url("18c-AB_9") == f"{MESSAGES_URL}/18c-AB_9"
+    with pytest.raises(NetworkPolicyError):
+        message_url("../labels")

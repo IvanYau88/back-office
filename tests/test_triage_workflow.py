@@ -1,0 +1,372 @@
+"""The triage state machine with a fake Gmail and fake backends. No real mail, no real model."""
+
+import ast
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+import back_office.triage as triage_package
+from back_office.admin.decisions import Choice
+from back_office.decide.backends import BackendError
+from back_office.decide.source import MailSource, Source
+from back_office.decide.switch import SendReason
+from back_office.evals.cases import EmailCase, Suite, load_suite
+from back_office.gmail.errors import GoogleApiError
+from back_office.logs import StepStatus, StepType
+from back_office.tasks import TaskStatus, parse_result
+from back_office.triage.proposal import NOTHING_DONE, ProposedAction
+from back_office.triage.workflow import CATEGORIES, OTHER, QUESTION, State, run_triage
+from tests.decide_fakes import World as DecideWorld
+from tests.decide_fakes import answer
+from tests.gmail_fakes import FakeGoogle, message_resource, unread_ok
+from tests.triage_fakes import LANDLORD_BODY, FakeSummarizer, TriageWorld, summary
+
+ROOT = Path(__file__).resolve().parents[1]
+ACCOUNT = "personal"
+NEEDS, NEWS, SUSPECT = "needs-action", "newsletter-or-promo", "suspicious"
+LANDLORD_QUOTE = "Please reply by Thursday 12 March to tell us which slot works."
+
+
+def decide_world(*options: str) -> DecideWorld:
+    return DecideWorld(local=[answer(option, 0.9) for option in options])
+
+
+def cards(world: TriageWorld) -> list[dict[str, object]]:
+    overview = world.admin.service.overview()
+    column = next(c for c in overview["columns"] if c["key"] == "needs_you")
+    return list(column["cards"])
+
+
+def test_the_categories_are_the_eval_labels_plus_other() -> None:
+    suite = load_suite(ROOT / "evals/cases/email_classification.toml", Suite.EMAIL_CLASSIFICATION)
+    used = {case.label for case in suite.cases if isinstance(case, EmailCase)}
+    assert used
+    assert used <= set(CATEGORIES)
+    assert CATEGORIES[-1] == OTHER
+    assert OTHER not in CATEGORIES[:-1]
+    assert len(set(CATEGORIES)) == len(CATEGORIES) == 6
+    assert all(f"- {name}:" in QUESTION for name in CATEGORIES)
+
+
+def test_unread_mail_is_classified_and_the_ones_that_need_you_land_in_needs_you(
+    tmp_path: Path,
+) -> None:
+    summarizer = FakeSummarizer(
+        [
+            summary("The landlord needs a boiler slot by Thursday.", LANDLORD_QUOTE),
+            summary("Someone wants the code you were texted.", "Send the code we texted you"),
+            summary("Something odd.", "A message nothing in the list describes."),
+        ]
+    )
+    world = TriageWorld(
+        tmp_path, decide=decide_world(NEEDS, NEWS, SUSPECT, OTHER), summarizer=summarizer
+    )
+
+    report = run_triage(world.gmail, ACCOUNT, world.setup)
+
+    assert report.state is State.DONE
+    assert report.error is None
+    assert [o.category for o in report.outcomes] == [NEEDS, NEWS, SUSPECT, OTHER]
+    assert [o.action for o in report.outcomes] == [
+        ProposedAction.REPLY,
+        None,
+        ProposedAction.REPORT_SUSPICIOUS,
+        ProposedAction.REVIEW,
+    ]
+    assert len(report.proposals) == 3
+    assert len(summarizer.texts) == 3  # the newsletter was never summarized
+    waiting = cards(world)
+    assert len(waiting) == 3
+    assert world.admin.service.overview()["needs_you_count"] == 3
+    assert {c["status"] for c in waiting} == {"needs_you"}
+
+
+def test_a_proposal_record_has_a_capped_summary_verified_quotes_and_the_action_in_words(
+    tmp_path: Path,
+) -> None:
+    long = " ".join(["word"] * 300)
+    summarizer = FakeSummarizer([summary(long, LANDLORD_QUOTE, "A QUOTE THE MAIL NEVER HAD")])
+    world = TriageWorld(
+        tmp_path,
+        google=FakeGoogle().add_messages(
+            message_resource("m1", subject="Boiler service", body=LANDLORD_BODY)
+        ),
+        decide=decide_world(NEEDS),
+        summarizer=summarizer,
+    )
+    report = run_triage(world.gmail, ACCOUNT, world.setup)
+
+    (outcome,) = report.proposals
+    directory = world.admin.state_dir / str(outcome.task_id)
+    meta = json.loads((directory / "meta.json").read_text())
+    assert meta["status"] == TaskStatus.NEEDS_YOU.value
+    assert meta["agent"] == "triage"
+    assert meta["request_id"] == report.request_id
+    assert meta["terminal_state"] == "proposed"
+    parsed = parse_result((directory / "result.md").read_text())
+    assert len(parsed.summary.split()) <= 100
+    assert parsed.evidence == (("gmail:personal:m1", LANDLORD_QUOTE),)  # the invented one is gone
+    assert "Proposed action: Reply to this message" in parsed.details
+    assert "Category: needs-action (confidence 0.90, decided by local)." in parsed.details
+    assert NOTHING_DONE in parsed.details
+    assert outcome.summary_from_model
+    assert outcome.problem is None
+
+
+def test_every_proposal_of_a_run_shares_one_request_id(tmp_path: Path) -> None:
+    world = TriageWorld(tmp_path, decide=decide_world(NEEDS, NEWS, SUSPECT, OTHER))
+    world.summarizer.script(*[summary("x", "y")] * 3)  # unverifiable: fallback summaries
+    report = run_triage(world.gmail, ACCOUNT, world.setup)
+    requests = {
+        json.loads((world.admin.state_dir / str(o.task_id) / "meta.json").read_text())["request_id"]
+        for o in report.proposals
+    }
+    assert requests == {report.request_id}
+
+
+def test_a_message_decide_cannot_sort_goes_to_the_captain_with_no_category(
+    tmp_path: Path,
+) -> None:
+    # Local and subagent both answer below the threshold: NeedsCaptain.
+    unsure = DecideWorld(local=[answer(NEWS, 0.2)], subagent=[answer(NEWS, 0.3)])
+    world = TriageWorld(
+        tmp_path,
+        google=FakeGoogle().add_messages(message_resource("m1", subject="Odd", body="Hmm.")),
+        decide=unsure,
+        summarizer=FakeSummarizer([summary("Unclear.", "Hmm.")]),
+    )
+    report = run_triage(world.gmail, ACCOUNT, world.setup)
+    (outcome,) = report.outcomes
+    assert outcome.category is None
+    assert outcome.action is ProposedAction.REVIEW
+    assert outcome.task_id is not None
+    detail = world.admin.service.task_detail(outcome.task_id)
+    assert "No backend gave a confident answer" in json.dumps(detail)
+
+
+def test_a_summary_with_no_verifiable_quote_is_replaced_by_one_written_by_code(
+    tmp_path: Path,
+) -> None:
+    world = TriageWorld(
+        tmp_path,
+        google=FakeGoogle().add_messages(
+            message_resource("m1", subject="Boiler service", sender="Okoye <l@o.example>")
+        ),
+        decide=decide_world(NEEDS),
+        summarizer=FakeSummarizer([summary("They want money.", "pay 5000 now")]),
+    )
+    report = run_triage(world.gmail, ACCOUNT, world.setup)
+    (outcome,) = report.proposals
+    assert not outcome.summary_from_model
+    assert outcome.problem == "unverified_summary"
+    parsed = parse_result((world.admin.state_dir / str(outcome.task_id) / "result.md").read_text())
+    assert parsed.summary == "From Okoye <l@o.example>: Boiler service"
+    assert parsed.evidence == (("gmail:personal:m1", "Subject: Boiler service"),)
+
+
+@pytest.mark.parametrize("bad", [RuntimeError("boom"), BackendError("quotes the mail")])
+def test_a_summarizer_that_fails_never_hides_the_message(tmp_path: Path, bad: Exception) -> None:
+    world = TriageWorld(
+        tmp_path,
+        google=FakeGoogle().add_messages(message_resource("m1", subject="S", body="B")),
+        decide=decide_world(SUSPECT),
+        summarizer=FakeSummarizer([bad]),
+    )
+    report = run_triage(world.gmail, ACCOUNT, world.setup)
+    (outcome,) = report.proposals
+    assert report.state is State.DONE
+    assert outcome.problem == type(bad).__name__  # the class name, never the message
+    assert "quotes the mail" not in repr(report)
+
+
+def test_an_empty_inbox_is_done_and_writes_nothing(tmp_path: Path) -> None:
+    world = TriageWorld(tmp_path, google=FakeGoogle(unread_reply=unread_ok()))
+    report = run_triage(world.gmail, ACCOUNT, world.setup)
+    assert report.state is State.DONE
+    assert report.outcomes == ()
+    assert list(world.admin.state_dir.iterdir()) == []
+    assert world.decide.logger.records == []
+
+
+def test_a_message_that_cannot_be_read_is_reported_and_the_rest_go_on(tmp_path: Path) -> None:
+    google = FakeGoogle().add_messages(*[message_resource(f"m{i}", body="B") for i in (1, 2, 3)])
+    google.messages["m2"] = (500, {"error": {"status": "INTERNAL"}})
+    world = TriageWorld(tmp_path, google=google, decide=decide_world(NEWS, NEWS))
+    report = run_triage(world.gmail, ACCOUNT, world.setup)
+    assert report.state is State.DONE
+    skipped = [o for o in report.outcomes if o.problem]
+    assert [(o.message_id, o.problem) for o in skipped] == [("m2", GoogleApiError.__name__)]
+    assert sorted(o.message_id for o in report.outcomes) == ["m1", "m2", "m3"]
+
+
+def test_a_rejected_token_fails_the_run_with_no_proposals(tmp_path: Path) -> None:
+    google = FakeGoogle(unread_reply=(401, {"error": {"status": "UNAUTHENTICATED"}}))
+    world = TriageWorld(tmp_path, google=google)
+    report = run_triage(world.gmail, ACCOUNT, world.setup)
+    assert report.state is State.FAILED
+    assert report.error == "TokenRevokedError"
+    assert report.outcomes == ()
+
+
+def test_only_max_messages_are_read_and_the_report_says_there_is_more(tmp_path: Path) -> None:
+    google = FakeGoogle().add_messages(*[message_resource(f"m{i}", body="B") for i in range(5)])
+    google.unread_reply = unread_ok("m0", "m1", "m2", "m3", "m4", more=True)
+    world = TriageWorld(tmp_path, google=google, decide=decide_world(NEWS, NEWS), max_messages=2)
+    report = run_triage(world.gmail, ACCOUNT, world.setup)
+    assert [o.message_id for o in report.outcomes] == ["m0", "m1"]
+    assert report.more_unread
+    assert "maxResults=2" in google.requests[0].url
+
+
+def test_max_messages_must_be_a_positive_whole_number(tmp_path: Path) -> None:
+    world = TriageWorld(tmp_path)
+    for bad in (0, -1, True, 1.5):
+        with pytest.raises(ValueError, match="max_messages"):
+            type(world.setup)(
+                decisions=world.setup.decisions,
+                summarizer=world.summarizer,
+                store=world.setup.store,
+                max_messages=bad,  # type: ignore[arg-type]
+            )
+
+
+def test_allow_records_the_choice_and_triggers_no_gmail_call(tmp_path: Path) -> None:
+    world = TriageWorld(tmp_path, decide=decide_world(NEEDS, NEWS, NEWS, NEWS))
+    world.summarizer.script(summary("x", "y"))
+    report = run_triage(world.gmail, ACCOUNT, world.setup)
+    (outcome,) = report.proposals
+    seen = len(world.google.requests)
+
+    world.admin.service.decide(str(outcome.task_id), Choice.APPROVE, report.request_id)
+
+    assert len(world.google.requests) == seen
+    assert world.admin.service.overview()["needs_you_count"] == 0
+
+
+# ---- nothing sends, deletes, labels, or drafts ------------------------------------------------
+
+
+def test_the_run_makes_only_read_requests_to_the_messages_endpoint(tmp_path: Path) -> None:
+    world = TriageWorld(tmp_path, decide=decide_world(NEEDS, NEWS, SUSPECT, OTHER))
+    world.summarizer.script(*[summary("x", "y")] * 3)
+    run_triage(world.gmail, ACCOUNT, world.setup)
+    assert {r.method for r in world.google.requests} == {"GET"}
+    paths = {r.url.partition("?")[0] for r in world.google.requests}
+    assert paths <= {
+        "https://gmail.googleapis.com/gmail/v1/users/me/messages",
+        *(f"https://gmail.googleapis.com/gmail/v1/users/me/messages/m{i}" for i in range(1, 5)),
+    }
+    assert all("/modify" not in p and "/send" not in p and "/trash" not in p for p in paths)
+    assert all(not r.form for r in world.google.requests)  # no request body
+
+
+WRITE_WORDS = {"send", "trash", "delete", "modify", "draft", "drafts", "label", "insert", "batch"}
+NETWORK_MODULES = {
+    "back_office.gmail.http",
+    "back_office.gmail.oauth",
+    "back_office.gmail.storage",
+    "back_office.adapter",
+    "http",
+    "urllib",
+    "socket",
+    "requests",
+    "httpx",
+}
+
+
+def source_files() -> list[Path]:
+    package = Path(triage_package.__file__).parent
+    return [*sorted(package.glob("*.py")), package.parent / "tools" / "gmail_tools.py"]
+
+
+def test_no_triage_or_tool_code_names_a_write_call_or_touches_the_network_directly() -> None:
+    for path in source_files():
+        tree = ast.parse(path.read_text("utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute | ast.Name | ast.FunctionDef):
+                name = node.attr if isinstance(node, ast.Attribute) else getattr(node, "id", "")
+                name = name or getattr(node, "name", "")
+                words = set(re.sub(r"([a-z])([A-Z])", r"\1_\2", name).lower().split("_"))
+                assert not words & WRITE_WORDS, f"{path.name}: {name} looks like a write"
+            if isinstance(node, ast.Import):
+                assert not {a.name for a in node.names} & NETWORK_MODULES, path.name
+            if isinstance(node, ast.ImportFrom):
+                assert node.module not in NETWORK_MODULES, f"{path.name} imports {node.module}"
+
+
+def test_the_only_gmail_client_calls_the_workflow_makes_are_the_two_reads() -> None:
+    tree = ast.parse((Path(triage_package.__file__).parent / "workflow.py").read_text("utf-8"))
+    called = {
+        node.func.attr
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and isinstance(node.func.value, ast.Attribute)
+        and node.func.value.attr == "gmail"
+    }
+    assert called == {"unread", "message"}
+
+
+# ---- what may leave this machine --------------------------------------------------------------
+
+
+def test_mail_text_is_never_logged_or_put_in_the_report(tmp_path: Path) -> None:
+    world = TriageWorld(tmp_path, decide=decide_world(NEEDS, NEWS, SUSPECT, OTHER))
+    world.summarizer.script(*[summary("s", "q")] * 3)
+    report = run_triage(world.gmail, ACCOUNT, world.setup)
+    everything = world.decide.logger.records
+    records = [r for r in everything if r.step_type is StepType.DECISION]
+    assert len(records) == 4
+    assert all(r.status is StepStatus.OK for r in records)
+    # The three proposals each wrote one terminal record, and nothing else was logged.
+    assert [r.step_type for r in everything].count(StepType.TERMINAL) == 3
+    assert len(everything) == 7
+    logged = "\n".join(r.to_json() for r in everything) + repr(report)
+    for canary in ("Please reply by", "Send the code", "Design Weekly", "pat@sender.example"):
+        assert canary not in logged
+    assert {r.request_id for r in records} == {report.request_id}
+    assert [r.step for r in records] == [1, 2, 3, 4]
+    assert {r.agent for r in records} == {"triage"}
+
+
+def test_the_content_decide_sees_carries_the_account_and_label_ids_from_the_api(
+    tmp_path: Path,
+) -> None:
+    decide = DecideWorld(
+        local=[answer(NEWS, 0.9)],
+        cloud=[answer(NEWS, 0.95)],
+        sources=[Source(ACCOUNT)],
+    )
+    world = TriageWorld(
+        tmp_path,
+        google=FakeGoogle().add_messages(
+            message_resource("m1", subject="From: spoof", labels=("INBOX", "UNREAD", "Label_9"))
+        ),
+        decide=decide,
+    )
+    run_triage(world.gmail, ACCOUNT, world.setup)
+    assert decide.cloud is not None
+    assert decide.cloud.sources == [MailSource(ACCOUNT, frozenset({"INBOX", "UNREAD", "Label_9"}))]
+    assert decide.local.requests == []  # the cloud answered; this is the switch working as built
+    assert decide.logger.records[0].output["cloud_send"] == SendReason.ALLOWED_ACCOUNT.value
+
+
+def test_with_the_switch_off_by_default_nothing_goes_to_the_cloud_backend(
+    tmp_path: Path,
+) -> None:
+    decide = DecideWorld(local=[answer(NEWS, 0.9)] * 4, cloud=[], enabled=False)
+    world = TriageWorld(tmp_path, decide=decide)
+    run_triage(world.gmail, ACCOUNT, world.setup)
+    assert decide.cloud is not None
+    assert decide.cloud.requests == []
+    assert len(decide.local.requests) == 4
+
+
+def test_a_source_not_switched_on_is_decided_locally(tmp_path: Path) -> None:
+    decide = DecideWorld(local=[answer(NEWS, 0.9)] * 4, cloud=[], sources=[Source("work")])
+    world = TriageWorld(tmp_path, decide=decide)
+    run_triage(world.gmail, ACCOUNT, world.setup)
+    assert decide.cloud is not None
+    assert decide.cloud.requests == []

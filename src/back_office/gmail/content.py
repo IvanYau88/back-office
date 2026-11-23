@@ -47,6 +47,12 @@ def thread_content(account: str, thread: Mapping[str, object]) -> Content:
     return Content("\n\n---\n\n".join(texts), source, _mint=_CONTENT_MINT)
 
 
+def message_headers(message: Mapping[str, object]) -> dict[str, str]:
+    """The kept headers of a message resource by name, for a listing. Text, never a source."""
+    payload = message.get("payload")
+    return dict(_headers(payload if isinstance(payload, Mapping) else {}))
+
+
 def _label_ids(message: object) -> frozenset[str]:
     """The message's `labelIds` exactly as the API returned them. Missing means no label."""
     if not isinstance(message, Mapping):
