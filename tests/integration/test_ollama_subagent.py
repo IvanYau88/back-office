@@ -67,7 +67,7 @@ def test_real_model_completes_a_brief_end_to_end(live_config: AppConfig) -> None
         LogRecord.from_json(line) for line in live_config.paths.log_path.read_text().splitlines()
     ]
     assert {r.step_type for r in records} >= {StepType.MODEL_CALL, StepType.TOOL_CALL}
-    assert all(r.request_id == record.id for r in records)
+    assert all(r.request_id == record.request_id and r.task_id == record.id for r in records)
     print(f"\nsteps={result.steps} tokens={result.tokens_used}\nsummary={summary}")
 
 

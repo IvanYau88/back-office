@@ -18,7 +18,7 @@ from back_office.evals.stats import (
     wilson_interval,
 )
 from back_office.evals.suites import ErrorKind, Outcome
-from back_office.minion import FenceUse, check_fence
+from back_office.subagent import FenceUse, check_fence
 
 RAW_FAILURES_PER_MODEL = 5
 ALL = "all"

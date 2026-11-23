@@ -7,11 +7,12 @@ This file is the project's committed home for project-intrinsic agent knowledge:
 - The project is built in stages with a captain review after each one.
   Do not build later-stage features early.
   README lists what is out of scope.
-- Naming: new code, files, log values, and docs say lead and subagent, never Marshal or minion.
-  Stage 1 code still says minion until a separate rename change; do not rename it in passing.
+- Naming: code, files, log values, and docs say lead and subagent, never Marshal or minion.
+  Old task and log records that store "minion" are left as they are and must keep displaying (`tests/test_admin_lead_views.py`).
+  A request owns one or more subagent tasks: each request has its own `request_id` (`tasks.new_request_id`), separate from the task id.
   Every task has a unique id and a `state/<id>/` folder with `meta.json` and `result.md`.
   `result.md` starts with a summary of at most 100 words, enforced in `tasks.py`.
-- Safety is enforced in code, not prompts: read-only tools only (`tools/registry.py`), loopback-only model URL (`config.py`), tool output delimited as untrusted data, and tool set and limits fixed before the loop starts (`minion.py`).
+- Safety is enforced in code, not prompts: read-only tools only (`tools/registry.py`), loopback-only model URL (`config.py`), tool output delimited as untrusted data, and tool set and limits fixed before the loop starts (`subagent.py`).
   `tests/test_untrusted_content.py` guards this, so keep it passing.
 - Only `adapter.py` may talk to Ollama.
   Unit tests use `tests/fakes.py` and must stay offline.
@@ -31,17 +32,17 @@ This file is the project's committed home for project-intrinsic agent knowledge:
   Keep it passing, and route new code through `CloudGate.ask` and the Gmail builder instead of editing that test.
   See [Decisions](README.md#decisions).
 - Model evals live in `src/back_office/evals/`, with cases in `evals/cases/` and committed reports and results in `docs/evals/`; README "Model evals" covers running and reading them.
-  The done check's one-code-fence rule is `unfence` in `minion.py`, and the eval harness reuses it, so keep one copy.
+  The done check's one-code-fence rule is `unfence` in `subagent.py`, and the eval harness reuses it, so keep one copy.
   The report's fence counts come from `check_fence` next to it, which calls the same parser.
   The real loop retries an Ollama tool-call parse error (`MalformedResponseError`) within `max_retries`, like the eval does.
-  Eval inputs reuse the subagent prompt builders in `minion.py`, so editing those prompts changes every case hash and an older results file can no longer be resumed.
+  Eval inputs reuse the subagent prompt builders in `subagent.py`, so editing those prompts changes every case hash and an older results file can no longer be resumed.
   Real-model eval runs stay out of CI.
 - Log record shape lives only in `logs.py` (`LogRecord`).
   The admin page reads it from there.
 - "Decided" for a task is defined once in `admin/service.py` (`is_decided`, `needs_captain`, `board_status`), so the rail badge and the Needs you column cannot disagree.
   Every scrolling box in `app.css` must be `position: relative` or sticky, because `.sr-only` is absolutely positioned and would otherwise stretch the document.
 - New code uses the names "lead" and "subagent".
-- The [admin page](README.md#admin-page) must never import the adapter, runner, or minion (`tests/test_admin_isolation.py`).
+- The [admin page](README.md#admin-page) must never import the adapter, runner, or subagent (`tests/test_admin_isolation.py`).
   Only `admin/decisions.py` touches the append-only decisions file.
   The page shows record, log, and model text with `textContent` only, so never use `innerHTML` in `admin/static/`.
   See `tests/test_admin_browser.py` for the browser regression test, which also checks phone width and 44px targets.

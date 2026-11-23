@@ -5,10 +5,10 @@ It is built in stages, with a stop for review after each stage.
 
 ## Stage 1: one worker loop, one read-only tool, structured logs
 
-This stage delivers a single worker, called a minion, that does one bounded job and reports back.
+This stage delivers a single worker, called a subagent, that does one bounded job and reports back.
 The lead agent comes in a later stage.
 
-A minion:
+A subagent:
 
 - Runs in a fresh, small context with 1 to 3 tools.
 - Takes a brief: a goal, relevant ids, allowed tools, and what a finished result looks like.
@@ -87,7 +87,7 @@ Swapping a model is a change to the `[model]` section only.
 Copy `.env.example` to `.env` when a later stage needs secrets.
 Nothing in stage 1 reads `.env` yet.
 
-## Run the one-minion demo
+## Run the one-subagent demo
 
 ```
 uv run back-office run examples/brief.toml
@@ -118,7 +118,8 @@ It rejects path traversal, symlink escapes, absolute paths, binary files, and fi
 
 Each task gets a unique id and its own folder:
 
-- `state/<id>/meta.json` holds the task title, status, model, and timestamps.
+- `state/<id>/meta.json` holds the task title, status, model, timestamps, and the `request_id` of the request the task belongs to.
+  Every request gets its own request id, separate from the task id, and one request can own several subagent tasks that share it.
   New tasks use a shortened, single-line version of the brief's goal as the title.
   It also keeps the whole brief, who wrote it (`captain` for `back-office run`, `lead` later), and each tool the brief allowed with its read-only flag, all written when the task is created.
 - `state/<id>/result.md` starts with the summary, then details, then evidence.
@@ -491,7 +492,7 @@ The stored choice is `approve` for Allow and `reject` for Deny.
 `data/` is gitignored.
 The file is only ever opened for appending, and the code has no way to edit or delete a line.
 A second decision on the same task is refused with a message.
-The request id is read from the step log records, so the page keeps working when a request id and a task id are no longer the same.
+The request id is read from the step log records, never derived from the task id, because the two are separate (see [Where output goes](#where-output-goes)).
 
 State-changing requests accept only POST from the page's own origin.
 The server checks the Host and Origin headers, so another site open in your browser cannot record a decision.
@@ -610,9 +611,9 @@ pyproject.toml, uv.lock     pinned dependencies and tool settings
 src/back_office/
   config.py                 load and validate the config
   adapter.py                the only code that talks to Ollama
-  brief.py                  the brief a minion is given
-  minion.py                 the state machine
-  runner.py                 wires config, tools, a minion, and the task record
+  brief.py                  the brief a subagent is given
+  subagent.py               the state machine
+  runner.py                 wires config, tools, a subagent, and the task record
   tasks.py                  state/<id>/ records and the 100 word cap
   logs.py                   the one definition of a log record
   decide/                   decide(): option checks, threshold, escalation, the per-source switch

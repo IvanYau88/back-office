@@ -296,14 +296,23 @@ def test_the_page_and_row_focus_the_task_waiting_on_you_not_a_newer_done_one(
 
 
 def test_a_task_from_before_briefs_were_stored_has_no_brief_and_no_tools(world: World) -> None:
-    world.add_task(RUNNING, TaskStatus.RUNNING, agent="minion")
-    page = world.service.subagent("minion")
+    world.add_task(RUNNING, TaskStatus.RUNNING, agent="subagent")
+    page = world.service.subagent("subagent")
     assert page["latest"]["brief"] is None
     assert page["latest"]["result"] is None
     assert page["latest"]["done_check"] is None
     assert page["allowed_tools"] == []
     assert page["read_only"] is None
     assert world.service.task_detail(RUNNING)["brief"] is None
+
+
+def test_a_task_record_that_stores_the_old_minion_name_still_displays(world: World) -> None:
+    # Old records are left as they are: "minion" is only ever read here, never written.
+    world.add_task(RUNNING, TaskStatus.RUNNING, agent="minion")
+    assert "minion" in [r["name"] for r in world.service.overview()["subagents"]]
+    page = world.service.subagent("minion")
+    assert page["latest_task_id"] == RUNNING
+    assert world.service.task_detail(RUNNING)["card"]["agent"] == "minion"
 
 
 def test_an_unknown_subagent_is_not_found(world: World) -> None:

@@ -1,4 +1,4 @@
-"""A brief is everything a minion is told: goal, relevant ids, allowed tools, done criteria."""
+"""A brief is everything a subagent is told: goal, relevant ids, allowed tools, done criteria."""
 
 import tomllib
 from dataclasses import dataclass
@@ -9,7 +9,7 @@ MAX_TOOLS_PER_BRIEF = 3
 
 
 class BriefError(Exception):
-    """The brief file is missing, malformed, or asks for more than a minion may have."""
+    """The brief file is missing, malformed, or asks for more than a subagent may have."""
 
 
 @dataclass(frozen=True)
