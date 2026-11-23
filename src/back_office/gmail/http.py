@@ -10,13 +10,13 @@ import json
 import ssl
 import sys
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 from urllib.parse import urlencode, urlsplit
 
 from back_office.gmail.errors import GoogleApiError
-from back_office.gmail.policy import check_url
+from back_office.gmail.policy import check_get_url, check_url
 from back_office.gmail.secret import Secret
 from back_office.logs import StepStatus
 
@@ -43,14 +43,15 @@ def https_transport(timeout_s: float = REQUEST_TIMEOUT_S) -> Transport:
     context = ssl.create_default_context()
 
     def send(method: str, url: str, headers: Mapping[str, str], body: bytes | None) -> HttpResponse:
-        parts = urlsplit(check_url(url))
+        parts = urlsplit(_check(method, url))
         host = parts.hostname or ""
+        target = f"{parts.path}?{parts.query}" if parts.query else parts.path
         connection = http.client.HTTPSConnection(host, timeout=timeout_s, context=context)
         # The error is raised after the except block, so it carries no __context__: a low-level
         # exception may quote the request, which holds tokens.
         failure = ""
         try:
-            connection.request(method, parts.path, body=body, headers=dict(headers))
+            connection.request(method, target, body=body, headers=dict(headers))
             response = connection.getresponse()
             data = response.read(MAX_RESPONSE_BYTES + 1)
         except TimeoutError:
@@ -93,15 +94,21 @@ class GoogleHttp:
         headers = {"Content-Type": "application/x-www-form-urlencoded"}
         return self._send("POST", url, headers, body)
 
-    def get_json(self, url: str, access_token: Secret) -> JsonResponse:
+    def get_json(
+        self,
+        url: str,
+        access_token: Secret,
+        query: Sequence[tuple[str, str]] = (),
+    ) -> JsonResponse:
+        """GET `url`, with `query` as its query string. The keys must be allow-listed."""
         headers = {"Authorization": f"Bearer {access_token.reveal()}"}
-        return self._send("GET", url, headers, None)
+        full = f"{url}?{urlencode(list(query))}" if query else url
+        return self._send("GET", full, headers, None)
 
     def _send(
         self, method: str, url: str, headers: Mapping[str, str], body: bytes | None
     ) -> JsonResponse:
-        check_url(url)
-        parts = urlsplit(url)
+        parts = urlsplit(_check(method, url))
         request = {"method": method, "host": parts.hostname, "path": parts.path}
         headers = {**headers, "Accept": "application/json"}
         started = time.perf_counter()
@@ -120,6 +127,11 @@ class GoogleHttp:
         if not isinstance(data, dict):
             raise GoogleApiError(f"{parts.hostname} answered with an unexpected JSON shape")
         return JsonResponse(response.status, data)
+
+
+def _check(method: str, url: str) -> str:
+    """A GET may carry allow-listed query keys. Any other request may carry none."""
+    return check_get_url(url) if method == "GET" else check_url(url)
 
 
 def _decode_json(body: bytes) -> Any:

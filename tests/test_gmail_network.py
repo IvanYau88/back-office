@@ -18,11 +18,23 @@ import pytest
 
 from back_office.config import GmailConfig
 from back_office.gmail import commands
+from back_office.gmail.client import GmailClient
 from back_office.gmail.commands import EXIT_OK, Env
-from back_office.gmail.policy import ALLOWED_HOSTS
+from back_office.gmail.http import GoogleHttp, https_transport
+from back_office.gmail.oauth import AccessToken
+from back_office.gmail.policy import ALLOWED_HOSTS, GMAIL_READONLY_SCOPE
+from back_office.gmail.secret import Secret
 from back_office.logs import MemoryLogger
 from tests.fakes import make_gmail_config
-from tests.gmail_fakes import ACCOUNT, NOW, BrowserTerminal, FakeGoogle, write_client, write_token
+from tests.gmail_fakes import (
+    ACCOUNT,
+    NOW,
+    BrowserTerminal,
+    FakeGoogle,
+    message_resource,
+    write_client,
+    write_token,
+)
 
 LOOPBACK = "127.0.0.1"
 
@@ -135,3 +147,26 @@ def test_the_client_file_cannot_redirect_the_token_request(
     write_token(gmail, issued_at=NOW - timedelta(days=1))
     assert commands.status(gmail, env_for(io.StringIO())) == EXIT_OK
     assert {host for host, *_ in recorder.https} == ALLOWED_HOSTS
+
+
+def test_message_reads_use_the_real_transport_with_only_allowed_hosts_and_get(
+    recorder: Recorder,
+) -> None:
+
+    recorder.google.add_messages(message_resource("m1"))
+    token = AccessToken(Secret("t"), frozenset({GMAIL_READONLY_SCOPE}))
+    gmail = GmailClient(GoogleHttp(https_transport(1.0), lambda *args: None), token)
+    gmail.unread(3)
+    gmail.message("m1")
+
+    assert recorder.https == [
+        (
+            "gmail.googleapis.com",
+            None,
+            "GET",
+            "/gmail/v1/users/me/messages?q=is%3Aunread+in%3Ainbox&maxResults=3",
+        ),
+        ("gmail.googleapis.com", None, "GET", "/gmail/v1/users/me/messages/m1?format=full"),
+    ]
+    assert recorder.sockets == []
+    assert recorder.lookups == []

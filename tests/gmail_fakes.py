@@ -1,5 +1,6 @@
 """Test doubles for Gmail sign-in: a fake Google, a fake browser, and known secret values."""
 
+import base64
 import http.client
 import io
 import json
@@ -13,7 +14,13 @@ from urllib.parse import parse_qs, urlsplit
 
 from back_office.config import GmailConfig
 from back_office.gmail.http import HttpResponse
-from back_office.gmail.policy import GMAIL_READONLY_SCOPE, LABELS_URL, PROFILE_URL, TOKEN_URL
+from back_office.gmail.policy import (
+    GMAIL_READONLY_SCOPE,
+    LABELS_URL,
+    MESSAGES_URL,
+    PROFILE_URL,
+    TOKEN_URL,
+)
 
 # Distinctive values, so a leak anywhere is easy to find.
 CLIENT_ID = "1234-test.apps.googleusercontent.com"
@@ -134,6 +141,53 @@ def labels_ok(labels: list[dict[str, Any]] | None = None) -> tuple[int, dict[str
     return 200, {"labels": LABELS if labels is None else labels}
 
 
+def message_resource(
+    message_id: str,
+    *,
+    subject: str = "Hello",
+    sender: str = "Pat <pat@sender.example>",
+    body: str = "Hello there.",
+    labels: tuple[str, ...] = ("INBOX", "UNREAD"),
+) -> dict[str, Any]:
+    """A `users.messages.get` resource in format `full`, with one text/plain part."""
+    data = base64.urlsafe_b64encode(body.encode()).decode().rstrip("=")
+    return {
+        "id": message_id,
+        "threadId": f"t-{message_id}",
+        "labelIds": list(labels),
+        "snippet": body[:60],
+        "payload": {
+            "mimeType": "multipart/alternative",
+            "headers": [
+                {"name": "From", "value": sender},
+                {"name": "To", "value": EMAIL},
+                {"name": "Subject", "value": subject},
+                {"name": "Date", "value": "Mon, 9 Mar 2026 09:12:00 +0000"},
+                {"name": "X-Secret-Header", "value": "never kept"},
+            ],
+            "parts": [{"mimeType": "text/plain", "body": {"data": data, "size": len(body)}}],
+        },
+    }
+
+
+def unread_ok(*ids: str, more: bool = False) -> tuple[int, dict[str, Any]]:
+    """A `users.messages.list` answer. No ids is Gmail's answer for an empty list: no key."""
+    data: dict[str, Any] = {"resultSizeEstimate": len(ids)}
+    if ids:
+        data["messages"] = [{"id": i, "threadId": f"t-{i}"} for i in ids]
+    if more:
+        data["nextPageToken"] = "page-2"
+    return 200, data
+
+
+def metadata_only(resource: dict[str, Any], names: list[str]) -> dict[str, Any]:
+    """What Gmail returns for format `metadata`: the asked-for headers, and no body."""
+    wanted = {n.lower() for n in names}
+    payload = resource["payload"]
+    headers = [h for h in payload["headers"] if h["name"].lower() in wanted]
+    return {**resource, "payload": {"mimeType": payload["mimeType"], "headers": headers}}
+
+
 @dataclass
 class Request:
     method: str
@@ -157,6 +211,8 @@ class FakeGoogle:
     refresh_reply: Reply = field(default_factory=refresh_ok)
     profile_reply: Reply = field(default_factory=profile_ok)
     labels_reply: Reply = field(default_factory=labels_ok)
+    unread_reply: Reply = field(default_factory=unread_ok)
+    messages: dict[str, Reply] = field(default_factory=dict)  # message id -> full resource
     refresh_by_token: dict[str, Reply] = field(default_factory=dict)
     profile_by_token: dict[str, Reply] = field(default_factory=dict)
     labels_by_token: dict[str, Reply] = field(default_factory=dict)
@@ -180,11 +236,37 @@ class FakeGoogle:
                 return self.code_reply
             if grant == "refresh_token":
                 return self.refresh_by_token.get(form.get("refresh_token", ""), self.refresh_reply)
-        if method == "GET" and url == PROFILE_URL:
-            return self.profile_by_token.get(auth.removeprefix("Bearer "), self.profile_reply)
-        if method == "GET" and url == LABELS_URL:
-            return self.labels_by_token.get(auth.removeprefix("Bearer "), self.labels_reply)
+        if method == "GET":
+            return self._get(url, auth.removeprefix("Bearer "))
         return 404, {"error": "not_found"}
+
+    def _get(self, url: str, bearer: str) -> Reply:
+        path = url.partition("?")[0]
+        if path == PROFILE_URL:
+            return self.profile_by_token.get(bearer, self.profile_reply)
+        if path == LABELS_URL:
+            return self.labels_by_token.get(bearer, self.labels_reply)
+        if path == MESSAGES_URL:
+            return self.unread_reply
+        if path.startswith(MESSAGES_URL + "/"):
+            return self._message(url)
+        return 404, {"error": "not_found"}
+
+    def _message(self, url: str) -> Reply:
+        path, _, query = url.partition("?")
+        reply = self.messages.get(path.removeprefix(MESSAGES_URL + "/"), (404, {"error": "x"}))
+        if isinstance(reply, Exception) or reply[0] != 200:
+            return reply
+        params = parse_qs(query)
+        if params.get("format") == ["metadata"]:
+            return 200, metadata_only(reply[1], params.get("metadataHeaders", []))
+        return reply
+
+    def add_messages(self, *resources: dict[str, Any]) -> FakeGoogle:
+        """Teach the fake these messages: listed as unread in this order, and readable."""
+        self.messages.update({r["id"]: (200, r) for r in resources})
+        self.unread_reply = unread_ok(*(r["id"] for r in resources))
+        return self
 
 
 def two_accounts(google: FakeGoogle) -> FakeGoogle:

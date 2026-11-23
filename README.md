@@ -580,6 +580,45 @@ How to read the report:
 To add a case, add a `[[case]]` table to the suite file; loading checks it, for example that required facts appear in the source text.
 Keep every sample fictional, with addresses on the reserved `.example` domain.
 
+## Email triage skeleton
+
+This is the part of morning triage that needs no model, built for review before any real model or real mail is wired in.
+Nothing here is run by a command yet, and nothing registers the tools in `build_registry`.
+Everything is tested with the fake Google and fake backends.
+
+Two read-only Gmail tools for subagents live in `tools/gmail_tools.py`:
+
+- `gmail_list_unread` lists unread inbox messages for an account label: id, date, sender, and subject.
+  A message whose headers cannot be read is listed by id with the error class name, and the rest are still listed; a sign-in problem fails the whole call.
+- `gmail_read_message` reads one message: the kept headers and the plain text body, cut at 20,000 characters.
+
+They go through `GmailClient` (`unread` and `message`), so they have the one `gmail.readonly` scope and send only GET requests.
+Reading does not mark mail as read.
+Their output is untrusted data, delimited like any tool result.
+Query strings are allowed only on GET, only with the keys in `ALLOWED_QUERY_KEYS` in `gmail/policy.py`, and message ids must be plain id characters.
+
+The workflow is `triage/workflow.py`, a state machine in code:
+
+```
+FETCH --> CLASSIFY --> SUMMARIZE --> PROPOSE --> DONE
+any state --sign-in problem or failed write--> FAILED
+```
+
+- FETCH lists unread mail, up to `max_messages` (at most `MAX_UNREAD` in `gmail/client.py`), and reads each message.
+  A message that cannot be read is reported with its error class name and skipped.
+- CLASSIFY calls `decide()` once per message, with the eval's category labels (`LABELS` in `evals/cases.py`) plus `other`.
+  The mail is `Content` built by `gmail/content.py`, so its source is the account and the API's label ids.
+- SUMMARIZE runs only for `needs-action`, `suspicious`, `other`, and for a message no backend could sort.
+  A `Summarizer` (a seam; no real one exists yet) must return quotes that appear verbatim in the message.
+  If it fails or its quotes do not check out, a summary written by code (sender and subject, with the Subject header as evidence) stands in.
+- PROPOSE writes one `needs_you` task per such message, so it shows in "Needs you".
+  Its `result.md` holds the summary, the category, the proposed action in words, and the evidence quotes.
+  Allow and Deny only record the captain's choice.
+
+Nothing in this step sends, deletes, labels, or drafts.
+A proposal is a record.
+Known gaps for review: a rerun proposes the same unread mail again, because there is no record of what was proposed before.
+
 ## Run the tests
 
 ```
@@ -632,6 +671,8 @@ src/back_office/
   gmail/client.py           the read-only Gmail client and the account check
   gmail/content.py          the only code that gives decide() content a mail source
   gmail/commands.py         gmail-login, gmail-status, and gmail-labels
+  tools/gmail_tools.py      the read-only list-unread and read-message tools
+  triage/                   the triage state machine, summary checks, and proposal records
   evals/                    model evals: cases, graders, stats, runner, report
 docs/                       admin page screenshots
 tests/                      offline unit and browser tests
@@ -644,4 +685,4 @@ docs/evals/                 committed eval reports and their results files
 
 ## Later stages
 
-These are not built yet: morning email triage, a working chat with the lead (the admin page has the chat shell), the lead with dispatch and parallel subagents, the watcher and watchdog, the project status workflow, and scheduling.
+These are not built yet: morning email triage with a real model and real mail (only the skeleton exists), a working chat with the lead (the admin page has the chat shell), the lead with dispatch and parallel subagents, the watcher and watchdog, the project status workflow, and scheduling.

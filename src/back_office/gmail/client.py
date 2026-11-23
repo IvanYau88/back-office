@@ -1,6 +1,7 @@
 """A read-only Gmail API client. It exists only with a gmail.readonly access token."""
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import TypeGuard
@@ -9,12 +10,20 @@ from back_office.decide.source import check_folder
 from back_office.gmail.errors import (
     AccountMismatchError,
     GoogleApiError,
+    NetworkPolicyError,
     SignInRequiredError,
     TokenRevokedError,
 )
 from back_office.gmail.http import GoogleHttp, JsonResponse
 from back_office.gmail.oauth import AccessToken, refresh_access_token
-from back_office.gmail.policy import LABELS_URL, PROFILE_URL, require_readonly_scope
+from back_office.gmail.policy import (
+    LABELS_URL,
+    MESSAGES_URL,
+    PROFILE_URL,
+    check_message_id,
+    message_url,
+    require_readonly_scope,
+)
 from back_office.gmail.storage import ClientInfo, StoredToken
 
 _EMAIL = re.compile(r"[^@\s]{1,64}@[^@\s]{1,255}")
@@ -38,6 +47,29 @@ class Label:
     id: str
     name: str
     type: LabelType
+
+
+UNREAD_QUERY = "is:unread in:inbox"
+"""The one search `unread` runs. It is fixed text: no caller and no mail can change it."""
+MAX_UNREAD = 50
+HEADERS_ONLY = ("From", "To", "Subject", "Date")
+
+
+@dataclass(frozen=True)
+class MessageRef:
+    """A message id and its thread id, as `users.messages.list` returns them."""
+
+    id: str
+    thread_id: str
+
+
+@dataclass(frozen=True)
+class UnreadPage:
+    """Up to the requested number of unread messages, newest first. `more` is true when Gmail
+    said there are further unread messages that were not returned."""
+
+    messages: tuple[MessageRef, ...]
+    more: bool
 
 
 class GmailClient:
@@ -77,8 +109,37 @@ class GmailClient:
             raise GoogleApiError("Gmail's label list response had no list of labels.")
         return tuple(_label(item) for item in raw)
 
-    def _get(self, url: str) -> dict[str, object]:
-        response = self._http.get_json(url, self._token.value)
+    def unread(self, limit: int = 25) -> UnreadPage:
+        """`users.messages.list` for unread mail in the inbox: ids only, no message text.
+
+        It changes nothing, so the messages stay unread. At most `limit` (1 to 50) come back.
+        """
+        if type(limit) is not int or not 1 <= limit <= MAX_UNREAD:
+            raise ValueError(f"limit must be a whole number from 1 to {MAX_UNREAD}")
+        data = self._get(MESSAGES_URL, [("q", UNREAD_QUERY), ("maxResults", str(limit))])
+        raw = data.get("messages", [])
+        if not isinstance(raw, list):
+            raise GoogleApiError("Gmail's message list response had no list of messages.")
+        refs = tuple(_ref(item) for item in raw[:limit])
+        return UnreadPage(refs, more=len(raw) > limit or bool(data.get("nextPageToken")))
+
+    def message(self, message_id: str, *, headers_only: bool = False) -> dict[str, object]:
+        """`users.messages.get`: one message resource, format `full`, or `metadata` with only
+        the headers in HEADERS_ONLY. It changes nothing: a read does not mark mail as read.
+
+        The resource is returned as Gmail sent it. Build `Content` from it only with
+        `back_office.gmail.content`, which is what binds the mail's source.
+        """
+        query = [("format", "metadata" if headers_only else "full")]
+        if headers_only:
+            query += [("metadataHeaders", name) for name in HEADERS_ONLY]
+        data = self._get(message_url(message_id), query)
+        if data.get("id") != message_id:
+            raise GoogleApiError("Gmail returned a different message than the one asked for.")
+        return data
+
+    def _get(self, url: str, query: Sequence[tuple[str, str]] = ()) -> dict[str, object]:
+        response = self._http.get_json(url, self._token.value, query)
         if response.status == 401:
             raise TokenRevokedError("Gmail rejected the access token.")
         if not response.ok:
@@ -125,6 +186,19 @@ def _label(item: object) -> Label:
     if not isinstance(kind, str) or kind not in set(LabelType):
         raise GoogleApiError("Gmail returned a label that is neither system nor user.")
     return Label(label_id, name, LabelType(kind))
+
+
+def _ref(item: object) -> MessageRef:
+    if not isinstance(item, dict):
+        raise GoogleApiError("Gmail returned a message reference that is not an object.")
+    try:
+        message_id = check_message_id(item.get("id"))
+    except NetworkPolicyError:
+        raise GoogleApiError("Gmail returned a message id that is not plain text.") from None
+    thread_id = item.get("threadId")
+    if not isinstance(thread_id, str):
+        raise GoogleApiError("Gmail returned a message with no thread id.")
+    return MessageRef(message_id, thread_id)
 
 
 def same_address(a: str, b: str) -> bool:
