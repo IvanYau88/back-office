@@ -492,7 +492,7 @@ The stored choice is `approve` for Allow and `reject` for Deny.
 `data/` is gitignored.
 The file is only ever opened for appending, and the code has no way to edit or delete a line.
 A second decision on the same task is refused with a message.
-The request id is read from the step log records, so the page keeps working when a request id and a task id are no longer the same.
+The request id is read from the step log records, never derived from the task id, because the two are separate (see [Where output goes](#where-output-goes)).
 
 State-changing requests accept only POST from the page's own origin.
 The server checks the Host and Origin headers, so another site open in your browser cannot record a decision.
