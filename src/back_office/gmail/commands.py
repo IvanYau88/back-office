@@ -14,7 +14,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, TextIO
 
 from back_office.config import GmailAppMode, GmailConfig
-from back_office.gmail.client import GmailClient, Label, LabelType, connect, same_address
+from back_office.gmail.client import Label, LabelType, connect, read_profile, same_address
 from back_office.gmail.errors import (
     LOGIN_COMMAND,
     GmailAuthError,
@@ -87,8 +87,7 @@ def login(config: GmailConfig, account: str, env: Env) -> int:
             code = receiver.wait_for_code(state, env.login_timeout_s)
             grant = exchange_code(http, client, code, pkce, receiver.redirect_uri)
         # Verify which mailbox the token opens before anything is saved.
-        gmail = GmailClient(http, AccessToken(grant.access_token, grant.scopes))
-        email = gmail.profile().email
+        email = read_profile(http, AccessToken(grant.access_token, grant.scopes)).email
         if previous and not same_address(email, previous):
             raise LoginError(
                 f"You signed in as {email}, but account '{account}' is {previous}. "

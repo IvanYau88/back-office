@@ -8,6 +8,7 @@ from back_office.decide.source import Content, MailSource, Source
 from back_office.decide.switch import CloudGate, CloudPermit, SourcePolicy, redeem_permit
 from back_office.gmail.content import message_content
 from back_office.logs import MemoryLogger
+from tests.gmail_fakes import fetched
 
 OPTIONS = ("urgent", "later", "ignore")
 CONTEXT = "CONTEXT-CANARY: the contract is attached"
@@ -20,9 +21,10 @@ UNSCRIPTED_CALLS: list[str] = []
 
 
 def mail(account: str, *labels: str, text: str = CONTEXT) -> Content:
-    """Mail content built the only way it can be: by the Gmail builder, from an API resource."""
+    """Mail content built the only way it can be: by the Gmail builder, from a message a
+    client opened on `account` fetched."""
     resource = {"id": "m1", "labelIds": list(labels), "snippet": text}
-    return message_content(account, resource)
+    return message_content(fetched(account, resource))
 
 
 def forced(source: object, text: str = CONTEXT) -> Content:

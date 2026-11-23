@@ -321,8 +321,10 @@ Nothing calls `decide()` yet.
 
 `content` is a `Content` carrier: the text to judge, bound to where it came from (`src/back_office/decide/source.py`).
 `Content(text)` has no source, so it is always decided on this machine.
-Mail gets its source only from the Gmail builder (`src/back_office/gmail/content.py`), which turns a Gmail API message or thread resource into `Content`.
-The source is the account label the mail was fetched with and the `labelIds` the API returned, never anything in the headers or body text.
+Mail gets its source only from the Gmail builder (`src/back_office/gmail/content.py`), which turns a fetched message, or a thread's fetched messages, into `Content`.
+The source is the account of the mailbox the mail was fetched from and the `labelIds` the API returned, never anything in the headers or body text.
+The builder takes no account label: it takes a `FetchedMessage`, which only `GmailClient.message` makes, and a `GmailClient` carries the account that `connect()` proved by checking the mailbox's address.
+So a caller can never pair one mailbox's mail with another account's label.
 Headers and body go into the text to judge, and only there.
 
 ### Threshold and escalation
@@ -603,6 +605,7 @@ Two read-only Gmail tools for subagents live in `tools/gmail_tools.py`:
 - `gmail_read_message` reads one message: the kept headers and the plain text body, cut at 20,000 characters.
 
 They go through `GmailClient` (`unread` and `message`), so they have the one `gmail.readonly` scope and send only GET requests.
+The account they report and source mail as is the client's own, proven by `connect()`; a client for any other mailbox than the one asked for is refused before anything is read.
 Reading does not mark mail as read.
 Their output is untrusted data, delimited like any tool result.
 Query strings are allowed only on GET, only with the keys in `ALLOWED_QUERY_KEYS` in `gmail/policy.py`, and message ids must be plain id characters.
@@ -615,11 +618,14 @@ any state --sign-in problem or failed write--> FAILED
 ```
 
 - FETCH lists unread mail, up to `max_messages` (at most `MAX_UNREAD` in `gmail/client.py`), and reads each message.
+  `run_triage(gmail, setup)` takes no account label: the account is `gmail.account`, bound when `connect()` opened the mailbox.
   A message that cannot be read is reported with its error class name and skipped.
 - CLASSIFY calls `decide()` once per message, with the eval's category labels (`LABELS` in `evals/cases.py`) plus `other`.
   The mail is `Content` built by `gmail/content.py`, so its source is the account and the API's label ids.
 - SUMMARIZE runs only for `needs-action`, `suspicious`, `other`, and for a message no backend could sort.
-  A `Summarizer` (a seam; no real one exists yet) must return quotes that appear verbatim in the message.
+  The summarizer reads the whole message, so `TriageSetup` accepts only a `LocalSummarizer` (`src/back_office/summarizer.py`), which takes exactly an `OllamaAdapter`.
+  Every `ModelConfig` refuses a `base_url` that is not a loopback address, and no production code gives the adapter another transport, so the mail stays on this machine.
+  Its answer must have quotes that appear verbatim in the message.
   If it fails or its quotes do not check out, a summary written by code (sender and subject, with the Subject header as evidence) stands in.
 - PROPOSE writes one `needs_you` task per such message, so it shows in "Needs you".
   Its `result.md` holds the summary, the category, the proposed action in words, and the evidence quotes.

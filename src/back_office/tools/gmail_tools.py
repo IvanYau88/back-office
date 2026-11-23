@@ -9,7 +9,10 @@ sent the mail, and nothing here follows any instruction found in them.
 
 The tools do not open mailboxes themselves. They are given `open_account`, a function from an
 account label to a `GmailClient`, so which accounts exist and how they sign in stays with the
-caller. Nothing registers these tools in `runner.build_registry` yet: no real mail is wired in.
+caller. The account a tool reports and sources mail as is the one the client proved when
+`connect` opened it, never the label the model asked for: a client that opened any other
+mailbox than the one asked for is refused before anything is read. Nothing registers these
+tools in `runner.build_registry` yet: no real mail is wired in.
 """
 
 from collections.abc import Callable
@@ -81,15 +84,17 @@ def make_gmail_list_unread(open_account: OpenAccount) -> Tool:
         account = arguments["account"]
         limit = int(arguments.get("limit", DEFAULT_LIST))
         try:
-            gmail = open_account(account)
+            gmail = _open(open_account, account)
             page = gmail.unread(limit)
             lines = [_summary_line(gmail, ref.id) for ref in page.messages]
         except GmailAuthError as exc:
             raise _unavailable(exc) from None
-        header = f"{len(lines)} unread message(s) in the inbox of '{account}', newest first:"
+        header = f"{len(lines)} unread message(s) in the inbox of '{gmail.account}', newest first:"
         if page.more:
             header += " (more unread messages exist that are not listed)"
-        return ToolOutput(content="\n".join([header, *lines]), source=f"gmail:{account}:unread")
+        return ToolOutput(
+            content="\n".join([header, *lines]), source=f"gmail:{gmail.account}:unread"
+        )
 
     return Tool(LIST_NAME, LIST_DESCRIPTION, LIST_PARAMETERS, read_only=True, function=run)
 
@@ -98,17 +103,37 @@ def make_gmail_read_message(open_account: OpenAccount) -> Tool:
     def run(arguments: dict[str, Any]) -> ToolOutput:
         account, message_id = arguments["account"], arguments["message_id"]
         try:
-            resource = open_account(account).message(message_id)
-            text = message_content(account, resource).text
+            gmail = _open(open_account, account)
+            text = message_content(gmail.message(message_id)).text
         except GmailAuthError as exc:
             raise _unavailable(exc) from None
         return ToolOutput(
             content=text[:MAX_MESSAGE_CHARS],
-            source=f"gmail:{account}:{message_id}",
+            source=f"gmail:{gmail.account}:{message_id}",
             truncated=len(text) > MAX_MESSAGE_CHARS,
         )
 
     return Tool(READ_NAME, READ_DESCRIPTION, READ_PARAMETERS, read_only=True, function=run)
+
+
+def _open(open_account: OpenAccount, account: str) -> GmailClient:
+    """The client for `account`, checked: it must be a `GmailClient` that opened exactly that
+    account's mailbox, so mail is never read from, or labelled as, another account."""
+    gmail = open_account(account)
+    if type(gmail) is not GmailClient:
+        raise ToolError(
+            "gmail_unavailable",
+            "The mailbox could not be opened.",
+            "Gmail could not be read. Report that, and do not retry with other arguments.",
+        )
+    if gmail.account != account:
+        raise ToolError(
+            "gmail_account_mismatch",
+            f"Asked for account '{account}', but the mailbox opened is not that account. "
+            "Nothing was read.",
+            "Report that the account could not be opened, and do not retry with other arguments.",
+        )
+    return gmail
 
 
 def _summary_line(gmail: GmailClient, message_id: str) -> str:

@@ -26,6 +26,11 @@ class ModelConfig:
     connect_timeout_s: float
     request_timeout_s: float
 
+    def __post_init__(self) -> None:
+        # Checked on every ModelConfig, however it is made, because `OllamaAdapter` sends
+        # whole prompts, mail included, to this URL.
+        check_loopback_url(self.base_url)
+
 
 @dataclass(frozen=True)
 class Limits:
@@ -138,7 +143,7 @@ def parse_config(raw: dict[str, Any], *, base_dir: Path) -> AppConfig:
         decision=_decision(raw),
         model=ModelConfig(
             name=_str(model, "name", "model"),
-            base_url=_loopback_url(_str(model, "base_url", "model")),
+            base_url=check_loopback_url(_str(model, "base_url", "model")),
             num_ctx=_pos_int(model, "num_ctx", "model"),
             temperature=_float(model, "temperature", "model", minimum=0.0),
             think=_bool(model, "think", "model"),
@@ -324,8 +329,10 @@ def _path(section: dict[str, Any], key: str, where: str, base_dir: Path) -> Path
     return path if path.is_absolute() else (base_dir / path).resolve()
 
 
-def _loopback_url(url: str) -> str:
+def check_loopback_url(url: object) -> str:
     """Nothing leaves this machine, so the model endpoint must be a loopback address."""
+    if not isinstance(url, str):
+        raise ConfigError(f"[model] base_url must be an http loopback URL, got {url!r}")
     try:
         parts = urlsplit(url)
         _ = parts.port
