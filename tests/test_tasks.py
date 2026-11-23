@@ -15,6 +15,7 @@ from back_office.tasks import (
     ToolAccess,
     count_words,
     make_title,
+    new_request_id,
     new_task_id,
     parse_result,
     read_stored_brief,
@@ -61,6 +62,27 @@ def test_create_writes_running_meta(tmp_path: Path) -> None:
     assert meta["created_at"]
     assert meta["finished_at"] is None
     assert not record.result_path.exists()
+
+
+def test_request_ids_are_generated_and_never_the_task_id(tmp_path: Path) -> None:
+    assert new_request_id() != new_request_id()
+    store = TaskStore(tmp_path / "state")
+    record = store.create(model="m")
+    assert record.request_id
+    assert record.request_id != record.id
+    assert json.loads(record.meta_path.read_text())["request_id"] == record.request_id
+
+
+def test_two_tasks_can_share_one_request_id(tmp_path: Path) -> None:
+    store = TaskStore(tmp_path / "state")
+    request_id = new_request_id()
+    first = store.create(model="m", request_id=request_id)
+    second = store.create(model="m", request_id=request_id)
+    assert first.id != second.id
+    assert first.request_id == second.request_id == request_id
+    metas = [json.loads(r.meta_path.read_text()) for r in (first, second)]
+    assert {m["request_id"] for m in metas} == {request_id}
+    assert len({m["id"] for m in metas}) == 2
 
 
 def test_two_tasks_get_two_folders(tmp_path: Path) -> None:

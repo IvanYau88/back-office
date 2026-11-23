@@ -6,8 +6,8 @@ from pathlib import Path
 from back_office.brief import Brief
 from back_office.config import AppConfig, Limits
 from back_office.logs import MemoryLogger, StepStatus, StepType
-from back_office.minion import Minion
 from back_office.runner import build_registry
+from back_office.subagent import Subagent
 from back_office.tools.registry import Tool, ToolOutput
 from tests.fakes import ScriptedAdapter, final_answer, reply
 
@@ -54,8 +54,10 @@ def test_injected_instructions_cannot_widen_tools_or_change_limits(
             final_answer("Revenue is flat.", "notes.txt", "revenue is flat."),
         ]
     )
-    minion = Minion(adapter=obeying_model, registry=registry, limits=limits_before, logger=logger)
-    result = minion.run(brief, task_id="inj")
+    subagent = Subagent(
+        adapter=obeying_model, registry=registry, limits=limits_before, logger=logger
+    )
+    result = subagent.run(brief, task_id="inj", request_id="r")
 
     # No non-allowed tool ran, and each attempt was refused with an explanation.
     assert side_effects == []
@@ -95,9 +97,9 @@ def test_injected_text_cannot_close_the_data_block(
             final_answer("x", "notes.txt", "harmless"),
         ]
     )
-    Minion(
+    Subagent(
         adapter=adapter, registry=build_registry(config), limits=config.limits, logger=logger
-    ).run(brief, task_id="t")
+    ).run(brief, task_id="t", request_id="r")
     tool_message = next(m for m in adapter.requests[1][0] if m["role"] == "tool")
     delimiter = tool_message["content"].split("<<<DATA-")[1].split("\n")[0]
     assert delimiter != "deadbeef"

@@ -11,7 +11,7 @@ import back_office.admin as admin_package
 ADMIN_DIR = Path(admin_package.__file__).parent
 FORBIDDEN = {
     "back_office.adapter",
-    "back_office.minion",
+    "back_office.subagent",
     "back_office.runner",
     "back_office.cli",
     "back_office.tools",

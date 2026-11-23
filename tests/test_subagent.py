@@ -8,12 +8,12 @@ from back_office.adapter import AdapterError, ContextOverflowError, MalformedRes
 from back_office.brief import Brief
 from back_office.config import Limits
 from back_office.logs import MemoryLogger, StepStatus, StepType
-from back_office.minion import (
+from back_office.subagent import (
     FailureReason,
     FenceUse,
-    Minion,
-    MinionResult,
     State,
+    Subagent,
+    SubagentResult,
     check_fence,
 )
 from back_office.tools.registry import Tool, ToolOutput, ToolRegistry
@@ -29,10 +29,10 @@ def run(
     logger: MemoryLogger,
     replies: list[Any],
     limits: Limits = DEFAULT_LIMITS,
-) -> tuple[MinionResult, ScriptedAdapter]:
+) -> tuple[SubagentResult, ScriptedAdapter]:
     adapter = ScriptedAdapter(replies)
-    minion = Minion(adapter=adapter, registry=registry, limits=limits, logger=logger)
-    return minion.run(brief, task_id="t1"), adapter
+    subagent = Subagent(adapter=adapter, registry=registry, limits=limits, logger=logger)
+    return subagent.run(brief, task_id="t1", request_id="r1"), adapter
 
 
 def tool_replies(adapter: ScriptedAdapter, request: int) -> list[dict[str, Any]]:
@@ -64,10 +64,21 @@ def test_runs_in_a_fresh_small_context(
 
 def test_each_run_starts_fresh(brief: Brief, registry: ToolRegistry, logger: MemoryLogger) -> None:
     adapter = ScriptedAdapter([reply(calls=[READ]), GOOD_FINAL, reply(calls=[READ]), GOOD_FINAL])
-    minion = Minion(adapter=adapter, registry=registry, limits=DEFAULT_LIMITS, logger=logger)
-    minion.run(brief, task_id="one")
-    minion.run(brief, task_id="two")
+    subagent = Subagent(adapter=adapter, registry=registry, limits=DEFAULT_LIMITS, logger=logger)
+    subagent.run(brief, task_id="one", request_id="r")
+    subagent.run(brief, task_id="two", request_id="r")
     assert [m["role"] for m in adapter.requests[2][0]] == ["system", "user"]
+
+
+def test_one_request_can_own_two_subagent_tasks(
+    brief: Brief, registry: ToolRegistry, logger: MemoryLogger
+) -> None:
+    adapter = ScriptedAdapter([reply(calls=[READ]), GOOD_FINAL, reply(calls=[READ]), GOOD_FINAL])
+    subagent = Subagent(adapter=adapter, registry=registry, limits=DEFAULT_LIMITS, logger=logger)
+    subagent.run(brief, task_id="one", request_id="req-shared")
+    subagent.run(brief, task_id="two", request_id="req-shared")
+    assert {r.request_id for r in logger.records} == {"req-shared"}
+    assert {r.task_id for r in logger.records} == {"one", "two"}
 
 
 def test_tool_output_is_delimited_data(
@@ -561,8 +572,9 @@ def test_every_step_is_logged_with_the_required_fields(
         StepType.TERMINAL,
     ]
     for record in logger.records:
-        assert record.request_id == "t1"
-        assert record.agent == "minion"
+        assert record.task_id == "t1"
+        assert record.request_id == "r1"
+        assert record.agent == "subagent"
         assert record.model == "fake-model"
         assert record.timestamp
         assert record.duration_ms >= 0

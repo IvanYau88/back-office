@@ -17,7 +17,7 @@ from back_office.evals.suites import (
     prepare,
     run_attempt,
 )
-from back_office.minion import unfence
+from back_office.subagent import unfence
 from tests.fakes import ScriptedAdapter, reply
 
 TOOL_SUITE = parse_suite(

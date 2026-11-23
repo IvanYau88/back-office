@@ -7,8 +7,8 @@ from back_office.brief import Brief, BriefError, load_brief, parse_brief
 from back_office.cli import EXIT_OK, EXIT_TASK_FAILED, EXIT_USAGE, main
 from back_office.config import AppConfig
 from back_office.logs import JsonlLogger, LogRecord
-from back_office.minion import State
 from back_office.runner import run_brief
+from back_office.subagent import State
 from back_office.tasks import count_words, read_summary
 from back_office.tools.registry import ToolRegistrationError
 from tests.fakes import ScriptedAdapter, final_answer, reply
@@ -43,6 +43,32 @@ def test_run_brief_writes_the_task_record_and_logs(config: AppConfig, brief: Bri
 
 
 @pytest.mark.usefixtures("docs")
+def test_run_brief_gives_each_request_its_own_id_apart_from_the_task_id(
+    config: AppConfig, brief: Brief
+) -> None:
+    record, _ = run_brief(brief, config, adapter=good_adapter())
+    assert record.request_id
+    assert record.request_id != record.id
+    records = [LogRecord.from_json(line) for line in config.paths.log_path.read_text().splitlines()]
+    assert {(r.request_id, r.task_id) for r in records} == {(record.request_id, record.id)}
+
+
+@pytest.mark.usefixtures("docs")
+def test_one_request_owning_two_subagent_tasks_has_one_request_id_and_two_task_ids(
+    config: AppConfig, brief: Brief
+) -> None:
+    first, _ = run_brief(brief, config, adapter=good_adapter(), request_id="req-shared")
+    second, _ = run_brief(brief, config, adapter=good_adapter(), request_id="req-shared")
+    assert first.id != second.id
+    lines = config.paths.log_path.read_text().splitlines()
+    records = [LogRecord.from_json(line) for line in lines]
+    assert {r.request_id for r in records} == {"req-shared"}
+    assert {r.task_id for r in records} == {first.id, second.id}
+    for task in (first, second):
+        assert json.loads(task.meta_path.read_text())["request_id"] == "req-shared"
+
+
+@pytest.mark.usefixtures("docs")
 def test_run_brief_stores_the_brief_and_its_tools_when_the_task_is_created(
     config: AppConfig, brief: Brief
 ) -> None:
@@ -50,7 +76,7 @@ def test_run_brief_stores_the_brief_and_its_tools_when_the_task_is_created(
 
     class Peeking(ScriptedAdapter):
         def chat(self, messages, tools):  # type: ignore[no-untyped-def]
-            if not seen:  # the record as it is while the minion runs
+            if not seen:  # the record as it is while the subagent runs
                 (task_dir,) = config.paths.state_dir.iterdir()
                 seen.append(json.loads((task_dir / "meta.json").read_text()))
             return super().chat(messages, tools)

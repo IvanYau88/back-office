@@ -1,10 +1,10 @@
-"""Wiring: run one minion on one brief and record the task."""
+"""Wiring: run one subagent on one brief and record the task."""
 
 from back_office.adapter import ModelAdapter, OllamaAdapter
 from back_office.brief import Brief
 from back_office.config import AppConfig
 from back_office.logs import JsonlLogger, StepLogger
-from back_office.minion import Minion, MinionResult, State
+from back_office.subagent import State, Subagent, SubagentResult
 from back_office.tasks import (
     BriefAuthor,
     TaskRecord,
@@ -28,8 +28,13 @@ def run_brief(
     adapter: ModelAdapter | None = None,
     registry: ToolRegistry | None = None,
     logger: StepLogger | None = None,
-) -> tuple[TaskRecord, MinionResult]:
-    """Run a minion on `brief`. Every dependency can be replaced, which is how tests run offline."""
+    request_id: str | None = None,
+) -> tuple[TaskRecord, SubagentResult]:
+    """Run a subagent on `brief`. Every dependency can be replaced, which is how tests run offline.
+
+    `request_id` joins this task to a request that already owns other tasks; without it the
+    task starts a new request with its own generated id.
+    """
     adapter = adapter or OllamaAdapter(config.model)
     registry = registry or build_registry(config)
     logger = logger or JsonlLogger(config.paths.log_path)
@@ -49,17 +54,18 @@ def run_brief(
         brief=brief,
         brief_by=BriefAuthor.CAPTAIN,
         tools=tools,
+        request_id=request_id,
     )
-    minion = Minion(adapter=adapter, registry=registry, limits=config.limits, logger=logger)
+    subagent = Subagent(adapter=adapter, registry=registry, limits=config.limits, logger=logger)
     try:
-        result = minion.run(brief, task_id=record.id)
+        result = subagent.run(brief, task_id=record.id, request_id=record.request_id)
     except BaseException as exc:
         store.finish(
             record,
             status=TaskStatus.FAILED,
             result_md=render_result(
                 f"Task failed (internal_error): {type(exc).__name__}",
-                f"The minion crashed: {exc!r}",
+                f"The subagent crashed: {exc!r}",
                 [],
             ),
             terminal_state=State.FAILED,

@@ -53,7 +53,7 @@ from back_office.evals.graders import (
 )
 
 # The subagent loop still lives in the stage 1 module; a later change renames it.
-from back_office.minion import (
+from back_office.subagent import (
     FINAL_ANSWER_SCHEMA,
     Problem,
     assistant_message,

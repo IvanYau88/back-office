@@ -30,7 +30,7 @@ DEFAULT_CONFIG = Path("back-office.toml")
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="back-office", description="Back office agent system.")
     commands = parser.add_subparsers(dest="command", required=True)
-    run = commands.add_parser("run", help="run one minion on a brief file")
+    run = commands.add_parser("run", help="run one subagent on a brief file")
     run.add_argument("brief", type=Path, help="path to a brief TOML file")
     evals = commands.add_parser("eval", help="run model evals and render the report")
     eval_commands = evals.add_subparsers(dest="eval_command", required=True)

@@ -48,6 +48,11 @@ def new_task_id() -> str:
     return f"{stamp}-{secrets.token_hex(4)}"
 
 
+def new_request_id() -> str:
+    """One per request, never the task id: a request may own several subagent tasks."""
+    return f"req-{secrets.token_hex(8)}"
+
+
 def render_result(summary: str, details: str, evidence: list[tuple[str, str]]) -> str:
     """Build result.md. The summary comes first and is capped in code."""
     summary = one_line(summary)
@@ -203,6 +208,7 @@ def _all_strings(value: Any) -> TypeGuard[list[str]]:
 class TaskRecord:
     id: str
     directory: Path
+    request_id: str = ""
 
     @property
     def meta_path(self) -> Path:
@@ -220,17 +226,20 @@ class TaskStore:
     def create(
         self,
         model: str,
-        agent: str = "minion",
+        agent: str = "subagent",
         title: str = "",
         *,
         brief: Brief | None = None,
         brief_by: BriefAuthor = BriefAuthor.CAPTAIN,
         tools: Sequence[ToolAccess] = (),
+        request_id: str | None = None,
     ) -> TaskRecord:
         """Claim a task folder and write its running `meta.json`.
 
         With a brief, the record keeps it in full, who wrote it, and the tools it allowed with
         their read-only flags, so the admin page can show them without importing the registry.
+        `request_id` names the request this task belongs to; several tasks may share one.
+        Without it the task gets a request id of its own, never its task id.
         """
         stored = brief_fields(brief, brief_by, tools) if brief is not None else {}
         while True:
@@ -241,12 +250,14 @@ class TaskStore:
             except FileExistsError:
                 continue
             break
-        record = TaskRecord(task_id, directory)
+        request_id = request_id or new_request_id()
+        record = TaskRecord(task_id, directory, request_id)
         now = now_iso()
         self._write_meta(
             record,
             {
                 "id": task_id,
+                "request_id": request_id,
                 "agent": agent,
                 "title": make_title(title),
                 "status": TaskStatus.RUNNING,

@@ -5,10 +5,10 @@ It is built in stages, with a stop for review after each stage.
 
 ## Stage 1: one worker loop, one read-only tool, structured logs
 
-This stage delivers a single worker, called a minion, that does one bounded job and reports back.
+This stage delivers a single worker, called a subagent, that does one bounded job and reports back.
 The lead agent comes in a later stage.
 
-A minion:
+A subagent:
 
 - Runs in a fresh, small context with 1 to 3 tools.
 - Takes a brief: a goal, relevant ids, allowed tools, and what a finished result looks like.
@@ -87,7 +87,7 @@ Swapping a model is a change to the `[model]` section only.
 Copy `.env.example` to `.env` when a later stage needs secrets.
 Nothing in stage 1 reads `.env` yet.
 
-## Run the one-minion demo
+## Run the one-subagent demo
 
 ```
 uv run back-office run examples/brief.toml
@@ -610,9 +610,9 @@ pyproject.toml, uv.lock     pinned dependencies and tool settings
 src/back_office/
   config.py                 load and validate the config
   adapter.py                the only code that talks to Ollama
-  brief.py                  the brief a minion is given
-  minion.py                 the state machine
-  runner.py                 wires config, tools, a minion, and the task record
+  brief.py                  the brief a subagent is given
+  subagent.py                 the state machine
+  runner.py                 wires config, tools, a subagent, and the task record
   tasks.py                  state/<id>/ records and the 100 word cap
   logs.py                   the one definition of a log record
   decide/                   decide(): option checks, threshold, escalation, the per-source switch
