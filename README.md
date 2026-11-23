@@ -118,7 +118,8 @@ It rejects path traversal, symlink escapes, absolute paths, binary files, and fi
 
 Each task gets a unique id and its own folder:
 
-- `state/<id>/meta.json` holds the task title, status, model, and timestamps.
+- `state/<id>/meta.json` holds the task title, status, model, timestamps, and the `request_id` of the request the task belongs to.
+  Every request gets its own request id, separate from the task id, and one request can own several subagent tasks that share it.
   New tasks use a shortened, single-line version of the brief's goal as the title.
   It also keeps the whole brief, who wrote it (`captain` for `back-office run`, `lead` later), and each tool the brief allowed with its read-only flag, all written when the task is created.
 - `state/<id>/result.md` starts with the summary, then details, then evidence.
@@ -611,7 +612,7 @@ src/back_office/
   config.py                 load and validate the config
   adapter.py                the only code that talks to Ollama
   brief.py                  the brief a subagent is given
-  subagent.py                 the state machine
+  subagent.py               the state machine
   runner.py                 wires config, tools, a subagent, and the task record
   tasks.py                  state/<id>/ records and the 100 word cap
   logs.py                   the one definition of a log record

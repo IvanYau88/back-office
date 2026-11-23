@@ -208,7 +208,7 @@ def _all_strings(value: Any) -> TypeGuard[list[str]]:
 class TaskRecord:
     id: str
     directory: Path
-    request_id: str = ""
+    request_id: str
 
     @property
     def meta_path(self) -> Path:
