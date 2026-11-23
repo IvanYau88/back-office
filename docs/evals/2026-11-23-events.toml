@@ -1,0 +1,18 @@
+# Disturbances while the 2026-11-23 fenced eval run was going, for `back-office eval report --events`.
+# Times are the machine's local time, CST (UTC-6), written with that offset.
+#
+# overlap: another task's validation used the same Ollama. qwen3:14b was loaded at 15:24 and 15:25.
+#   The window ended when the Linux side of the machine restarted. It fell in the qwen3-vl:8b part.
+# restart: the run made no progress between the last result line (15:26:46) and the restart at about 16:04.
+
+[[event]]
+kind = "overlap"
+label = "another task's validation used the same Ollama and GPU"
+start = 2026-11-23T15:15:23-06:00
+end = 2026-11-23T15:26:46-06:00
+
+[[event]]
+kind = "restart"
+label = "Linux side restarted; the run made no progress and was resumed at about 16:04 (end time approximate)"
+start = 2026-11-23T15:26:46-06:00
+end = 2026-11-23T16:04:29-06:00
