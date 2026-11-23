@@ -19,6 +19,7 @@ from back_office.decide.core import DecisionSetup, NeedsCaptain, decide
 from back_office.decide.source import Content, Source
 from back_office.decide.switch import CloudAnswered, SendReason
 from back_office.logs import JsonlLogger, LogRecord, StepStatus, StepType, now_iso
+from back_office.triage.summary import RawSummary, check_summary
 from tests.decide_fakes import OPTIONS, SCOPE, Abort, World, answer, local, mail
 
 CANARY = "ECHO-CANARY"
@@ -89,6 +90,45 @@ def test_a_raw_answer_put_in_a_log_record_by_mistake_is_written_without_its_text
         step_type=StepType.DECISION,
         input={"answer": RawAnswer(MAIL, MAIL)},
         output=CloudAnswered(SendReason.ALLOWED_ACCOUNT, RawAnswer(MAIL, MAIL)),
+        duration_ms=0.0,
+        status=StepStatus.OK,
+    )
+    path = tmp_path / "steps.jsonl"
+    JsonlLogger(path).write(record)
+    assert_no_canary(record.to_json(), path.read_text())
+
+
+def test_a_raw_summary_never_shows_the_model_output() -> None:
+    raw = RawSummary(MAIL, [MAIL])
+    for shown in (repr(raw), str(raw), f"{raw}", f"{raw!r}", repr([raw]), repr({"raw": raw})):
+        assert_no_canary(shown)
+    assert repr(raw) == "RawSummary()"
+    # The values are kept for the summary check, and cannot be swapped later.
+    assert (raw.text, raw.quotes) == (MAIL, [MAIL])
+    with pytest.raises(AttributeError):
+        raw.text = "ok"
+    with pytest.raises(AttributeError):
+        del raw.quotes
+    # Generic dataclass tools cannot copy the values out, alone or inside another object.
+    assert not dataclasses.is_dataclass(raw)
+    assert copy.copy(raw) is raw
+    assert copy.deepcopy({"raw": raw})["raw"] is raw
+    assert check_summary(raw, MAIL) is not None  # still works for the real check
+
+
+def test_a_raw_summary_put_in_a_log_record_by_mistake_is_written_without_its_text(
+    tmp_path: Path,
+) -> None:
+    record = LogRecord(
+        request_id="r1",
+        task_id="t1",
+        timestamp=now_iso(),
+        agent="triage",
+        model="fake-summarizer",
+        step=1,
+        step_type=StepType.DECISION,
+        input={"summary": RawSummary(MAIL, [MAIL])},
+        output=RawSummary(MAIL, [MAIL]),
         duration_ms=0.0,
         status=StepStatus.OK,
     )

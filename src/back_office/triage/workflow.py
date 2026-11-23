@@ -181,7 +181,14 @@ def _fetch(run: _Run) -> State:
 def _classify(run: _Run) -> State:
     for step, item in enumerate(run.items, start=1):
         scope = LogScope(run.request_id, run.log_task_id, AGENT, step)
-        result = decide(QUESTION, CATEGORIES, item.content, setup=run.setup.decisions, scope=scope)
+        try:
+            result = decide(
+                QUESTION, CATEGORIES, item.content, setup=run.setup.decisions, scope=scope
+            )
+        except OSError as exc:  # decide() could not write its DECISION record
+            run.error = type(exc).__name__
+            item.problem = run.error
+            return State.FAILED
         if isinstance(result, Decided):
             item.decided = result
             item.action = ATTENTION.get(result.option)

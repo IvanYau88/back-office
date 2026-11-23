@@ -10,7 +10,7 @@ verbatim in the message, and at least one does. Anything else is dropped, and th
 writes a summary from code instead, so a model that invents a quote cannot put it on the board.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Protocol
 
 from back_office.tasks import MAX_SUMMARY_WORDS, one_line, truncate_words
@@ -19,13 +19,36 @@ MAX_QUOTES = 3
 MAX_QUOTE_CHARS = 300
 
 
-@dataclass(frozen=True)
 class RawSummary:
-    """A summarizer's answer exactly as it came back, unchecked. It may echo the mail, so the
-    repr shows neither field."""
+    """A summarizer's answer exactly as it came back, unchecked. Both values are raw model
+    output, which can echo the mail, so the repr shows neither, and it is deliberately not a
+    dataclass, like `RawAnswer`: `asdict`, which `LogRecord.to_json` uses, would otherwise copy
+    the values into a log line. It cannot be changed after it is made.
+    """
 
-    text: object = field(repr=False)
-    quotes: object = field(repr=False)
+    __slots__ = ("quotes", "text")
+
+    text: object
+    quotes: object
+
+    def __init__(self, text: object, quotes: object) -> None:
+        object.__setattr__(self, "text", text)
+        object.__setattr__(self, "quotes", quotes)
+
+    def __setattr__(self, name: str, value: object) -> None:
+        raise AttributeError("a RawSummary cannot be changed")
+
+    def __delattr__(self, name: str) -> None:
+        raise AttributeError("a RawSummary cannot be changed")
+
+    def __repr__(self) -> str:
+        return "RawSummary()"
+
+    def __copy__(self) -> RawSummary:
+        return self  # immutable, so a copy is the same answer
+
+    def __deepcopy__(self, memo: dict[int, object]) -> RawSummary:
+        return self
 
 
 class Summarizer(Protocol):
