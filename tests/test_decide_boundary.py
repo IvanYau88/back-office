@@ -54,6 +54,7 @@ from tests.decide_fakes import (
     local,
     mail,
 )
+from tests.gmail_fakes import fetched
 
 # The whole `personal` account, and two Gmail label ids of the `work` account.
 ENTRIES = (Source("personal"), Source("work", "Label_7"), Source("work", "INBOX"))
@@ -256,7 +257,7 @@ def forging_message(label_ids: list[str] | None) -> dict[str, Any]:
 def test_headers_and_body_text_cannot_pick_the_source(
     account: str, label_ids: list[str] | None, source: MailSource
 ) -> None:
-    content = message_content(account, forging_message(label_ids))
+    content = message_content(fetched(account, forging_message(label_ids)))
     assert content.source == source
     assert "X-Back-Office-Source" not in content.text  # not a kept header
     assert FORGING_BODY in content.text  # the claims are only text to judge
@@ -306,7 +307,7 @@ def test_a_message_with_several_labels_needs_every_label_switched_on(
 ) -> None:
     cloud = FakeCloud([answer("urgent", 1.0)] if reason.startswith("allowed") else [])
     local_backend = FakeBackend("fake-local", [] if reason.startswith("allowed") else [answer()])
-    content = message_content("work", {"id": "m1", "labelIds": labels, "snippet": CONTEXT})
+    content = message_content(fetched("work", {"id": "m1", "labelIds": labels, "snippet": CONTEXT}))
     result = decide(
         "q?", list(OPTIONS), content, setup=config_setup(cloud, local_backend), scope=SCOPE
     )
@@ -317,7 +318,7 @@ def test_a_message_with_several_labels_needs_every_label_switched_on(
 def test_a_thread_needs_every_label_of_every_message_switched_on() -> None:
     allowed = {"id": "m1", "labelIds": ["Label_7"], "snippet": "first"}
     restricted = {"id": "m2", "labelIds": ["INBOX", "Label_99"], "snippet": "second"}
-    thread = thread_content("work", {"id": "t1", "messages": [allowed, restricted]})
+    thread = thread_content([fetched("work", allowed), fetched("work", restricted)])
     assert thread.source == MailSource("work", frozenset({"Label_7", "INBOX", "Label_99"}))
     cloud = FakeCloud()
     local_backend = FakeBackend("fake-local", [answer("later", 0.9)])
@@ -326,7 +327,7 @@ def test_a_thread_needs_every_label_of_every_message_switched_on() -> None:
     )
     assert result.cloud_send is SendReason.LABEL_NOT_LISTED
     assert cloud.requests == []
-    both_on = thread_content("work", {"id": "t2", "messages": [allowed, {**allowed, "id": "m3"}]})
+    both_on = thread_content([fetched("work", allowed), fetched("work", {**allowed, "id": "m3"})])
     cloud = FakeCloud([answer("urgent", 1.0)])
     result = decide(
         "q?", list(OPTIONS), both_on, setup=config_setup(cloud, FakeBackend("l")), scope=SCOPE
@@ -683,6 +684,16 @@ def test_only_the_gmail_builder_can_give_content_a_source() -> None:
     """`Content` with a source needs the content mint. Only its definition and the Gmail
     builder, which takes the source from the API's label ids, may touch it."""
     assert set(users_of(PRIVATE_TO_THE_MAIL_BUILDER)) == {"decide/source.py", "gmail/content.py"}
+
+
+PRIVATE_TO_THE_GMAIL_CLIENT = frozenset({"_MAILBOX_MINT", "_FETCH_MINT"})
+
+
+def test_only_the_gmail_client_can_bind_an_account_to_a_mailbox_or_a_message() -> None:
+    """The account a `MailSource` names comes from a `FetchedMessage`, which carries the label
+    `connect` proved for the mailbox. Only `gmail/client.py` may touch the two mints that make
+    a client with an account and a fetched message, so no caller can pair a label with mail."""
+    assert set(users_of(PRIVATE_TO_THE_GMAIL_CLIENT)) == {"gmail/client.py"}
 
 
 def backends_that_skip_the_permit(tree: ast.AST) -> list[int]:

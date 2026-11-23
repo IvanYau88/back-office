@@ -6,16 +6,12 @@ import pytest
 
 from back_office.gmail.client import MAX_UNREAD, UNREAD_QUERY, GmailClient
 from back_office.gmail.errors import GoogleApiError, NetworkPolicyError, TokenRevokedError
-from back_office.gmail.http import GoogleHttp
-from back_office.gmail.oauth import AccessToken
-from back_office.gmail.policy import GMAIL_READONLY_SCOPE, MESSAGES_URL
-from back_office.gmail.secret import Secret
-from tests.gmail_fakes import FakeGoogle, message_resource, unread_ok
+from back_office.gmail.policy import MESSAGES_URL
+from tests.gmail_fakes import FakeGoogle, message_resource, open_mailbox, unread_ok
 
 
 def client_for(google: FakeGoogle) -> GmailClient:
-    token = AccessToken(Secret("t"), frozenset({GMAIL_READONLY_SCOPE}))
-    return GmailClient(GoogleHttp(google, lambda *args: None), token)
+    return open_mailbox(google)
 
 
 def test_unread_lists_ids_with_one_fixed_search() -> None:
@@ -67,7 +63,9 @@ def test_unread_refuses_a_malformed_list(data: dict[str, object]) -> None:
 def test_message_reads_the_full_resource() -> None:
     resource = message_resource("a1", body="Please call me.")
     google = FakeGoogle().add_messages(resource)
-    assert client_for(google).message("a1") == resource
+    fetched = client_for(google).message("a1")
+    assert fetched.resource == resource
+    assert fetched.account == "personal"
     (request,) = google.requests
     assert request.method == "GET"
     assert parse_qs(urlsplit(request.url).query) == {"format": ["full"]}
@@ -75,7 +73,7 @@ def test_message_reads_the_full_resource() -> None:
 
 def test_message_headers_only_asks_for_metadata_and_gets_no_body() -> None:
     google = FakeGoogle().add_messages(message_resource("a1", subject="Hi", body="SECRET BODY"))
-    resource = client_for(google).message("a1", headers_only=True)
+    resource = client_for(google).message("a1", headers_only=True).resource
     query = parse_qs(urlsplit(google.requests[0].url).query)
     assert query["format"] == ["metadata"]
     assert set(query["metadataHeaders"]) == {"From", "To", "Subject", "Date"}

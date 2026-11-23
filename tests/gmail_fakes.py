@@ -13,7 +13,8 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from back_office.config import GmailConfig
-from back_office.gmail.http import HttpResponse
+from back_office.gmail.client import FetchedMessage, GmailClient, connect
+from back_office.gmail.http import GoogleHttp, HttpResponse
 from back_office.gmail.policy import (
     GMAIL_READONLY_SCOPE,
     LABELS_URL,
@@ -21,6 +22,8 @@ from back_office.gmail.policy import (
     PROFILE_URL,
     TOKEN_URL,
 )
+from back_office.gmail.secret import Secret
+from back_office.gmail.storage import ClientInfo, StoredToken
 
 # Distinctive values, so a leak anywhere is easy to find.
 CLIENT_ID = "1234-test.apps.googleusercontent.com"
@@ -274,6 +277,33 @@ def two_accounts(google: FakeGoogle) -> FakeGoogle:
     google.refresh_by_token[WORK_REFRESH_TOKEN] = refresh_ok(WORK_ACCESS_TOKEN)
     google.profile_by_token[WORK_ACCESS_TOKEN] = profile_ok(WORK_EMAIL)
     return google
+
+
+def open_mailbox(
+    google: FakeGoogle,
+    account: str = ACCOUNT,
+    *,
+    email: str = EMAIL,
+    refresh_token: str = REFRESH_TOKEN,
+) -> GmailClient:
+    """A client for `account`, opened the only way one can be: by `connect`, which refreshes
+    the token and proves the mailbox's address. The two sign-in requests are then forgotten,
+    so a test sees only the requests the code under test sends."""
+    token = StoredToken(
+        account, email, Secret(refresh_token), frozenset({GMAIL_READONLY_SCOPE}), NOW
+    )
+    client = ClientInfo(CLIENT_ID, Secret(CLIENT_SECRET))
+    gmail, _ = connect(GoogleHttp(google, lambda *args: None), client, token)
+    google.requests.clear()
+    return gmail
+
+
+def fetched(account: str, resource: dict[str, Any]) -> FetchedMessage:
+    """`resource`, fetched through a client opened on `account`: the only way to get mail that
+    `back_office.gmail.content` will build into content."""
+    google = FakeGoogle()
+    google.messages[str(resource["id"])] = (200, resource)
+    return open_mailbox(google, account).message(str(resource["id"]))
 
 
 class BrowserTerminal(io.StringIO):

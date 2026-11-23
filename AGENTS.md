@@ -32,7 +32,8 @@ This file is the project's committed home for project-intrinsic agent knowledge:
   Keep it passing, and route new code through `CloudGate.ask` and the Gmail builder instead of editing that test.
   See [Decisions](README.md#decisions).
 - Triage (`triage/`, `tools/gmail_tools.py`): read-only and records only.
-  Mail enters `decide()` only as `Content` from `gmail/content.py`, and the `Summarizer` seam is local-only with no route to the cloud backend.
+  Mail enters `decide()` only as `Content` from `gmail/content.py`, built from a `FetchedMessage`; the account comes from the `GmailClient`, which only `connect()` builds, so never pass an account label next to a client.
+  `TriageSetup` takes exactly a `LocalSummarizer` (`summarizer.py`) over an `OllamaAdapter`; production code never passes the adapter a transport (`tests/test_triage_summarizer.py`).
   Mail text is never logged by triage code; `tests/test_triage_workflow.py` scans the code for write calls and checks this.
   Each proposal also writes one TERMINAL step record, because the admin page needs a request id in the task's log to record Allow or Deny.
   Category labels come from `LABELS` in `evals/cases.py`, so keep one list.
