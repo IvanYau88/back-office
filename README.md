@@ -589,6 +589,7 @@ Everything is tested with the fake Google and fake backends.
 Two read-only Gmail tools for subagents live in `tools/gmail_tools.py`:
 
 - `gmail_list_unread` lists unread inbox messages for an account label: id, date, sender, and subject.
+  A message whose headers cannot be read is listed by id with the error class name, and the rest are still listed; a sign-in problem fails the whole call.
 - `gmail_read_message` reads one message: the kept headers and the plain text body, cut at 20,000 characters.
 
 They go through `GmailClient` (`unread` and `message`), so they have the one `gmail.readonly` scope and send only GET requests.
@@ -603,7 +604,7 @@ FETCH --> CLASSIFY --> SUMMARIZE --> PROPOSE --> DONE
 any state --sign-in problem or failed write--> FAILED
 ```
 
-- FETCH lists unread mail and reads each message.
+- FETCH lists unread mail, up to `max_messages` (at most `MAX_UNREAD` in `gmail/client.py`), and reads each message.
   A message that cannot be read is reported with its error class name and skipped.
 - CLASSIFY calls `decide()` once per message, with the eval's category labels (`LABELS` in `evals/cases.py`) plus `other`.
   The mail is `Content` built by `gmail/content.py`, so its source is the account and the API's label ids.
