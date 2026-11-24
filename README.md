@@ -517,7 +517,8 @@ It is never written into the real `state/`, `logs/`, or `data/` folders, and dec
 ## Model evals
 
 The eval measures candidate models on the jobs this system gives them, so the lead model and the subagent model can be chosen from data.
-The latest report is [`docs/evals/2026-11-20-report.md`](docs/evals/2026-11-20-report.md), rendered from the results file next to it.
+The latest report is [`docs/evals/2026-11-23-fenced-report.md`](docs/evals/2026-11-23-fenced-report.md), rendered from the results file next to it.
+The earlier strict run is [`docs/evals/2026-11-20-report.md`](docs/evals/2026-11-20-report.md).
 The email cases are synthetic samples for now and get rerun on real mail after the email triage stage.
 
 Three suites, each case a few lines of TOML in `evals/cases/`:
