@@ -27,13 +27,13 @@ from enum import StrEnum, auto
 
 from back_office.config import DecisionConfig, check_threshold
 from back_office.decide.backends import (
-    DecisionBackend,
     DecisionRequest,
     Problem,
     RawAnswer,
     problem_for,
     read_model,
 )
+from back_office.decide.local import LocalDecider, require_local_decider
 from back_office.decide.source import (
     Content,
     MailSource,
@@ -49,7 +49,6 @@ from back_office.decide.switch import (
     CloudRefused,
     SendReason,
     SourcePolicy,
-    is_cloud_backend,
 )
 from back_office.logs import (
     DecisionAttemptLog,
@@ -66,6 +65,13 @@ from back_office.logs import (
 
 class DecisionInputError(ValueError):
     """The call itself is wrong (bad question or options). This is a bug in the caller."""
+
+
+class CloudSlotError(TypeError):
+    """The cloud slot held something other than a `CloudGate` or None.
+
+    It was refused before it was asked anything.
+    """
 
 
 class BackendSlot(StrEnum):
@@ -122,14 +128,18 @@ class DecisionSetup:
 
     `cloud` is None when there is no cloud backend, and otherwise exactly a `CloudGate`: any other
     object, even one that looks like a gate, is refused, because the gate is what runs the
-    per-source check. `decide` never sees the cloud backend itself. A local or escalation
-    backend that has `ask_cloud` is refused too, so a cloud backend cannot be put in those
-    slots. Each backend's `model` is read here once, before anything is sent.
+    per-source check. `decide` never sees the cloud backend itself.
+
+    `local` and `escalation` get the text to judge with no switch in the way, so each must be
+    exactly a `LocalDecider` over exactly a `LocalModel`, on this machine (`decide/local.py`).
+    Any other object is refused here, before anything is sent: a hosted model, a cloud backend,
+    a subclass, or a look-alike. `decide` checks both again before each request reaches them.
+    Each backend's `model` is read here once, before anything is sent.
     """
 
     threshold: float
-    local: DecisionBackend
-    escalation: DecisionBackend
+    local: LocalDecider
+    escalation: LocalDecider
     logger: StepLogger
     cloud: CloudGate | None = None
     local_model: str = field(init=False)
@@ -138,13 +148,9 @@ class DecisionSetup:
     def __post_init__(self) -> None:
         check_threshold(self.threshold)
         if self.cloud is not None and type(self.cloud) is not CloudGate:
-            raise TypeError("the cloud slot must be a CloudGate or None")
-        for slot, backend in (("local", self.local), ("escalation", self.escalation)):
-            if is_cloud_backend(backend):
-                raise TypeError(
-                    f"the {slot} backend has ask_cloud: a cloud backend can only be reached "
-                    "through a CloudGate"
-                )
+            raise CloudSlotError("the cloud slot must be a CloudGate or None")
+        require_local_decider(self.local, "local")
+        require_local_decider(self.escalation, "escalation")
         object.__setattr__(self, "local_model", read_model(self.local))
         object.__setattr__(self, "escalation_model", read_model(self.escalation))
 
@@ -153,8 +159,8 @@ class DecisionSetup:
         cls,
         config: DecisionConfig,
         *,
-        local: DecisionBackend,
-        escalation: DecisionBackend,
+        local: LocalDecider,
+        escalation: LocalDecider,
         logger: StepLogger,
         cloud_backend: CloudBackend | None = None,
     ) -> DecisionSetup:
@@ -196,10 +202,16 @@ def decide(
     the text to judge: it may be mail text, it goes only to a backend, and it is never logged.
     Its source is bound to it by the Gmail builder (`back_office.gmail.content`), and there is
     no other way to name one. Content with no source, or whose source is not switched on for
-    the cloud backend, is decided by the local backend. One DECISION record is
+    the cloud backend, is decided by the local backend. `setup` must be exactly a
+    `DecisionSetup`, and each backend slot is checked again before a request reaches it: a slot
+    that no longer holds what the setup accepted ends the call with `DeciderNotLocalError` (or
+    `CloudSlotError` for the cloud slot), and nothing is sent to it. One DECISION record is
     written for every call that gets this far, including one that is cut short by an exception
-    that is not an `Exception` (such as `KeyboardInterrupt`), which is then raised again.
+    that is not an `Exception` (such as `KeyboardInterrupt`), or by a refused slot, which is
+    then raised again.
     """
+    if type(setup) is not DecisionSetup:
+        raise TypeError("decide needs exactly a DecisionSetup")
     request = DecisionRequest(_check_question(question), check_options(options), _check(content))
     machine = _Machine(setup, request)
     started = time.perf_counter()
@@ -298,13 +310,9 @@ class _Machine:
                 case _State.CLOUD:
                     state = self._cloud()
                 case _State.LOCAL:
-                    state = self._local_or_subagent(
-                        BackendSlot.LOCAL, self._setup.local, self._setup.local_model
-                    )
+                    state = self._local_or_subagent(BackendSlot.LOCAL)
                 case _State.ESCALATE:
-                    state = self._local_or_subagent(
-                        BackendSlot.SUBAGENT, self._setup.escalation, self._setup.escalation_model
-                    )
+                    state = self._local_or_subagent(BackendSlot.SUBAGENT)
         trace = self.trace()
         if self._accepted is None:
             return NeedsCaptain(
@@ -340,6 +348,8 @@ class _Machine:
         gate = self._setup.cloud
         if gate is None:
             return _State.LOCAL
+        if type(gate) is not CloudGate:  # checked when the setup was built, but it can be forced
+            raise CloudSlotError("the cloud slot must be a CloudGate or None")
         reply = gate.ask(self._request, on_verdict=self._note_verdict)
         match reply:
             case CloudRefused():
@@ -353,8 +363,17 @@ class _Machine:
             case CloudAnswered():
                 return self._judge(BackendSlot.CLOUD, gate.model, reply.answer, _State.ESCALATE)
 
-    def _local_or_subagent(self, slot: BackendSlot, backend: DecisionBackend, model: str) -> _State:
-        after_problem = _State.ESCALATE if slot is BackendSlot.LOCAL else _State.NEEDS_CAPTAIN
+    def _local_or_subagent(self, slot: BackendSlot) -> _State:
+        setup = self._setup
+        if slot is BackendSlot.LOCAL:
+            name, backend, model = "local", setup.local, setup.local_model
+            after_problem = _State.ESCALATE
+        else:
+            name, backend, model = "escalation", setup.escalation, setup.escalation_model
+            after_problem = _State.NEEDS_CAPTAIN
+        # Checked when the setup was built, and again here, outside the `try`, because a frozen
+        # dataclass can still be forced: a refused slot ends the call before it is given text.
+        backend = require_local_decider(backend, name)
         try:
             raw = backend.answer(self._request)
         except Exception as exc:

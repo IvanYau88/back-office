@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 
 from back_office.config import ConfigError
-from back_office.decide.backends import BackendError, Problem, RawAnswer
+from back_office.decide.backends import BackendError, DecisionRequest, Problem, RawAnswer
 from back_office.decide.core import (
     BackendSlot,
     Decided,
@@ -284,10 +284,7 @@ def test_a_bad_threshold_cannot_build_a_setup(threshold: Any) -> None:
 def test_the_backend_receives_the_request_unchanged() -> None:
     world = World(local=[answer("urgent", 0.9)])
     run(world)
-    request = world.local.requests[0]
-    assert (request.question, request.options, request.context) == (
-        "How urgent?",
-        OPTIONS,
-        CONTEXT,
-    )
+    seen = world.local.requests[0]  # read back from what the local model was sent
+    assert (seen.question, seen.options, seen.text) == ("How urgent?", OPTIONS, CONTEXT)
+    request = DecisionRequest("How urgent?", OPTIONS, local())
     assert "CANARY" not in repr(request)

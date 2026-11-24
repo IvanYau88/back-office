@@ -433,8 +433,11 @@ def test_work_mail_is_never_sent_as_personal_whatever_client_the_caller_holds(
 
     assert decide.cloud is not None
     assert decide.cloud.requests == []
-    assert [r.source for r in decide.local.requests] == [mail_source("work", "INBOX", "UNREAD")] * 4
+    assert len(decide.local.requests) == 4
     decisions = [r for r in decide.logger.records if r.step_type is StepType.DECISION]
+    # The local model is never told the source: each DECISION record names the one decide judged.
+    sourced = {"account": "work", "address": WORK_EMAIL, "labels": ["INBOX", "UNREAD"]}
+    assert [(r.input["source"], r.output["backend"]) for r in decisions] == [(sourced, "local")] * 4
     assert {r.output["cloud_send"] for r in decisions} == {SendReason.NOT_LISTED.value}
     assert report.account == "work"
 
@@ -508,8 +511,10 @@ def test_a_work_sign_in_recorded_as_personal_in_a_fresh_folder_sends_nothing_to_
     assert decide.cloud.requests == []
     assert decide.cloud.permits == []
     assert len(decide.local.requests) == 4
-    assert {r.source.address for r in decide.local.requests if r.source} == {WORK_EMAIL}
     decisions = [r for r in decide.logger.records if r.step_type is StepType.DECISION]
+    assert [(r.input["source"]["address"], r.output["backend"]) for r in decisions] == [
+        (WORK_EMAIL, "local")
+    ] * 4
     assert {r.output["cloud_send"] for r in decisions} == {SendReason.NOT_LISTED.value}
 
 

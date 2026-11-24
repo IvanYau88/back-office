@@ -4,6 +4,7 @@ import http.client
 import io
 import json
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -177,6 +178,27 @@ def fake_ollama_port(handler: OllamaHandler) -> int:
     port = next(_ports)
     FAKE_OLLAMA_PORTS[port] = handler
     return port
+
+
+MODEL = ModelConfig(
+    name="fake-summarizer",
+    base_url="http://127.0.0.1:11434",
+    num_ctx=4096,
+    temperature=0.0,
+    think=False,
+    connect_timeout_s=1.0,
+    request_timeout_s=1.0,
+)
+
+
+def fake_ollama_config(handler: OllamaHandler, name: str = MODEL.name) -> ModelConfig:
+    """A model config named `name` whose loopback `base_url` is answered by `handler`."""
+    return replace(MODEL, name=name, base_url=f"http://127.0.0.1:{fake_ollama_port(handler)}")
+
+
+def chat_reply(content: str) -> dict[str, Any]:
+    """An Ollama /api/chat answer whose message is `content`."""
+    return {"message": {"role": "assistant", "content": content}, "done": True}
 
 
 class _FakeOllamaResponse:

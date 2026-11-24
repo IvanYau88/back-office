@@ -18,8 +18,10 @@ A proposal is a record only: see `proposal.py`.
 Mail text goes to `decide()` as `Content` built by `back_office.gmail.content`, which is what
 binds the mail's source, so the per-source switch judges exactly the mail it would send. The
 account is the one the client proved when `connect` opened it: the workflow is never told an
-account label, so it cannot label one mailbox's mail as another's. Apart from `decide()`, mail
-text goes only to the `LocalSummarizer`, the one summarizer a `TriageSetup` accepts. Mail text
+account label, so it cannot label one mailbox's mail as another's. `decide()` gives the mail to
+its `LocalDecider`s on this machine, and to the cloud backend only through its switch. Apart from
+`decide()`, mail text goes only to the `LocalSummarizer`, the one summarizer a `TriageSetup`
+accepts. Mail text
 is never logged here. The report and the log hold ids, categories, and class names only.
 A message that cannot be read or summarized is never hidden: a summary written by code stands
 in for a missing model summary, and a message that cannot be read is reported with the name of
@@ -29,7 +31,8 @@ the error.
 from dataclasses import dataclass, field
 from enum import StrEnum, auto
 
-from back_office.decide.core import Decided, DecisionSetup, LogScope, decide
+from back_office.decide.core import CloudSlotError, Decided, DecisionSetup, LogScope, decide
+from back_office.decide.local import DeciderNotLocalError
 from back_office.decide.source import Content
 from back_office.evals.cases import LABELS
 from back_office.gmail.client import MAX_UNREAD, GmailClient
@@ -53,6 +56,8 @@ CATEGORIES: tuple[str, ...] = (*LABELS, OTHER)
 
 DEFAULT_MAX_MESSAGES = 25
 SUMMARIZER_NOT_LOCAL = "summarizer_not_local"  # a forced setup's summarizer was refused
+DECIDER_NOT_LOCAL = "decider_not_local"  # a forced decision setup's backend was refused
+CLOUD_SLOT_NOT_A_GATE = "cloud_slot_not_a_gate"  # a forced decision setup's cloud slot was refused
 FALLBACK_WORDS = 40
 
 QUESTION = (
@@ -78,7 +83,8 @@ class TriageSetup:
     `summarizer` reads full mail text, so it must be exactly a `LocalSummarizer`, which reaches
     a model only through a `LocalModel` on this machine. Any other object is refused here,
     before any mail is read: a cloud backend, an object that only looks like a summarizer, or
-    a subclass. Mail reaches the cloud backend only through `decide()` and its switch.
+    a subclass. `decisions` must be exactly a `DecisionSetup`, which holds only `LocalDecider`s
+    in its local slots, so mail reaches the cloud backend only through `decide()` and its switch.
     """
 
     decisions: DecisionSetup
@@ -87,6 +93,8 @@ class TriageSetup:
     max_messages: int = DEFAULT_MAX_MESSAGES
 
     def __post_init__(self) -> None:
+        if type(self.decisions) is not DecisionSetup:
+            raise TypeError("decisions must be a DecisionSetup, whose local backends are local")
         if type(self.summarizer) is not LocalSummarizer:
             raise TypeError("the summarizer must be a LocalSummarizer, which runs on this machine")
         if type(self.max_messages) is not int or not 1 <= self.max_messages <= MAX_UNREAD:
@@ -204,6 +212,16 @@ def _classify(run: _Run) -> State:
             )
         except OSError as exc:  # decide() could not write its DECISION record
             run.error = type(exc).__name__
+            item.problem = run.error
+            return State.FAILED
+        except DeciderNotLocalError:
+            # `DecisionSetup` checked its backends, but a frozen dataclass can still be forced.
+            # decide() refused the slot before giving it any text, and every later call would too.
+            run.error = DECIDER_NOT_LOCAL
+            item.problem = run.error
+            return State.FAILED
+        except CloudSlotError:
+            run.error = CLOUD_SLOT_NOT_A_GATE
             item.problem = run.error
             return State.FAILED
         if isinstance(result, Decided):

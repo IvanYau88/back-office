@@ -29,15 +29,8 @@ from back_office.triage.summary import RawSummary
 from back_office.triage.workflow import SUMMARIZER_NOT_LOCAL, State, TriageSetup, run_triage
 from tests.decide_fakes import World as DecideWorld
 from tests.decide_fakes import answer
-from tests.fakes import ScriptedAdapter
-from tests.triage_fakes import (
-    MODEL,
-    FakeSummarizer,
-    TriageWorld,
-    chat_reply,
-    fake_ollama_config,
-    summary,
-)
+from tests.fakes import MODEL, ScriptedAdapter, chat_reply, fake_ollama_config
+from tests.triage_fakes import FakeSummarizer, TriageWorld, summary
 
 SRC = Path(back_office.__file__).parent
 

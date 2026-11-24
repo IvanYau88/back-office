@@ -1,13 +1,13 @@
-"""What a decision backend looks like, and the errors it may raise.
+"""What a decision backend is given and returns, and the errors it may raise.
 
-No real backend lives here. The local model through Ollama and the cloud backend are later work,
-and unit tests use fakes. A backend returns whatever it got as a `RawAnswer`, unchecked: code in
-`core.py` decides whether the answer is valid.
+The local and escalation backends are `LocalDecider`s (`local.py`), on this machine. The cloud
+backend is later work, reached only through `switch.CloudGate`, and unit tests use a fake. A
+backend returns whatever it got as a `RawAnswer`, unchecked: code in `core.py` decides whether
+the answer is valid.
 """
 
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Protocol
 
 from back_office.decide.source import Content, MailSource
 
@@ -94,21 +94,6 @@ class RawAnswer:
 
     def __deepcopy__(self, memo: dict[int, object]) -> RawAnswer:
         return self
-
-
-class DecisionBackend(Protocol):
-    """A backend on this machine: the small local model, or the subagent model for escalation.
-
-    `model` names the model for the step log. A backend raises `BackendError` when it cannot
-    answer, and `BackendRateLimited` when it is rate limited. It must never implement
-    `ask_cloud`: `DecisionSetup` refuses a backend that does, so a cloud backend cannot be
-    put in a local slot.
-    """
-
-    @property
-    def model(self) -> str: ...
-
-    def answer(self, request: DecisionRequest) -> RawAnswer: ...
 
 
 def read_model(backend: object) -> str:

@@ -29,6 +29,8 @@ This file is the project's committed home for project-intrinsic agent knowledge:
   A mail source is never an argument: it is bound to `Content`, and only `gmail/content.py` sets it, from the fetching mailbox and the API's `labelIds`.
   The switch matches the mailbox's address, which `connect()` reads from Google's profile endpoint; an account label is a display name and must never decide what may be sent.
   A real cloud backend's `ask_cloud` must start with `redeem_permit(request, permit)`.
+  The local and escalation slots get text with no switch, so they take exactly a `LocalDecider` (`decide/local.py`) over a `LocalModel`, checked when the setup is built and again before each request (`tests/test_decide_local_only.py`).
+  Tests fill them with `tests/decide_fakes.py` `FakeBackend(...).decider`, which fakes Ollama at `http.client`; never add a seam above the model.
   `tests/test_decide_boundary.py` drives `decide()` with a counting fake cloud backend, and its source scans enforce all of the above.
   Keep it passing, and route new code through `CloudGate.ask` and the Gmail builder instead of editing that test.
   See [Decisions](README.md#decisions).

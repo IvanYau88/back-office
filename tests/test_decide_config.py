@@ -169,8 +169,8 @@ def setup_from(
     local = FakeBackend("fake-local", [answer("later", 0.9)] * 3)
     setup = DecisionSetup.from_config(
         config,
-        local=local,
-        escalation=FakeBackend("fake-subagent"),
+        local=local.decider,
+        escalation=FakeBackend("fake-subagent").decider,
         logger=MemoryLogger(),
         cloud_backend=cloud,
     )

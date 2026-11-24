@@ -142,8 +142,8 @@ def run_logged(world: World, content: Content, tmp_path: Path) -> tuple[Any, str
     path = tmp_path / "steps.jsonl"
     setup = DecisionSetup(
         threshold=world.setup.threshold,
-        local=world.local,
-        escalation=world.subagent,
+        local=world.local.decider,
+        escalation=world.subagent.decider,
         logger=JsonlLogger(path),
         cloud=world.setup.cloud,
     )
@@ -230,13 +230,34 @@ def test_an_abort_that_quotes_the_answer_is_logged_by_class_name_only(tmp_path: 
 
 
 @pytest.mark.parametrize("returned", [MAIL, {"option": MAIL, "confidence": 0.99}, Shouty()])
-def test_a_backend_that_returns_no_raw_answer_raises_nothing_that_quotes_it(
+def test_a_cloud_backend_that_returns_no_raw_answer_raises_nothing_that_quotes_it(
     returned: object, tmp_path: Path
 ) -> None:
-    world = World(local=[returned], subagent=[answer("later", 0.9)])  # type: ignore[list-item]
+    """Only the cloud slot can return something that is not a `RawAnswer`: a local slot holds a
+    `LocalDecider`, which always builds one (see the next test)."""
+    world = World(cloud=[returned], sources=[entry("personal")])  # type: ignore[list-item]
 
     with pytest.raises(AttributeError, match="has no attribute 'option'") as raised:
-        run_logged(world, local(MAIL), tmp_path)
+        run_logged(world, mail("personal", "INBOX", text=MAIL), tmp_path)
 
+    assert world.cloud is not None
+    assert len(world.cloud.requests) == 1  # it really was sent
     assert_no_canary(str(raised.value), repr(raised.value))
     assert_no_canary((tmp_path / "steps.jsonl").read_text())
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [MAIL, json.dumps(MAIL), json.dumps([MAIL, 0.99]), "null", f'{{"answer": "{MAIL}"}}'],
+)
+def test_a_local_model_reply_that_is_not_an_answer_object_is_refused_without_quoting_it(
+    reply: str, tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    world = World(local=[reply], subagent=[reply])
+
+    result, log = run_logged(world, local(MAIL), tmp_path)
+
+    assert isinstance(result, NeedsCaptain)
+    assert [a.problem for a in result.attempts] == [INVALID_OPTION, INVALID_OPTION]
+    captured = capfd.readouterr()
+    assert_no_canary(repr(result), str(result), log, captured.out, captured.err)

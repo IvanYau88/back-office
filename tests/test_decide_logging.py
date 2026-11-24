@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 
+from back_office.adapter import ModelNotLocalError
 from back_office.decide.backends import BackendError
 from back_office.decide.core import DecisionSetup, LogScope, decide
 from back_office.decide.source import Content
@@ -200,8 +201,8 @@ def test_the_context_text_is_never_logged_whichever_way_the_decision_goes(
     path = tmp_path / "steps.jsonl"
     world.setup = world.setup.__class__(
         threshold=world.setup.threshold,
-        local=world.local,
-        escalation=world.subagent,
+        local=world.local.decider,
+        escalation=world.subagent.decider,
         logger=JsonlLogger(path),
         cloud=world.setup.cloud,
     )
@@ -230,8 +231,8 @@ def test_the_record_round_trips_through_the_one_log_record_definition(tmp_path: 
     world = World(local=[answer("later", 0.9)])
     world.setup = world.setup.__class__(
         threshold=0.8,
-        local=world.local,
-        escalation=world.subagent,
+        local=world.local.decider,
+        escalation=world.subagent.decider,
         logger=JsonlLogger(path),
     )
     scope = LogScope(request_id="req-9", task_id="task-9", agent="mail", step=3)
@@ -328,6 +329,8 @@ class ModelProbe:
 
 
 class ProbeBackend(ModelProbe):
+    """A hosted-looking local backend: only `model` and `answer`. Every local slot refuses it."""
+
     def __init__(self, name: Any, replies: Any = ()) -> None:
         super().__init__(name)
         self._replies = list(replies)
@@ -357,24 +360,28 @@ def probe_gate(cloud: Any) -> CloudGate:
 
 
 def probe_setup(local: Any, subagent: Any, cloud: Any = None, logger: Any = None) -> DecisionSetup:
+    """A setup over `local` and `subagent`: a `FakeBackend`'s real decider, or anything else."""
     return DecisionSetup(
         threshold=0.8,
-        local=local,
-        escalation=subagent,
+        local=local.decider if isinstance(local, FakeBackend) else local,
+        escalation=subagent.decider if isinstance(subagent, FakeBackend) else subagent,
         logger=logger or World().logger,
         cloud=cloud,
     )
 
 
 def test_every_model_string_is_read_once_however_many_decisions_and_attempts_run() -> None:
-    local = ProbeBackend("m-local", [answer("later", 0.2), answer("later", 0.2)])
-    subagent = ProbeBackend("m-subagent", [answer("ignore", 0.9), answer("ignore", 0.9)])
+    local = FakeBackend("m-local", [answer("later", 0.2), answer("later", 0.2)])
+    subagent = FakeBackend("m-subagent", [answer("ignore", 0.9), answer("ignore", 0.9)])
     cloud = ProbeCloud("m-cloud", [RateLimit("x"), answer("urgent", 0.1)])
     logger = World().logger
     setup = probe_setup(local, subagent, probe_gate(cloud), logger)
     for _ in range(2):
         decide("q?", list(OPTIONS), mail("personal"), setup=setup, scope=SCOPE)
-    assert (local.reads, subagent.reads, cloud.reads) == (1, 1, 1)
+    assert cloud.reads == 1
+    # A local decider's model is the name its `LocalModel` was made with, read once from it.
+    assert (setup.local_model, setup.escalation_model) == ("m-local", "m-subagent")
+    assert (len(local.requests), len(subagent.requests)) == (2, 2)
     models = {
         a["model"]
         for r in logger.records
@@ -384,26 +391,34 @@ def test_every_model_string_is_read_once_however_many_decisions_and_attempts_run
     assert models == {"m-cloud", "m-local", "m-subagent"}
 
 
-@pytest.mark.parametrize("slot", ["local", "escalation", "cloud"])
-def test_a_model_that_cannot_be_read_stops_the_setup_before_anything_is_sent(slot: str) -> None:
-    broken = RuntimeError("model lookup failed")
-    local = ProbeBackend(broken if slot == "local" else "m-local")
-    subagent = ProbeBackend(broken if slot == "escalation" else "m-subagent")
-    cloud = ProbeCloud(broken if slot == "cloud" else "m-cloud", [answer("urgent", 1.0)])
-
-    def build() -> DecisionSetup:
-        return probe_setup(local, subagent, probe_gate(cloud))
-
+def test_a_cloud_model_that_cannot_be_read_stops_the_setup_before_anything_is_sent() -> None:
+    local, subagent = FakeBackend("m-local"), FakeBackend("m-subagent")
+    cloud = ProbeCloud(RuntimeError("model lookup failed"), [answer("urgent", 1.0)])
     with pytest.raises(RuntimeError, match="model lookup failed"):
-        build()
+        probe_setup(local, subagent, probe_gate(cloud))
     assert (local.requests, subagent.requests, cloud.requests) == ([], [], [])
+
+
+@pytest.mark.parametrize("slot", ["local", "escalation"])
+def test_a_local_backend_with_a_model_that_cannot_be_read_is_refused_before_it_is_read(
+    slot: str,
+) -> None:
+    """Only a `LocalDecider` fills a local slot, so the setup refuses anything else by what it
+    is, before it reads its model or sends anything."""
+    broken = ProbeBackend(RuntimeError("model lookup failed"), [answer("urgent", 1.0)])
+    local = broken if slot == "local" else FakeBackend("m-local")
+    subagent = broken if slot == "escalation" else FakeBackend("m-subagent")
+    cloud = ProbeCloud("m-cloud", [answer("urgent", 1.0)])
+    with pytest.raises(ModelNotLocalError, match=f"the {slot} backend must be exactly"):
+        probe_setup(local, subagent, probe_gate(cloud))
+    assert (broken.reads, broken.requests, cloud.requests) == (0, [], [])
 
 
 @pytest.mark.parametrize("model", ["", "   ", None, 3, b"m"])
 def test_a_backend_model_must_be_a_non_blank_string(model: Any) -> None:
     with pytest.raises(TypeError, match="model"):
-        probe_setup(ProbeBackend(model), ProbeBackend("m-subagent"))
+        probe_setup(FakeBackend(model), FakeBackend("m-subagent"))
     with pytest.raises(TypeError, match="model"):
-        probe_setup(ProbeBackend("m-local"), ProbeBackend(model))
+        probe_setup(FakeBackend("m-local"), FakeBackend(model))
     with pytest.raises(TypeError, match="model"):
         probe_gate(ProbeCloud(model))

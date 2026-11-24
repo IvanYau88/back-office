@@ -22,7 +22,7 @@ the mail nor the answer is logged here.
 
 import secrets
 
-from back_office.adapter import LocalModel, ModelNotLocalError
+from back_office.adapter import LocalModel, require_local
 from back_office.subagent import parse_json_object, unfence
 from back_office.triage.summary import MAX_QUOTE_CHARS, MAX_QUOTES, RawSummary
 
@@ -64,7 +64,7 @@ class LocalSummarizer:
     _model: str
 
     def __init__(self, local: LocalModel) -> None:
-        object.__setattr__(self, "_local", _require_local(local))
+        object.__setattr__(self, "_local", require_local(local))
         object.__setattr__(self, "_model", local.model)
 
     def __setattr__(self, name: str, value: object) -> None:
@@ -84,7 +84,7 @@ class LocalSummarizer:
         """Ask the model for a summary and quotes of `message_text`. No tools are offered."""
         if type(message_text) is not str:
             raise TypeError("message_text must be a string")
-        local = _require_local(self._local)
+        local = require_local(self._local)
         delimiter = secrets.token_hex(8)
         messages = [
             {"role": "system", "content": system_prompt(delimiter)},
@@ -95,12 +95,3 @@ class LocalSummarizer:
         if answer is None:
             return RawSummary(None, None)
         return RawSummary(answer.get("summary"), answer.get("quotes"))
-
-
-def _require_local(local: object) -> LocalModel:
-    """`local` if it is exactly a `LocalModel`, which can exist only on this machine."""
-    if type(local) is not LocalModel:
-        raise ModelNotLocalError(
-            "a LocalSummarizer needs exactly a LocalModel, the model on this machine"
-        )
-    return local
