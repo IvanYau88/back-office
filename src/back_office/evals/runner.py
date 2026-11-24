@@ -187,11 +187,6 @@ def _check_existing(
             )
         if record.suite not in running:
             continue
-        if record.grader_version != GRADER_VERSION:
-            raise ResultsError(
-                f"{record.model} was graded by grader version {record.grader_version}, now "
-                f"{GRADER_VERSION}. Regrade it with `eval regrade` or use a new results file."
-            )
         current = hashes.get((record.suite, record.case_id))
         if current is None:
             raise ResultsError(

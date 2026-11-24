@@ -579,12 +579,12 @@ How to read the report:
 
 Grader versions: every attempt records `grader_version` (`GRADER_VERSION` in `evals/graders.py`), and lines recorded before the field existed count as version 1.
 Version 2 of the summary grader finds a required fact in the summary or the details, and treats "4-week" and "4 weeks" as the same (digits or number words up to twelve with hour, day, week, month, year).
+Such a fact must match as whole words, so "4 weeks" is not found in "4 weekends" or "24-week".
 Nothing else is folded, and false fact matching is the same in every version.
 To grade saved answers again with no model call, run `uv run back-office eval regrade evals/results.jsonl --output evals/regrade.jsonl`.
 It never changes the results file and refuses to overwrite its output.
 Each attempt gets its recorded verdict and the new one side by side, and `eval report --regrade evals/regrade.jsonl` adds a "Grader versions" table.
 An attempt with no usable saved answer, or whose recorded verdict the original grader does not reproduce, is counted under its own status and keeps its recorded outcome.
-The runner refuses to resume a results file graded by another version.
 
 To add a case, add a `[[case]]` table to the suite file; loading checks it, for example that required facts appear in the source text.
 Keep every sample fictional, with addresses on the reserved `.example` domain.

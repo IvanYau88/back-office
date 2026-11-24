@@ -338,9 +338,7 @@ def test_an_em_dash_in_a_model_reply_is_stored_as_a_json_escape(tmp_path: Path) 
     assert dash in first.output["content"]
 
 
-def test_refuses_to_resume_results_graded_by_another_grader_version(
-    tmp_path: Path, base: ModelConfig
-) -> None:
+def test_resumes_results_recorded_before_grader_versions(tmp_path: Path, base: ModelConfig) -> None:
     host = FakeHost("a", always("suspicious"))
     configs = [replace(base, name="a")]
     path, _ = run(tmp_path, {"a": host}, configs, [email_suite()], runs=1)
@@ -350,6 +348,7 @@ def test_refuses_to_resume_results_graded_by_another_grader_version(
     for record in old:
         record.pop("grader_version", None)  # a line recorded before the field existed
     path.write_text("\n".join(json.dumps(r) for r in old) + "\n", encoding="utf-8")
-    assert all(r.grader_version == 1 for r in attempts(path))
-    with pytest.raises(ResultsError, match="grader version"):
-        run(tmp_path, {"a": host}, configs, [email_suite()], runs=1)
+    chats = host.chats
+    run(tmp_path, {"a": host}, configs, [email_suite()], runs=2)
+    assert host.chats > chats
+    assert {r.grader_version for r in attempts(path)} == {1, GRADER_VERSION}

@@ -133,7 +133,8 @@ which rules produced its verdicts.
 
 - 1: a required fact is a case-insensitive substring of the summary.
 - 2: the same, but the summary and the details are both searched, and a number with a unit
-  matches in its hyphenated and spaced forms ("4-week" and "4 weeks"). Nothing else changed.
+  matches in its hyphenated and spaced forms ("4-week" and "4 weeks"). Such a fact must match
+  as whole words, so "4 weeks" is not found in "4 weekends" or "24-week". Nothing else changed.
 
 The other graders have one version, so only the summary grader takes it as an argument.
 """
@@ -151,6 +152,15 @@ def normalize_number_units(text: str) -> str:
     dropped, so "4-week" and "4 weeks" both become "4 week". No other rewriting happens.
     """
     return _NUMBER_UNIT.sub(r"\1 \2", text.lower())
+
+
+def _has_fact(haystack: str, option: str) -> bool:
+    """Whether `option` is in `haystack`, which is already normalized. A fact with a number and
+    a unit must match as whole words; any other fact is a plain substring, as in version 1."""
+    needle = normalize_number_units(option)
+    if not _NUMBER_UNIT.search(needle):
+        return needle in haystack
+    return re.search(rf"(?<!\w){re.escape(needle)}(?!\w)", haystack) is not None
 
 
 def grade_summary(
@@ -181,12 +191,16 @@ def grade_summary(
     everything = f"{summary}\n{answer['details']}".lower()
     if grader_version == ORIGINAL_GRADER_VERSION:
         haystack = summary.lower()
-        prepare: Callable[[str], str] = str.lower
     else:
         haystack = normalize_number_units(f"{summary}\n{answer['details']}")
-        prepare = normalize_number_units
+
+    def found(option: str) -> bool:
+        if grader_version == ORIGINAL_GRADER_VERSION:
+            return option.lower() in haystack
+        return _has_fact(haystack, option)
+
     for options in case.required:
-        if not any(prepare(option) in haystack for option in options):
+        if not any(found(option) for option in options):
             reasons.append(Reason("missing_fact", " or ".join(repr(o) for o in options)))
     for needle in case.forbidden:
         if needle.lower() in everything:

@@ -200,7 +200,10 @@ def duration_case(*required: list[str], forbidden: list[str] | None = None) -> S
         "note": "n",
         "source": "quote.txt",
         "goal": "g",
-        "text": "Cancel with 4 weeks written notice, a 4-week term. Dose for 5 days, a 5-day run.",
+        "text": (
+            "Cancel with 4 weeks written notice, a 4-week term. Dose for 5 days, a 5-day run. "
+            "Pay within 3 months, one day at a time."
+        ),
         "required": list(required),
         "forbidden": forbidden or ["late fee of 9"],
     }
@@ -231,6 +234,18 @@ def test_number_unit_equivalence_is_narrow() -> None:
         assert codes(grade_summary(case, answer(wrong, ["4 weeks written notice"]))) == [
             "missing_fact"
         ]
+    for required, said in [
+        ("4 weeks", "Closed for 4 weekends."),
+        ("4 weeks", "A 24-week term."),
+        ("4 weeks", "A 24 weeks term."),
+        ("4-week", "Lasts 14 weeks."),
+        ("3 months", "Paid in 3 monthly instalments."),
+        ("5 days", "Open 5 daytime slots."),
+        ("one day", "Someone day-dreamed."),
+        ("4 weeks written", "Over 24 weeks written notice."),
+    ]:
+        graded = grade_summary(duration_case([required]), answer(said, ["4 weeks written notice"]))
+        assert codes(graded) == ["missing_fact"], (required, said)
     # a paraphrase is not a number form
     assert codes(
         grade_summary(
