@@ -36,7 +36,7 @@ def test_repo_config_has_the_threshold_and_the_cloud_backend_off() -> None:
 
 def test_the_model_setting_is_unchanged() -> None:
     config = load_config(REPO_ROOT / "back-office.toml")
-    assert (config.model.name, config.model.num_ctx) == ("qwen3:14b", 8192)
+    assert (config.model.name, config.model.num_ctx) == ("gemma4:12b-it-q4_K_M", 8192)
 
 
 def test_no_decision_section_means_defaults_with_the_cloud_off(tmp_path: Path) -> None:

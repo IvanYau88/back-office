@@ -32,9 +32,9 @@ def raw_config() -> dict[str, dict]:  # type: ignore[type-arg]
     }
 
 
-def test_repo_config_loads_and_defaults_to_qwen3() -> None:
+def test_repo_config_loads_and_defaults_to_gemma4() -> None:
     config = load_config(REPO_ROOT / "back-office.toml")
-    assert config.model.name == "qwen3:14b"
+    assert config.model.name == "gemma4:12b-it-q4_K_M"
     assert config.limits.max_retries == 2
     assert config.read_text_file.root == (REPO_ROOT / "examples" / "docs")
 
