@@ -6,7 +6,9 @@ display_name = "Hugo"  # shown on the admin page; the role stays "lead" in code 
 
 [model]
 name = "gemma4:12b-it-q4_K_M"
-base_url = "http://127.0.0.1:11434"  # must be a loopback address
+# Must be an http loopback URL. `localhost` connects to 127.0.0.1 only, never ::1, so for an
+# Ollama that listens only on IPv6 write "http://[::1]:11434".
+base_url = "http://127.0.0.1:11434"
 num_ctx = 8192
 temperature = 0.0
 think = true
