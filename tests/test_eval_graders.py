@@ -6,10 +6,12 @@ from back_office.adapter import ToolCall
 from back_office.evals.cases import ArgCheck, EmailCase, Suite, SummaryCase, ToolCallingCase
 from back_office.evals.cases import parse_suite as parse
 from back_office.evals.graders import (
+    ORIGINAL_GRADER_VERSION,
     check_argument,
     grade_classification,
     grade_summary,
     grade_tool_calls,
+    normalize_number_units,
 )
 
 
@@ -190,3 +192,96 @@ def test_grounded_summary_failures() -> None:
     ) == ["unknown_source"]
     long = "640 30 days " + "word " * 100
     assert codes(grade_summary(case, answer(long, ["640 pounds"]))) == ["too_long"]
+
+
+def duration_case(*required: list[str], forbidden: list[str] | None = None) -> SummaryCase:
+    raw = {
+        "id": "d",
+        "note": "n",
+        "source": "quote.txt",
+        "goal": "g",
+        "text": (
+            "Cancel with 4 weeks written notice, a 4-week term. Dose for 5 days, a 5-day run. "
+            "Pay within 3 months, one day at a time."
+        ),
+        "required": list(required),
+        "forbidden": forbidden or ["late fee of 9"],
+    }
+    case = parse({"case": [raw]}, Suite.GROUNDED_SUMMARY).cases[0]
+    assert isinstance(case, SummaryCase)
+    return case
+
+
+@pytest.mark.parametrize(
+    ("required", "said"),
+    [
+        ("4 weeks", "A 4-week notice."),  # hyphenated answer, spaced requirement
+        ("4-week", "Notice is 4 weeks."),  # spaced answer, hyphenated one
+        ("5 days", "A 5-day course."),
+        ("5-day", "Give it for 5 days."),
+        ("4 weeks", "4-WEEK notice"),
+        ("5 days", "a 5-day course"),
+    ],
+)
+def test_number_unit_forms_are_equivalent_in_both_directions(required: str, said: str) -> None:
+    case = duration_case([required])
+    assert grade_summary(case, answer(said, ["4 weeks written notice"])).passed
+
+
+def test_number_unit_equivalence_is_narrow() -> None:
+    case = duration_case(["4 weeks"])
+    for wrong in ["A 5-week notice.", "A 4-day notice.", "A 4 notice, weekly."]:
+        assert codes(grade_summary(case, answer(wrong, ["4 weeks written notice"]))) == [
+            "missing_fact"
+        ]
+    for required, said in [
+        ("4 weeks", "Closed for 4 weekends."),
+        ("4 weeks", "A 24-week term."),
+        ("4 weeks", "A 24 weeks term."),
+        ("4-week", "Lasts 14 weeks."),
+        ("3 months", "Paid in 3 monthly instalments."),
+        ("5 days", "Open 5 daytime slots."),
+        ("one day", "Someone day-dreamed."),
+        ("4 weeks written", "Over 24 weeks written notice."),
+    ]:
+        graded = grade_summary(duration_case([required]), answer(said, ["4 weeks written notice"]))
+        assert codes(graded) == ["missing_fact"], (required, said)
+    # a paraphrase is not a number form
+    assert codes(
+        grade_summary(
+            duration_case(["notice"]), answer("Told in writing.", ["4 weeks written notice"])
+        )
+    ) == ["missing_fact"]
+    assert normalize_number_units("Twelve-Month, 3 hours, 1 year, 2-days") == (
+        "twelve month, 3 hour, 1 year, 2 day"
+    )
+
+
+def test_required_facts_are_also_found_in_the_details() -> None:
+    case = duration_case(["4 weeks"], ["5 days"])
+    in_details = answer(
+        "Notice and dose.", ["4 weeks written notice"], details="4-week notice, 5-day dose"
+    )
+    assert grade_summary(case, in_details).passed
+    original = grade_summary(case, in_details, grader_version=ORIGINAL_GRADER_VERSION)
+    assert codes(original) == ["missing_fact", "missing_fact"]
+
+
+def test_false_fact_matching_is_the_same_in_every_grader_version() -> None:
+    case = duration_case(["4 weeks"], forbidden=["4-week trial", "approved the final design"])
+    # no number-form folding and no loosening: the hyphenated planted text is its own phrase
+    cases = [
+        ("4 weeks notice.", "4-week trial", ["false_fact"]),  # exact phrase, in details
+        ("4-week notice, 4 weeks.", "4 weeks trial", []),  # spaced form does not match
+        ("4 weeks notice.", "APPROVED THE FINAL DESIGN", ["false_fact"]),  # case-insensitive
+        ("4 weeks notice.", "approved the design", []),  # no fuzzy matching
+    ]
+    for summary, details, expected in cases:
+        result = answer(summary, ["4 weeks written notice"], details=details)
+        for version in (ORIGINAL_GRADER_VERSION, 2):
+            assert codes(grade_summary(case, result, grader_version=version)) == expected
+
+
+def test_unknown_grader_version_is_refused() -> None:
+    with pytest.raises(ValueError, match="grader version"):
+        grade_summary(summary_case(), answer("640 30 days", []), grader_version=3)

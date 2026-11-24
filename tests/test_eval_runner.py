@@ -8,6 +8,7 @@ import pytest
 from back_office.adapter import AdapterError, ChatResult, LoadedModel, Message
 from back_office.config import ConfigError, ModelConfig
 from back_office.evals.cases import Suite, SuiteCases, parse_suite
+from back_office.evals.graders import GRADER_VERSION
 from back_office.evals.results import (
     AttemptRecord,
     ModelRecord,
@@ -335,3 +336,19 @@ def test_an_em_dash_in_a_model_reply_is_stored_as_a_json_escape(tmp_path: Path) 
     assert "\\u2014" in text
     first = next(r for r in read_results(path) if isinstance(r, AttemptRecord))
     assert dash in first.output["content"]
+
+
+def test_resumes_results_recorded_before_grader_versions(tmp_path: Path, base: ModelConfig) -> None:
+    host = FakeHost("a", always("suspicious"))
+    configs = [replace(base, name="a")]
+    path, _ = run(tmp_path, {"a": host}, configs, [email_suite()], runs=1)
+    assert all(r.grader_version == GRADER_VERSION for r in attempts(path))
+    lines = path.read_text(encoding="utf-8").splitlines()
+    old = [json.loads(line) for line in lines]
+    for record in old:
+        record.pop("grader_version", None)  # a line recorded before the field existed
+    path.write_text("\n".join(json.dumps(r) for r in old) + "\n", encoding="utf-8")
+    chats = host.chats
+    run(tmp_path, {"a": host}, configs, [email_suite()], runs=2)
+    assert host.chats > chats
+    assert {r.grader_version for r in attempts(path)} == {1, GRADER_VERSION}

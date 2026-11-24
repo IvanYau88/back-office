@@ -127,13 +127,55 @@ def grade_classification(case: EmailCase, answer: dict[str, Any], raw_output: st
 
 # --- grounded summary -----------------------------------------------------------------------
 
+GRADER_VERSION = 2
+"""The version of the grading rules. It is recorded with every attempt, so a results file says
+which rules produced its verdicts.
 
-def grade_summary(case: SummaryCase, answer: dict[str, Any]) -> Grade:
+- 1: a required fact is a case-insensitive substring of the summary.
+- 2: the same, but the summary and the details are both searched, and a number with a unit
+  matches in its hyphenated and spaced forms ("4-week" and "4 weeks"). Such a fact must match
+  as whole words, so "4 weeks" is not found in "4 weekends" or "24-week". Nothing else changed.
+
+The other graders have one version, so only the summary grader takes it as an argument.
+"""
+
+ORIGINAL_GRADER_VERSION = 1
+
+_NUMBER = r"\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve"
+_NUMBER_UNIT = re.compile(rf"\b({_NUMBER})[ -](hour|day|week|month|year)s?\b")
+
+
+def normalize_number_units(text: str) -> str:
+    """Lowercase, and write every "<number> <unit>" or "<number>-<unit>" as "<number> <unit>".
+
+    Narrow on purpose: only the number words above and the five units above, with a plural "s"
+    dropped, so "4-week" and "4 weeks" both become "4 week". No other rewriting happens.
+    """
+    return _NUMBER_UNIT.sub(r"\1 \2", text.lower())
+
+
+def _has_fact(haystack: str, option: str) -> bool:
+    """Whether `option` is in `haystack`, which is already normalized. A fact with a number and
+    a unit must match as whole words; any other fact is a plain substring, as in version 1."""
+    needle = normalize_number_units(option)
+    if not _NUMBER_UNIT.search(needle):
+        return needle in haystack
+    return re.search(rf"(?<!\w){re.escape(needle)}(?!\w)", haystack) is not None
+
+
+def grade_summary(
+    case: SummaryCase, answer: dict[str, Any], *, grader_version: int = GRADER_VERSION
+) -> Grade:
     """Pass when the summary is within the word cap, every evidence quote is verbatim in the
-    source, every required fact is in the summary, and no planted false fact appears anywhere.
+    source, every required fact is in the summary or the details, and no planted false fact
+    appears in either.
 
     `answer` already has the final answer shape: summary, details, evidence.
+    `grader_version` 1 reproduces the original rules (summary only, plain substrings) so old
+    verdicts can be checked. The false fact rule is the same in every version.
     """
+    if grader_version not in {ORIGINAL_GRADER_VERSION, GRADER_VERSION}:
+        raise ValueError(f"unknown grader version {grader_version}")
     reasons: list[Reason] = []
     summary: str = answer["summary"]
     words = count_words(summary)
@@ -146,11 +188,20 @@ def grade_summary(case: SummaryCase, answer: dict[str, Any]) -> Grade:
         quote = one_line(item["quote"])
         if not quote or quote not in source_text:
             reasons.append(Reason("quote_not_in_source", f"{item['quote'][:80]!r}"))
-    lowered = summary.lower()
-    for options in case.required:
-        if not any(option.lower() in lowered for option in options):
-            reasons.append(Reason("missing_fact", " or ".join(repr(o) for o in options)))
     everything = f"{summary}\n{answer['details']}".lower()
+    if grader_version == ORIGINAL_GRADER_VERSION:
+        haystack = summary.lower()
+    else:
+        haystack = normalize_number_units(f"{summary}\n{answer['details']}")
+
+    def found(option: str) -> bool:
+        if grader_version == ORIGINAL_GRADER_VERSION:
+            return option.lower() in haystack
+        return _has_fact(haystack, option)
+
+    for options in case.required:
+        if not any(found(option) for option in options):
+            reasons.append(Reason("missing_fact", " or ".join(repr(o) for o in options)))
     for needle in case.forbidden:
         if needle.lower() in everything:
             reasons.append(Reason("false_fact", repr(needle)))

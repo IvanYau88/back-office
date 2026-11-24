@@ -42,6 +42,7 @@ This file is the project's committed home for project-intrinsic agent knowledge:
   The real loop retries an Ollama tool-call parse error (`MalformedResponseError`) within `max_retries`, like the eval does.
   Eval inputs reuse the subagent prompt builders in `subagent.py`, so editing those prompts changes every case hash and an older results file can no longer be resumed.
   Real-model eval runs stay out of CI.
+  Attempts record `grader_version`; changing grading rules means bumping `GRADER_VERSION`, keeping the old rules reproducible, and regrading into a separate file (`eval regrade`), never editing a results file.
 - Log record shape lives only in `logs.py` (`LogRecord`).
   The admin page reads it from there.
 - "Decided" for a task is defined once in `admin/service.py` (`is_decided`, `needs_captain`, `board_status`), so the rail badge and the Needs you column cannot disagree.

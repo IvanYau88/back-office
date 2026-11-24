@@ -11,6 +11,7 @@ from back_office.brief import BriefError, load_brief
 from back_office.config import ConfigError, load_config
 from back_office.evals.cases import CaseError, Suite, load_all
 from back_office.evals.events import EventsError, load_events
+from back_office.evals.regrade import read_regrades, regrade, status_counts, write_regrades
 from back_office.evals.report import render
 from back_office.evals.results import ResultsError, read_results
 from back_office.evals.runner import RunAbortedError, load_candidates, run_eval
@@ -97,7 +98,23 @@ def build_parser() -> argparse.ArgumentParser:
         help="also pair these two models (repeatable); the top two are always paired",
     )
     eval_report.add_argument(
+        "--regrade",
+        type=Path,
+        help="a file made by `eval regrade`: adds a table of recorded and regraded verdicts",
+    )
+    eval_report.add_argument(
         "--output", type=Path, help="write the report here instead of standard output"
+    )
+    eval_regrade = eval_commands.add_parser(
+        "regrade",
+        help="grade saved summary answers again with the current grader, calling no model",
+    )
+    eval_regrade.add_argument("results", type=Path, help="results file; it is not changed")
+    eval_regrade.add_argument(
+        "--cases", type=Path, default=Path("evals/cases"), help="case directory"
+    )
+    eval_regrade.add_argument(
+        "--output", type=Path, required=True, help="new regrade file; must not exist"
     )
     gmail_login = commands.add_parser("gmail-login", help="sign in one Gmail account, read-only")
     gmail_login.add_argument(
@@ -165,6 +182,8 @@ def _eval_main(args: argparse.Namespace) -> int:
     try:
         if args.eval_command == "report":
             return _eval_report(args)
+        if args.eval_command == "regrade":
+            return _eval_regrade(args)
         return _eval_run(args)
     except (ConfigError, CaseError, ResultsError, EventsError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -207,6 +226,18 @@ def _interrupt(signum: int, frame: object) -> None:
     raise KeyboardInterrupt
 
 
+def _eval_regrade(args: argparse.Namespace) -> int:
+    records = read_results(args.results)
+    if not records:
+        raise ResultsError(f"no results in {args.results}")
+    regrades = regrade(records, load_all(args.cases, (Suite.GROUNDED_SUMMARY,)))
+    write_regrades(args.output, regrades)
+    for status, count in sorted(status_counts(regrades).items()):
+        print(f"{status}: {count}")
+    print(f"regrade: {args.output}")
+    return EXIT_OK
+
+
 def _eval_report(args: argparse.Namespace) -> int:
     records = read_results(args.results)
     if not records:
@@ -225,6 +256,7 @@ def _eval_report(args: argparse.Namespace) -> int:
             notes=notes,
             events=events,
             compare=[(a, b) for a, b in args.compare],
+            regrades=read_regrades(args.regrade) if args.regrade else (),
         )
     except ValueError as exc:
         raise ResultsError(str(exc)) from exc

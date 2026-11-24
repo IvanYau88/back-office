@@ -67,6 +67,9 @@ class AttemptRecord:
     output: dict[str, Any]  # the last reply: content and tool calls
     input: dict[str, Any] | None  # messages and tool names; kept only when it did not pass
     timestamp: str
+    # Which grading rules produced the outcome. Lines recorded before this field existed were
+    # graded by version 1, so that is the default when reading them.
+    grader_version: int = 1
     type: str = field(default="attempt", init=False)
     version: int = field(default=FORMAT_VERSION, init=False)
 

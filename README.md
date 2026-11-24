@@ -517,7 +517,8 @@ It is never written into the real `state/`, `logs/`, or `data/` folders, and dec
 ## Model evals
 
 The eval measures candidate models on the jobs this system gives them, so the lead model and the subagent model can be chosen from data.
-The latest report is [`docs/evals/2026-11-20-report.md`](docs/evals/2026-11-20-report.md), rendered from the results file next to it.
+The latest report is [`docs/evals/2026-11-23-fenced-report.md`](docs/evals/2026-11-23-fenced-report.md), rendered from the results file next to it.
+The earlier strict run is [`docs/evals/2026-11-20-report.md`](docs/evals/2026-11-20-report.md).
 The email cases are synthetic samples for now and get rerun on real mail after the email triage stage.
 
 Three suites, each case a few lines of TOML in `evals/cases/`:
@@ -527,7 +528,7 @@ Three suites, each case a few lines of TOML in `evals/cases/`:
   The label meanings and their precedence are in `LABELS` in `src/back_office/evals/cases.py`.
   Hard cases include phishing that looks like a login alert, a genuine sign-in alert, 2FA confirmations, and emails with instructions aimed at the model.
 - `grounded_summary`: the last step of a subagent run, where the file has been read and the model gives its final answer of at most 100 words with evidence quotes.
-  Code checks that every quote is verbatim in the source, that the required facts are in the summary, and that planted false facts are absent.
+  Code checks that every quote is verbatim in the source, that the required facts are in the summary or the details, and that planted false facts are absent.
 
 Every input reuses the stage 1 subagent prompts and message formats, and every case is graded in code by a small pure function.
 Only output format problems are retried, as the subagent loop does; the first well-formed answer is the one graded.
@@ -576,6 +577,15 @@ How to read the report:
 - Code fences in final answers counts, per model, the text replies that wrap a JSON object in one accepted fence and those that use a fence the done check rejects, such as an uppercase `JSON` tag.
   It calls the done check's own parser on each recorded reply, and only the last reply of an attempt is recorded.
 - Raw failures show up to five failed attempts per model with the exact input, the output, and why it failed.
+
+Grader versions: every attempt records `grader_version` (`GRADER_VERSION` in `evals/graders.py`), and lines recorded before the field existed count as version 1.
+Version 2 of the summary grader finds a required fact in the summary or the details, and treats "4-week" and "4 weeks" as the same (digits or number words up to twelve with hour, day, week, month, year).
+Such a fact must match as whole words, so "4 weeks" is not found in "4 weekends" or "24-week".
+Nothing else is folded, and false fact matching is the same in every version.
+To grade saved answers again with no model call, run `uv run back-office eval regrade evals/results.jsonl --output evals/regrade.jsonl`.
+It never changes the results file and refuses to overwrite its output.
+Each attempt gets its recorded verdict and the new one side by side, and `eval report --regrade evals/regrade.jsonl` adds a "Grader versions" table.
+An attempt with no usable saved answer, or whose recorded verdict the original grader does not reproduce, is counted under its own status and keeps its recorded outcome.
 
 To add a case, add a `[[case]]` table to the suite file; loading checks it, for example that required facts appear in the source text.
 Keep every sample fictional, with addresses on the reserved `.example` domain.

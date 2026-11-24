@@ -24,6 +24,7 @@ from back_office.adapter import (
 )
 from back_office.config import ConfigError, ModelConfig
 from back_office.evals.cases import Case, SuiteCases
+from back_office.evals.graders import GRADER_VERSION
 from back_office.evals.results import (
     AttemptRecord,
     ModelRecord,
@@ -289,6 +290,7 @@ def _run_model(
                     if passed
                     else {"messages": result.messages, "tools": list(result.tools)},
                     timestamp=now_iso(),
+                    grader_version=GRADER_VERSION,
                 )
             )
             status = result.outcome.value
