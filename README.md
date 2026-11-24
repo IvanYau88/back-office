@@ -615,7 +615,7 @@ any state --sign-in problem or failed write--> FAILED
 - SUMMARIZE runs only for `needs-action`, `suspicious`, `other`, and for a message no backend could sort.
   The summarizer reads the whole message, so `TriageSetup` accepts only a `LocalSummarizer` (`src/back_office/summarizer.py`), which takes exactly an `OllamaAdapter`.
   Every `ModelConfig` refuses a `base_url` that is not a loopback address.
-  Before every message, the summarizer checks that the adapter still sends with its own HTTP code to that address, so an adapter given another transport, at creation or later, is refused before any mail text reaches it, and the message gets a summary written by code.
+  Before every message, the summarizer checks that the adapter still sends with its own HTTP code to that address, so an adapter given another transport is refused before any mail text reaches it: when the summarizer is made, which fails, or later, when the message gets a summary written by code.
   Its answer must have quotes that appear verbatim in the message.
   If it fails or its quotes do not check out, a summary written by code (sender and subject, with the Subject header as evidence) stands in.
 - PROPOSE writes one `needs_you` task per such message, so it shows in "Needs you".
@@ -679,6 +679,7 @@ src/back_office/
   gmail/content.py          the only code that gives decide() content a mail source
   gmail/commands.py         gmail-login, gmail-status, and gmail-labels
   tools/gmail_tools.py      the read-only list-unread and read-message tools
+  summarizer.py             the local summarizer, the only one triage accepts
   triage/                   the triage state machine, summary checks, and proposal records
   evals/                    model evals: cases, graders, stats, runner, report
 docs/                       admin page screenshots
