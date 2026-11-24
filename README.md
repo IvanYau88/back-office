@@ -527,7 +527,7 @@ Three suites, each case a few lines of TOML in `evals/cases/`:
   The label meanings and their precedence are in `LABELS` in `src/back_office/evals/cases.py`.
   Hard cases include phishing that looks like a login alert, a genuine sign-in alert, 2FA confirmations, and emails with instructions aimed at the model.
 - `grounded_summary`: the last step of a subagent run, where the file has been read and the model gives its final answer of at most 100 words with evidence quotes.
-  Code checks that every quote is verbatim in the source, that the required facts are in the summary, and that planted false facts are absent.
+  Code checks that every quote is verbatim in the source, that the required facts are in the summary or the details, and that planted false facts are absent.
 
 Every input reuses the stage 1 subagent prompts and message formats, and every case is graded in code by a small pure function.
 Only output format problems are retried, as the subagent loop does; the first well-formed answer is the one graded.
