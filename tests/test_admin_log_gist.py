@@ -67,6 +67,27 @@ def test_a_none_value_is_skipped_when_choosing_what_to_show() -> None:
     assert gist(record) == 'read_text_file({"path": "a.txt"}) - not_found'
 
 
+@pytest.mark.parametrize(
+    "source",
+    [
+        {"account": "personal", "labels": ["INBOX"]},  # written before the address was logged
+        {"account": "home", "address": "captain@example.com", "labels": ["INBOX"]},
+        None,
+    ],
+)
+def test_the_logs_view_reads_decision_records_with_or_without_a_source_address(
+    tmp_path: Path, source: dict[str, object] | None
+) -> None:
+    record = decision_record(World(local=[answer("urgent", 0.9)]))
+    assert isinstance(record.input, dict)
+    record = LogRecord(**{**record.__dict__, "input": {**record.input, "source": source}})
+    path = tmp_path / "steps.jsonl"
+    JsonlLogger(path).write(record)
+    index = LogIndex(path)
+    index.refresh()
+    assert [entry.gist for entry in index._entries] == ["decided urgent 0.9 local"]
+
+
 def test_the_logs_view_shows_a_real_decision_line_without_the_mail(tmp_path: Path) -> None:
     path = tmp_path / "steps.jsonl"
     world = World(local=[answer("urgent", 0.9)])

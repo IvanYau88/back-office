@@ -8,6 +8,8 @@ keeps a caller from skipping it:
 - The source is not an argument. It travels inside the request's `Content`, and only the Gmail
   builder (`gmail/content.py`) can attach one, so the switch checks the source of exactly the
   text that would be sent.
+- A source is matched on the mailbox's address, which Google's profile endpoint proved when the
+  mailbox was opened. The account label is a name the captain picks, so it is never read here.
 - `CloudBackend.ask_cloud` takes a `CloudPermit`. A permit is immutable, names the one request
   object it was issued for, and is redeemable only while `CloudGate.ask` is calling the backend
   with it, once. Every real backend must call `redeem_permit` before it sends anything:
@@ -18,11 +20,11 @@ keeps a caller from skipping it:
 
 The answer is no unless the source is explicitly switched on. Content with no source, a source
 that is not exactly a `MailSource`, a malformed one, or one that is not listed gets no. Mail
-with several labels needs every label switched on, unless its whole account is. A no is a
+with several labels needs every label switched on, unless its whole mailbox is. A no is a
 normal result: the decision is made by the local backend instead of failing.
 
 A later rule that some sources may never be sent (such as finance) belongs in
-`SourcePolicy.reason_for`, which sees the account and every label id, and a backend can check
+`SourcePolicy.reason_for`, which sees the address and every label id, and a backend can check
 the same `MailSource` that `redeem_permit` returns.
 """
 
@@ -43,8 +45,8 @@ from back_office.decide.source import (
     Content,
     MailSource,
     Source,
+    check_address,
     check_entries,
-    check_fields,
     check_labels,
 )
 
@@ -52,7 +54,7 @@ from back_office.decide.source import (
 class SendReason(StrEnum):
     """Why content may or may not be sent to the cloud backend."""
 
-    ALLOWED_ACCOUNT = "allowed_account"  # the whole account is switched on
+    ALLOWED_ACCOUNT = "allowed_account"  # the whole mailbox is switched on
     ALLOWED_FOLDER = "allowed_folder"  # every label of the mail is switched on
     CLOUD_DISABLED = "cloud_disabled"  # the cloud backend is off, or none is set up
     NO_SOURCE = "no_source"  # the content is not mail the Gmail builder fetched
@@ -141,24 +143,26 @@ class SendVerdict:
 class SourcePolicy:
     """Default deny. Says yes only for mail whose source matches explicit config entries.
 
-    A whole-account entry covers all mail fetched with that account. A folder entry is a Gmail
-    label id, and mail is covered by folder entries only if every one of its labels is listed.
+    An entry names a mailbox by its email address, and matches only mail fetched from the
+    mailbox Google proved has that address. The account label is never read. A whole-mailbox
+    entry covers all mail fetched from it. A folder entry is a Gmail label id, and mail is
+    covered by folder entries only if every one of its labels is listed.
     The cloud backend being switched off, or no entries, means no for every source.
     """
 
-    __slots__ = ("_accounts", "_enabled", "_folders")
+    __slots__ = ("_enabled", "_folders", "_mailboxes")
 
     def __init__(self, *, enabled: bool, sources: Iterable[Source]) -> None:
         if type(enabled) is not bool:
             raise TypeError("enabled must be true or false")
         entries = check_entries(sources)
         self._enabled = enabled
-        self._accounts = frozenset(e.account for e in entries if e.folder is None)
+        self._mailboxes = frozenset(e.address for e in entries if e.folder is None)
         folders: dict[str, set[str]] = {}
         for e in entries:
             if e.folder is not None:
-                folders.setdefault(e.account, set()).add(e.folder)
-        self._folders = {account: frozenset(labels) for account, labels in folders.items()}
+                folders.setdefault(e.address, set()).add(e.folder)
+        self._folders = {address: frozenset(labels) for address, labels in folders.items()}
 
     def reason_for(self, source: object) -> SendReason:
         """May mail from `source` be sent to the cloud backend? Never raises."""
@@ -171,12 +175,12 @@ class SourcePolicy:
             return SendReason.UNKNOWN_SOURCE
         return self._match(*checked)
 
-    def _match(self, account: str, labels: frozenset[str]) -> SendReason:
-        """A whole-account entry covers any labels. Otherwise every label must be listed, and
+    def _match(self, address: str, labels: frozenset[str]) -> SendReason:
+        """A whole-mailbox entry covers any labels. Otherwise every label must be listed, and
         mail with no label is not covered by folder entries."""
-        if account in self._accounts:
+        if address in self._mailboxes:
             return SendReason.ALLOWED_ACCOUNT
-        listed = self._folders.get(account, frozenset())
+        listed = self._folders.get(address, frozenset())
         if labels and labels <= listed:
             return SendReason.ALLOWED_FOLDER
         return SendReason.LABEL_NOT_LISTED if labels & listed else SendReason.NOT_LISTED
@@ -195,7 +199,8 @@ class SourcePolicy:
 
 
 def _read_source(source: object) -> tuple[str, frozenset[str]] | None:
-    """The account and labels of an exact, well formed `MailSource`, else None. Never raises.
+    """The proven address and labels of an exact, well formed `MailSource`, else None. Never
+    raises. The account label is not read: it is a display name and decides nothing.
 
     A subclass could override `==`, `hash`, or set operations to look like any entry, so only
     an exact MailSource counts, and its fields are read once and checked again.
@@ -203,8 +208,7 @@ def _read_source(source: object) -> tuple[str, frozenset[str]] | None:
     try:
         if type(source) is not MailSource:
             return None
-        account, _ = check_fields(source.account, None)
-        return account, check_labels(source.labels)
+        return check_address(source.address), check_labels(source.labels)
     except Exception:
         return None
 

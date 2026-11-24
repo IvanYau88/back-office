@@ -202,6 +202,35 @@ def test_login_refuses_one_mailbox_under_two_labels(gmail: GmailConfig) -> None:
     assert f"{EMAIL} is already signed in as account '{ACCOUNT}'" in text(env.err)
 
 
+@pytest.mark.parametrize("unsafe", ["readable_by_others", "symlink"])
+def test_login_skips_and_never_trusts_another_label_whose_token_file_is_unsafe(
+    gmail: GmailConfig, tmp_path: Path, unsafe: str
+) -> None:
+    """Another label's token file that is world readable or a link cannot be compared, and what
+    it says is not trusted. It must not stop this sign-in after the captain already consented
+    in the browser: `gmail-status` is what reports it."""
+    write_client(gmail)
+    other = write_token(gmail, account="work")  # claims the address about to sign in
+    if unsafe == "symlink":
+        target = tmp_path / "elsewhere.json"
+        other.rename(target)
+        other.symlink_to(target)
+    else:
+        other.chmod(0o644)
+    before = other.read_bytes()
+    browser = BrowserTerminal()
+    env, logger = make_env(FakeGoogle(), browser)
+
+    assert commands.login(gmail, ACCOUNT, env) == EXIT_OK
+    browser.join()
+
+    assert json.loads(token_path(gmail).read_text())["email"] == EMAIL
+    assert other.read_bytes() == before
+    assert other.is_symlink() is (unsafe == "symlink")
+    assert text(env.err) == ""
+    assert logger.records[-1].output == {"outcome": "signed_in"}
+
+
 @pytest.mark.parametrize(
     "label", ["../escape", "a/b", "Personal", "", "-x", "x" * 33, "work.json", "a b", "é"]
 )

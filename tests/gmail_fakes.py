@@ -4,6 +4,7 @@ import base64
 import http.client
 import io
 import json
+import tempfile
 import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -13,7 +14,8 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from back_office.config import GmailConfig
-from back_office.gmail.http import HttpResponse
+from back_office.gmail.client import FetchedMessage, GmailClient, connect
+from back_office.gmail.http import GoogleHttp, HttpResponse
 from back_office.gmail.policy import (
     GMAIL_READONLY_SCOPE,
     LABELS_URL,
@@ -21,6 +23,8 @@ from back_office.gmail.policy import (
     PROFILE_URL,
     TOKEN_URL,
 )
+from back_office.gmail.secret import Secret
+from back_office.gmail.storage import ClientInfo, SecretsStore, StoredToken
 
 # Distinctive values, so a leak anywhere is easy to find.
 CLIENT_ID = "1234-test.apps.googleusercontent.com"
@@ -274,6 +278,57 @@ def two_accounts(google: FakeGoogle) -> FakeGoogle:
     google.refresh_by_token[WORK_REFRESH_TOKEN] = refresh_ok(WORK_ACCESS_TOKEN)
     google.profile_by_token[WORK_ACCESS_TOKEN] = profile_ok(WORK_EMAIL)
     return google
+
+
+def address_of(account: str) -> str:
+    """The address of the mailbox tests keep under `account`. A label that is neither of the
+    captain's two gets an address of its own, so no two labels share a mailbox by accident."""
+    known = {ACCOUNT: EMAIL, "work": WORK_EMAIL}
+    return known.get(account, f"{account}@other.example")
+
+
+def signed_in(
+    account: str = ACCOUNT,
+    email: str = EMAIL,
+    refresh_token: str = REFRESH_TOKEN,
+    *,
+    scopes: frozenset[str] = frozenset({GMAIL_READONLY_SCOPE}),
+    issued_at: datetime = NOW,
+) -> StoredToken:
+    """A sign-in for `account`, made the only way one can be: recorded by a secrets store, here
+    a throwaway one. It records only what it is told, so `email` need not be the address the
+    refresh token opens: `connect` is what proves that."""
+    with tempfile.TemporaryDirectory() as directory:
+        return SecretsStore(Path(directory)).record_sign_in(
+            account, email, Secret(refresh_token), scopes, issued_at
+        )
+
+
+def open_mailbox(
+    google: FakeGoogle,
+    account: str = ACCOUNT,
+    *,
+    email: str = EMAIL,
+    refresh_token: str = REFRESH_TOKEN,
+) -> GmailClient:
+    """A client for `account`, opened the only way one can be: by `connect`, which refreshes
+    the token and proves the mailbox's address. The two sign-in requests are then forgotten,
+    so a test sees only the requests the code under test sends."""
+    token = signed_in(account, email, refresh_token)
+    client = ClientInfo(CLIENT_ID, Secret(CLIENT_SECRET))
+    gmail, _ = connect(GoogleHttp(google, lambda *args: None), client, token)
+    google.requests.clear()
+    return gmail
+
+
+def fetched(account: str, resource: dict[str, Any], *, email: str | None = None) -> FetchedMessage:
+    """`resource`, fetched through a client opened on `account`: the only way to get mail that
+    `back_office.gmail.content` will build into content. The mailbox is the one at
+    `address_of(account)`, unless `email` names another, and Google proves it."""
+    address = address_of(account) if email is None else email
+    google = FakeGoogle(profile_reply=profile_ok(address))
+    google.messages[str(resource["id"])] = (200, resource)
+    return open_mailbox(google, account, email=address).message(str(resource["id"]))
 
 
 class BrowserTerminal(io.StringIO):

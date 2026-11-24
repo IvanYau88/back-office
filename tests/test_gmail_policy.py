@@ -4,7 +4,7 @@ import pickle
 
 import pytest
 
-from back_office.gmail.client import GmailClient
+from back_office.gmail.client import GmailClient, read_profile
 from back_office.gmail.errors import NetworkPolicyError, ScopeError
 from back_office.gmail.http import GoogleHttp
 from back_office.gmail.oauth import AccessToken
@@ -91,16 +91,18 @@ def test_a_gmail_client_cannot_be_built_with_another_scope() -> None:
     object.__setattr__(forged, "value", Secret("t"))
     object.__setattr__(forged, "scopes", frozenset({"https://mail.google.com/"}))
     with pytest.raises(ScopeError):
-        GmailClient(http, forged)
+        GmailClient(http, forged, "personal", "captain@example.com")
+    with pytest.raises(ScopeError):
+        read_profile(http, forged)
     with pytest.raises(TypeError):
-        GmailClient(http, "a raw token")  # type: ignore[arg-type]
+        GmailClient(http, "a raw token", "personal", "captain@example.com")  # type: ignore[arg-type]
     good = AccessToken(Secret("t"), frozenset({GMAIL_READONLY_SCOPE}))
-    assert GmailClient(http, good).profile().email
+    assert read_profile(http, good).email
 
 
 def test_the_gmail_client_only_reads() -> None:
     public = {name for name in vars(GmailClient) if not name.startswith("_")}
-    assert public == {"labels", "message", "profile", "scopes", "unread"}
+    assert public == {"account", "address", "labels", "message", "profile", "scopes", "unread"}
 
 
 def test_a_secret_never_prints_its_value() -> None:

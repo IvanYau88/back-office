@@ -4,7 +4,7 @@
 FETCH     list the account's unread mail and read each message        (read-only Gmail calls)
 CLASSIFY  decide() sorts each message into one category               (the only judgment call
                                                                        that may reach a backend)
-SUMMARIZE the messages that need attention get a summary with quotes  (a local Summarizer)
+SUMMARIZE the messages that need attention get a summary with quotes  (the LocalSummarizer)
 PROPOSE   one proposal record per such message, in "Needs you"
 any state --a sign-in problem or a failed write--> FAILED
 PROPOSE --done--> DONE
@@ -16,8 +16,11 @@ does not mark mail as read, so an unread message stays unread until the captain 
 A proposal is a record only: see `proposal.py`.
 
 Mail text goes to `decide()` as `Content` built by `back_office.gmail.content`, which is what
-binds the mail's source, so the per-source switch judges exactly the mail it would send. Mail
-text is never logged here. The report and the log hold ids, categories, and class names only.
+binds the mail's source, so the per-source switch judges exactly the mail it would send. The
+account is the one the client proved when `connect` opened it: the workflow is never told an
+account label, so it cannot label one mailbox's mail as another's. Apart from `decide()`, mail
+text goes only to the `LocalSummarizer`, the one summarizer a `TriageSetup` accepts. Mail text
+is never logged here. The report and the log hold ids, categories, and class names only.
 A message that cannot be read or summarized is never hidden: a summary written by code stands
 in for a missing model summary, and a message that cannot be read is reported with the name of
 the error.
@@ -32,6 +35,7 @@ from back_office.evals.cases import LABELS
 from back_office.gmail.client import MAX_UNREAD, GmailClient
 from back_office.gmail.content import message_content, message_headers
 from back_office.gmail.errors import GmailAuthError, SignInRequiredError
+from back_office.summarizer import LocalSummarizer
 from back_office.tasks import TaskStore, make_title, new_request_id, new_task_id, truncate_words
 from back_office.triage.proposal import (
     AGENT,
@@ -41,13 +45,14 @@ from back_office.triage.proposal import (
     ProposedAction,
     write_proposal,
 )
-from back_office.triage.summary import Summarizer, check_summary
+from back_office.triage.summary import check_summary
 
 OTHER = "other"
 CATEGORIES: tuple[str, ...] = (*LABELS, OTHER)
 """The eval's category labels, read from `evals/cases.py`, plus "other"."""
 
 DEFAULT_MAX_MESSAGES = 25
+SUMMARIZER_NOT_LOCAL = "summarizer_not_local"  # a forced setup's summarizer was refused
 FALLBACK_WORDS = 40
 
 QUESTION = (
@@ -68,14 +73,22 @@ class State(StrEnum):
 
 @dataclass(frozen=True)
 class TriageSetup:
-    """What a run uses. Fixed before it starts."""
+    """What a run uses. Fixed before it starts.
+
+    `summarizer` reads full mail text, so it must be exactly a `LocalSummarizer`, which reaches
+    a model only through a `LocalModel` on this machine. Any other object is refused here,
+    before any mail is read: a cloud backend, an object that only looks like a summarizer, or
+    a subclass. Mail reaches the cloud backend only through `decide()` and its switch.
+    """
 
     decisions: DecisionSetup
-    summarizer: Summarizer
+    summarizer: LocalSummarizer
     store: TaskStore
     max_messages: int = DEFAULT_MAX_MESSAGES
 
     def __post_init__(self) -> None:
+        if type(self.summarizer) is not LocalSummarizer:
+            raise TypeError("the summarizer must be a LocalSummarizer, which runs on this machine")
         if type(self.max_messages) is not int or not 1 <= self.max_messages <= MAX_UNREAD:
             raise ValueError(f"max_messages must be a whole number from 1 to {MAX_UNREAD}")
 
@@ -100,7 +113,7 @@ class TriageReport:
     account: str
     outcomes: tuple[MessageOutcome, ...]
     more_unread: bool = False  # unread mail beyond `max_messages` was not looked at
-    error: str | None = None  # the class name that ended a FAILED run
+    error: str | None = None  # the class name or fixed code that ended a FAILED run
 
     @property
     def proposals(self) -> tuple[MessageOutcome, ...]:
@@ -128,7 +141,6 @@ class _Item:
 class _Run:
     setup: TriageSetup
     gmail: GmailClient
-    account: str
     request_id: str = field(default_factory=new_request_id)
     log_task_id: str = field(default_factory=new_task_id)  # groups this run's DECISION records
     items: list[_Item] = field(default_factory=list)
@@ -137,9 +149,14 @@ class _Run:
     error: str | None = None
 
 
-def run_triage(gmail: GmailClient, account: str, setup: TriageSetup) -> TriageReport:
-    """Triage one account's unread mail. `account` is the label the mail is fetched with."""
-    run = _Run(setup, gmail, account)
+def run_triage(gmail: GmailClient, setup: TriageSetup) -> TriageReport:
+    """Triage the unread mail of the mailbox `gmail` opened. Whose mail it is comes from
+    `gmail.address`, which `connect` proved, so there is no separate label to get wrong."""
+    if type(gmail) is not GmailClient:
+        raise TypeError("run_triage needs the GmailClient that connect() opened")
+    if type(setup) is not TriageSetup:
+        raise TypeError("run_triage needs a TriageSetup")
+    run = _Run(setup, gmail)
     state = State.FETCH
     while state not in {State.DONE, State.FAILED}:
         match state:
@@ -163,9 +180,9 @@ def _fetch(run: _Run) -> State:
     run.more_unread = page.more
     for ref in page.messages:
         try:
-            resource = run.gmail.message(ref.id)
-            content = message_content(run.account, resource)
-            headers = message_headers(resource)
+            fetched = run.gmail.message(ref.id)
+            content = message_content(fetched)
+            headers = message_headers(fetched)
         except SignInRequiredError as exc:
             run.error = type(exc).__name__  # every later read would fail the same way
             return State.FAILED
@@ -198,6 +215,11 @@ def _classify(run: _Run) -> State:
 
 
 def _summarize(run: _Run) -> State:
+    if type(run.setup.summarizer) is not LocalSummarizer:
+        # `TriageSetup` checked this, but a frozen dataclass can still be forced. Mail text goes
+        # to no summarizer but the local one, so the run stops before any is given to it.
+        run.error = SUMMARIZER_NOT_LOCAL
+        return State.FAILED
     for item in run.items:
         if item.action is None:
             continue
@@ -230,7 +252,7 @@ def _propose(run: _Run) -> State:
         decided = item.decided
         proposal = Proposal(
             request_id=run.request_id,
-            account=run.account,
+            account=run.gmail.account,
             message_id=item.message_id,
             subject=make_title(item.subject),
             category=decided.option if decided else None,
@@ -264,7 +286,7 @@ def _report(run: _Run, state: State) -> TriageReport:
     return TriageReport(
         state=state,
         request_id=run.request_id,
-        account=run.account,
+        account=run.gmail.account,
         outcomes=(*run.skipped, *outcomes),
         more_unread=run.more_unread,
         error=run.error,

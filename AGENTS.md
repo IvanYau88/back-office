@@ -26,13 +26,17 @@ This file is the project's committed home for project-intrinsic agent knowledge:
 - Decisions: `decide/switch.py` is the one place that says what may be sent to the cloud backend, and `CloudGate.ask` is the only route to it.
   Never log context text, a backend's raw answer, or exception text.
   `RawAnswer` and the triage summarizer's `RawSummary` are deliberately not dataclasses, because `LogRecord.to_json` uses `asdict`; `tests/test_decide_no_echo.py` guards this.
-  A mail source is never an argument: it is bound to `Content`, and only `gmail/content.py` sets it, from the fetching account and the API's `labelIds`.
+  A mail source is never an argument: it is bound to `Content`, and only `gmail/content.py` sets it, from the fetching mailbox and the API's `labelIds`.
+  The switch matches the mailbox's address, which `connect()` reads from Google's profile endpoint; an account label is a display name and must never decide what may be sent.
   A real cloud backend's `ask_cloud` must start with `redeem_permit(request, permit)`.
   `tests/test_decide_boundary.py` drives `decide()` with a counting fake cloud backend, and its source scans enforce all of the above.
   Keep it passing, and route new code through `CloudGate.ask` and the Gmail builder instead of editing that test.
   See [Decisions](README.md#decisions).
 - Triage (`triage/`, `tools/gmail_tools.py`): read-only and records only.
-  Mail enters `decide()` only as `Content` from `gmail/content.py`, and the `Summarizer` seam is local-only with no route to the cloud backend.
+  Mail enters `decide()` only as `Content` from `gmail/content.py`, built from a `FetchedMessage`; the mailbox's address and label come from the `GmailClient`, which only `connect()` builds, so never pass an address or an account label next to a client.
+  `TriageSetup` takes exactly a `LocalSummarizer` (`summarizer.py`) over exactly an `adapter.py` `LocalModel`, which validates its own construction and connects only to the `LoopbackAddress` it checked; never accept a model by what it looks like (`tests/test_triage_summarizer.py`).
+  Tests fake Ollama for it below the model, at `http.client`, with `tests/fakes.py` `fake_ollama_port`.
+  Only `gmail/storage.py` makes a `StoredToken` (`SecretsStore.record_sign_in` or a token file), and `record_sign_in` holds the only copy of the one-label-one-address rule.
   Mail text is never logged by triage code; `tests/test_triage_workflow.py` scans the code for write calls and checks this.
   Each proposal also writes one TERMINAL step record, because the admin page needs a request id in the task's log to record Allow or Deny.
   Category labels come from `LABELS` in `evals/cases.py`, so keep one list.

@@ -17,7 +17,8 @@ from back_office.config import (
 from back_office.decide.core import BackendSlot, Decided, DecisionSetup, decide
 from back_office.decide.source import Source
 from back_office.logs import MemoryLogger
-from tests.decide_fakes import OPTIONS, SCOPE, FakeBackend, FakeCloud, answer, mail
+from tests.decide_fakes import OPTIONS, SCOPE, FakeBackend, FakeCloud, answer, entry, mail
+from tests.gmail_fakes import EMAIL, WORK_EMAIL
 from tests.test_config import REPO_ROOT, raw_config
 
 
@@ -55,7 +56,7 @@ def test_every_part_of_the_section_is_optional_and_the_cloud_stays_off(
     assert config.threshold == decision.get("threshold", DEFAULT_DECISION_THRESHOLD)
 
 
-def test_sources_are_read_as_accounts_and_folders(tmp_path: Path) -> None:
+def test_sources_are_read_as_addresses_and_folders(tmp_path: Path) -> None:
     config = parsed(
         tmp_path,
         {
@@ -63,9 +64,9 @@ def test_sources_are_read_as_accounts_and_folders(tmp_path: Path) -> None:
             "cloud": {
                 "enabled": True,
                 "sources": [
-                    {"account": "personal"},
-                    {"account": "work", "folder": "Receipts"},
-                    {"account": "work", "folder": "Invoices"},
+                    {"address": EMAIL},
+                    {"address": WORK_EMAIL, "folder": "Receipts"},
+                    {"address": WORK_EMAIL.upper(), "folder": "Invoices"},  # case does not count
                 ],
             },
         },
@@ -73,14 +74,14 @@ def test_sources_are_read_as_accounts_and_folders(tmp_path: Path) -> None:
     assert config.threshold == 0.75
     assert config.cloud.enabled is True
     assert config.cloud.sources == (
-        Source("personal"),
-        Source("work", "Receipts"),
-        Source("work", "Invoices"),
+        entry("personal"),
+        entry("work", "Receipts"),
+        entry("work", "Invoices"),
     )
 
 
 def test_listing_sources_does_not_turn_the_cloud_on(tmp_path: Path) -> None:
-    config = parsed(tmp_path, {"cloud": {"sources": [{"account": "personal"}]}})
+    config = parsed(tmp_path, {"cloud": {"sources": [{"address": EMAIL}]}})
     assert config.cloud.enabled is False
 
 
@@ -106,22 +107,28 @@ def test_listing_sources_does_not_turn_the_cloud_on(tmp_path: Path) -> None:
         {"cloud": {"api_key": "sk-abc"}},  # a key never belongs in the config
         {"cloud": {"sources": "personal"}},
         {"cloud": {"sources": ["personal"]}},
-        {"cloud": {"sources": {"account": "personal"}}},
+        {"cloud": {"sources": {"address": EMAIL}}},
         {"cloud": {"sources": [{}]}},
         {"cloud": {"sources": [{"folder": "Receipts"}]}},
-        {"cloud": {"sources": [{"account": ""}]}},
-        {"cloud": {"sources": [{"account": "Personal"}]}},
-        {"cloud": {"sources": [{"account": 3}]}},
-        {"cloud": {"sources": [{"account": None}]}},
-        {"cloud": {"sources": [{"account": "personal", "folder": ""}]}},
-        {"cloud": {"sources": [{"account": "personal", "folder": " x"}]}},
-        {"cloud": {"sources": [{"account": "personal", "folder": 5}]}},
-        {"cloud": {"sources": [{"account": "personal", "all": True}]}},
-        {"cloud": {"sources": [{"account": "personal", "folders": ["a"]}]}},
-        {"cloud": {"sources": [{"account": "personal"}, {"account": "personal"}]}},
-        {"cloud": {"sources": [{"account": "w", "folder": "a"}, {"account": "w", "folder": "a"}]}},
-        {"cloud": {"sources": [{"account": "w"}, {"account": "w", "folder": "a"}]}},
-        {"cloud": {"sources": [{"account": "w", "folder": "a"}, {"account": "w"}]}},
+        {"cloud": {"sources": [{"account": "personal"}]}},  # a label proves nothing
+        {"cloud": {"sources": [{"account": "personal", "address": EMAIL}]}},
+        {"cloud": {"sources": [{"address": "personal"}]}},
+        {"cloud": {"sources": [{"address": ""}]}},
+        {"cloud": {"sources": [{"address": f" {EMAIL}"}]}},
+        {"cloud": {"sources": [{"address": "captain@@example.com"}]}},
+        {"cloud": {"sources": [{"address": 3}]}},
+        {"cloud": {"sources": [{"address": None}]}},
+        {"cloud": {"sources": [{"address": [EMAIL]}]}},
+        {"cloud": {"sources": [{"address": EMAIL, "folder": ""}]}},
+        {"cloud": {"sources": [{"address": EMAIL, "folder": " x"}]}},
+        {"cloud": {"sources": [{"address": EMAIL, "folder": 5}]}},
+        {"cloud": {"sources": [{"address": EMAIL, "all": True}]}},
+        {"cloud": {"sources": [{"address": EMAIL, "folders": ["a"]}]}},
+        {"cloud": {"sources": [{"address": EMAIL}, {"address": EMAIL}]}},
+        {"cloud": {"sources": [{"address": EMAIL}, {"address": EMAIL.upper()}]}},
+        {"cloud": {"sources": [{"address": EMAIL, "folder": "a"}] * 2}},
+        {"cloud": {"sources": [{"address": EMAIL}, {"address": EMAIL, "folder": "a"}]}},
+        {"cloud": {"sources": [{"address": EMAIL, "folder": "a"}, {"address": EMAIL}]}},
     ],
 )
 def test_malformed_ambiguous_or_unknown_config_fails_the_load(
@@ -141,7 +148,7 @@ def test_the_toml_shape_in_the_comments_of_the_shipped_config_parses(tmp_path: P
     uncommented = "\n".join(
         line.removeprefix("#   ")
         if line.startswith("#   [[")
-        or line.startswith("#   account")
+        or line.startswith("#   address")
         or line.startswith("#   folder")
         else line
         for line in text.splitlines()
@@ -150,7 +157,7 @@ def test_the_toml_shape_in_the_comments_of_the_shipped_config_parses(tmp_path: P
     path.write_text(uncommented)
     cloud = load_config(path).decision.cloud
     assert cloud.enabled is True
-    assert cloud.sources == (Source("personal"), Source("work", "Label_7"))
+    assert cloud.sources == (Source("you@example.com"), Source("you@work.example", "Label_7"))
 
 
 # --- config to setup ---------------------------------------------------------------------
@@ -182,7 +189,7 @@ def test_the_cloud_is_off_in_the_default_config_even_when_a_backend_is_supplied(
 
 
 def test_a_listed_source_reaches_the_cloud_only_when_the_config_turns_it_on() -> None:
-    sources = (Source("personal"),)
+    sources = (entry("personal"),)
     on = DecisionConfig(cloud=CloudConfig(enabled=True, sources=sources))
     off = DecisionConfig(cloud=CloudConfig(enabled=False, sources=sources))
     for config, reached in ((on, True), (off, False)):

@@ -239,6 +239,10 @@ WSL 2 forwards localhost ports to Windows by default; if the browser cannot reac
 
 The address that a token opens is checked through the read-only profile endpoint and saved beside its label.
 Signing in again with the same label must use the same address, and one address cannot be signed in under two labels.
+A mailbox whose address is not plain ASCII cannot be signed in: the sign-in is refused and nothing is saved.
+The secrets store enforces both rules in code (`SecretsStore.record_sign_in`, the one place they live), and it is the only code that can make a sign-in value.
+These rules keep labels clear for you; they are not what protects mail.
+Every time a mailbox is opened, the token must prove it still opens the address saved with its label, and the [cloud switch](#the-cloud-backend-and-the-per-source-switch) matches that proven address, never the label.
 To point a label at a different mailbox, delete that label's token file first.
 Signing in one account never touches another account's token.
 
@@ -321,8 +325,13 @@ Nothing calls `decide()` yet.
 
 `content` is a `Content` carrier: the text to judge, bound to where it came from (`src/back_office/decide/source.py`).
 `Content(text)` has no source, so it is always decided on this machine.
-Mail gets its source only from the Gmail builder (`src/back_office/gmail/content.py`), which turns a Gmail API message or thread resource into `Content`.
-The source is the account label the mail was fetched with and the `labelIds` the API returned, never anything in the headers or body text.
+Mail gets its source only from the Gmail builder (`src/back_office/gmail/content.py`), which turns a fetched message, or a thread's fetched messages, into `Content`.
+The source is the address of the mailbox the mail was fetched from and the `labelIds` the API returned, never anything in the headers or body text.
+The address is the one Google's profile endpoint returned when `connect()` opened the mailbox, so it is what the token itself proves, not what a caller or a token file says.
+The builder takes no address and no account label: it takes a `FetchedMessage`, which only `GmailClient.message` makes, and a `GmailClient` carries the address that `connect()` proved.
+So a caller can never pair one mailbox's mail with another mailbox's address.
+The source also carries the account label, for display only: a label is a name you pick, so it decides nothing about what may be sent.
+Each decision's step log record names both, the proven address and the label, so the log says which mailbox the switch allowed or refused.
 Headers and body go into the text to judge, and only there.
 
 ### Threshold and escalation
@@ -349,28 +358,35 @@ It must be above 0 and at most 1, and the shipped value is 0.8.
 
 The optional cloud backend is off by default.
 Turning it on for a source is the one case besides Gmail where content leaves this machine.
-It needs two things in `back-office.toml`: `enabled = true` in `[decision.cloud]`, and an entry for each mail account or Gmail label you switch on:
+It needs two things in `back-office.toml`: `enabled = true` in `[decision.cloud]`, and an entry for each mailbox or Gmail label you switch on:
 
 ```toml
 [decision.cloud]
 enabled = true
 
 [[decision.cloud.sources]]
-account = "personal"        # the whole account, every label in it
+address = "you@example.com"    # the whole mailbox, every label in it
 
 [[decision.cloud.sources]]
-account = "work"
-folder = "Label_7"          # one Gmail label id of that account
+address = "you@work.example"
+folder = "Label_7"             # one Gmail label id of that mailbox
 ```
+
+An entry names a mailbox by its email address, as `back-office gmail-status` shows it.
+Letter case does not count, and nothing else is normalised: write the address exactly as shown.
+Only plain ASCII addresses are accepted, so no two different addresses can ever be treated as one.
+Mail is covered only when it was fetched from the mailbox that Google's profile endpoint says has that address.
+An account label such as `personal` is not accepted here: an entry with `account` fails the config load.
+A label is only a display name, so signing a mailbox in under another label never changes whether its mail may be sent.
 
 The rule is default deny, and one policy object answers it (`SourcePolicy` in `src/back_office/decide/switch.py`).
 A source that is missing, malformed, or not listed gets no.
 A `folder` is a Gmail label id as the API returns it, such as `INBOX` for a system label or `Label_7` for one you made, matched exactly with no case folding.
 A label's display name never matches, so renaming a label cannot switch anything on.
 Mail is covered by folder entries only when every one of its label ids is listed, the strictest rule, and a thread needs every label of every message.
-State labels count too: mail that is also `UNREAD` or `IMPORTANT` needs those listed, or its whole account switched on.
-Mail with no label is covered only by a whole-account entry.
-A repeated entry, or a folder entry inside an account that is already switched on as a whole, is ambiguous and fails the config load.
+State labels count too: mail that is also `UNREAD` or `IMPORTANT` needs those listed, or its whole mailbox switched on.
+Mail with no label is covered only by a whole-mailbox entry.
+A repeated entry, or a folder entry inside a mailbox that is already switched on as a whole, is ambiguous and fails the config load.
 So does an unknown key, and `enabled` must be exactly `true` or `false`.
 Listing sources without `enabled = true` sends nothing.
 No key or other secret belongs in `back-office.toml`.
@@ -603,6 +619,7 @@ Two read-only Gmail tools for subagents live in `tools/gmail_tools.py`:
 - `gmail_read_message` reads one message: the kept headers and the plain text body, cut at 20,000 characters.
 
 They go through `GmailClient` (`unread` and `message`), so they have the one `gmail.readonly` scope and send only GET requests.
+The account they report is the client's own label, and the mail's source is the client's own address, proven by `connect()`; a client for any other account than the one asked for is refused before anything is read.
 Reading does not mark mail as read.
 Their output is untrusted data, delimited like any tool result.
 Query strings are allowed only on GET, only with the keys in `ALLOWED_QUERY_KEYS` in `gmail/policy.py`, and message ids must be plain id characters.
@@ -615,11 +632,15 @@ any state --sign-in problem or failed write--> FAILED
 ```
 
 - FETCH lists unread mail, up to `max_messages` (at most `MAX_UNREAD` in `gmail/client.py`), and reads each message.
+  `run_triage(gmail, setup)` takes no account label and no address: the mailbox is `gmail.address`, bound when `connect()` proved it.
   A message that cannot be read is reported with its error class name and skipped.
 - CLASSIFY calls `decide()` once per message, with the eval's category labels (`LABELS` in `evals/cases.py`) plus `other`.
-  The mail is `Content` built by `gmail/content.py`, so its source is the account and the API's label ids.
+  The mail is `Content` built by `gmail/content.py`, so its source is the mailbox's proven address and the API's label ids.
 - SUMMARIZE runs only for `needs-action`, `suspicious`, `other`, and for a message no backend could sort.
-  A `Summarizer` (a seam; no real one exists yet) must return quotes that appear verbatim in the message.
+  The summarizer reads the whole message, so `TriageSetup` accepts only a `LocalSummarizer` (`src/back_office/summarizer.py`), which takes exactly a `LocalModel` (`src/back_office/adapter.py`).
+  A `LocalModel` checks its config when it is made, turns `base_url` into one literal loopback address (`localhost` becomes `127.0.0.1`), and connects only to that address, with the standard library's HTTP client, which follows no redirect and reads no proxy setting.
+  It has no transport to swap and cannot be changed, and the summarizer and the workflow check the exact types again before mail text is handed over.
+  Its answer must have quotes that appear verbatim in the message.
   If it fails or its quotes do not check out, a summary written by code (sender and subject, with the Subject header as evidence) stands in.
 - PROPOSE writes one `needs_you` task per such message, so it shows in "Needs you".
   Its `result.md` holds the summary, the category, the proposed action in words, and the evidence quotes.
@@ -682,6 +703,7 @@ src/back_office/
   gmail/content.py          the only code that gives decide() content a mail source
   gmail/commands.py         gmail-login, gmail-status, and gmail-labels
   tools/gmail_tools.py      the read-only list-unread and read-message tools
+  summarizer.py             the local summarizer, the only one triage accepts
   triage/                   the triage state machine, summary checks, and proposal records
   evals/                    model evals: cases, graders, stats, runner, report
 docs/                       admin page screenshots

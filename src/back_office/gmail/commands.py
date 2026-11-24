@@ -14,11 +14,10 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, TextIO
 
 from back_office.config import GmailAppMode, GmailConfig
-from back_office.gmail.client import GmailClient, Label, LabelType, connect, same_address
+from back_office.gmail.client import Label, LabelType, connect, read_profile
 from back_office.gmail.errors import (
     LOGIN_COMMAND,
     GmailAuthError,
-    LoginError,
     SignInRequiredError,
 )
 from back_office.gmail.http import GoogleHttp, Transport, https_transport
@@ -68,7 +67,6 @@ def login(config: GmailConfig, account: str, env: Env) -> int:
         store.check()
         client = store.load_client()
         previous = _recorded_email(store, account)
-        others = _other_accounts(store, account)
         http = run.http()
         pkce = Pkce.new()
         state = secrets.token_urlsafe(32)
@@ -86,23 +84,10 @@ def login(config: GmailConfig, account: str, env: Env) -> int:
             run.say(f"Waiting up to {env.login_timeout_s:g} seconds for the sign-in ...")
             code = receiver.wait_for_code(state, env.login_timeout_s)
             grant = exchange_code(http, client, code, pkce, receiver.redirect_uri)
-        # Verify which mailbox the token opens before anything is saved.
-        gmail = GmailClient(http, AccessToken(grant.access_token, grant.scopes))
-        email = gmail.profile().email
-        if previous and not same_address(email, previous):
-            raise LoginError(
-                f"You signed in as {email}, but account '{account}' is {previous}. "
-                f"Nothing was saved. Sign in as {previous}, or delete "
-                f"{store.token_path(account)} first to use the label for another mailbox."
-            )
-        duplicate = next((label for label, e in others.items() if same_address(e, email)), None)
-        if duplicate:
-            raise LoginError(
-                f"{email} is already signed in as account '{duplicate}'. Nothing was saved. "
-                f"Use `{LOGIN_COMMAND} --account {duplicate}` to renew that sign-in."
-            )
-        token = StoredToken(account, email, grant.refresh_token, grant.scopes, env.clock())
-        store.save_token(token)
+        # Verify which mailbox the token opens before anything is saved. The store refuses a
+        # label that is another mailbox's, and a mailbox that already has a label.
+        email = read_profile(http, AccessToken(grant.access_token, grant.scopes)).email
+        token = store.record_sign_in(account, email, grant.refresh_token, grant.scopes, env.clock())
         run.say(f"Signed in account '{account}' as {email}.")
         run.say(f"Sign-in saved to {store.token_path(account)} (owner-only, mode 0600).")
         for line in _lifetime_lines(config.app_mode, token, token.issued_at):
@@ -247,19 +232,6 @@ def _recorded_email(store: SecretsStore, account: str) -> str | None:
         return store.load_token(account).email
     except SignInRequiredError:
         return None  # missing or corrupt: a fresh sign-in replaces it
-
-
-def _other_accounts(store: SecretsStore, account: str) -> dict[str, str]:
-    """label -> address for every other readable account. Read only, never written."""
-    found = {}
-    for label in store.accounts():
-        if label == account:
-            continue
-        try:
-            found[label] = store.load_token(label).email
-        except GmailAuthError:
-            continue  # an unreadable token cannot be compared; status reports it
-    return found
 
 
 def _store(config: GmailConfig) -> SecretsStore:

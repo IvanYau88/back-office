@@ -1,3 +1,4 @@
+import http.client
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -9,7 +10,7 @@ from back_office.logs import MemoryLogger
 from back_office.runner import build_registry
 from back_office.tools.registry import ToolRegistry
 from tests.decide_fakes import UNSCRIPTED_CALLS
-from tests.fakes import make_config
+from tests.fakes import FAKE_OLLAMA_PORTS, http_connection, make_config
 
 
 @pytest.fixture
@@ -50,3 +51,12 @@ def no_unscripted_backend_calls() -> Iterator[None]:
     UNSCRIPTED_CALLS.clear()
     yield
     assert UNSCRIPTED_CALLS == [], f"unscripted backend calls: {UNSCRIPTED_CALLS}"
+
+
+@pytest.fixture(autouse=True)
+def fake_ollama_http(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Fakes registered with `tests.fakes.fake_ollama_port` answer `LocalModel`'s own HTTP
+    code, so code that takes only a `LocalModel` (the triage summarizer) runs in tests."""
+    monkeypatch.setattr(http.client, "HTTPConnection", http_connection)
+    yield
+    FAKE_OLLAMA_PORTS.clear()

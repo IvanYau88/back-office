@@ -18,20 +18,25 @@ import pytest
 
 from back_office.config import GmailConfig
 from back_office.gmail import commands
-from back_office.gmail.client import GmailClient
+from back_office.gmail.client import connect
 from back_office.gmail.commands import EXIT_OK, Env
 from back_office.gmail.http import GoogleHttp, https_transport
-from back_office.gmail.oauth import AccessToken
-from back_office.gmail.policy import ALLOWED_HOSTS, GMAIL_READONLY_SCOPE
+from back_office.gmail.policy import ALLOWED_HOSTS
 from back_office.gmail.secret import Secret
+from back_office.gmail.storage import ClientInfo
 from back_office.logs import MemoryLogger
 from tests.fakes import make_gmail_config
 from tests.gmail_fakes import (
     ACCOUNT,
+    CLIENT_ID,
+    CLIENT_SECRET,
+    EMAIL,
     NOW,
+    REFRESH_TOKEN,
     BrowserTerminal,
     FakeGoogle,
     message_resource,
+    signed_in,
     write_client,
     write_token,
 )
@@ -154,12 +159,15 @@ def test_message_reads_use_the_real_transport_with_only_allowed_hosts_and_get(
 ) -> None:
 
     recorder.google.add_messages(message_resource("m1"))
-    token = AccessToken(Secret("t"), frozenset({GMAIL_READONLY_SCOPE}))
-    gmail = GmailClient(GoogleHttp(https_transport(1.0), lambda *args: None), token)
+    token = signed_in(ACCOUNT, EMAIL, REFRESH_TOKEN)
+    client = ClientInfo(CLIENT_ID, Secret(CLIENT_SECRET))
+    gmail, _ = connect(GoogleHttp(https_transport(1.0), lambda *args: None), client, token)
     gmail.unread(3)
     gmail.message("m1")
 
     assert recorder.https == [
+        ("oauth2.googleapis.com", None, "POST", "/token"),
+        ("gmail.googleapis.com", None, "GET", "/gmail/v1/users/me/profile"),
         (
             "gmail.googleapis.com",
             None,

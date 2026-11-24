@@ -4,12 +4,14 @@ import tomllib
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlsplit
 
-from back_office.decide.source import Source, check_entries
+from back_office.decide.source import Source, canonical_address, check_entries
 
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+# What each accepted host name connects to: a literal address, so no name lookup happens later.
+_LOOPBACK_LITERALS = {"127.0.0.1": "127.0.0.1", "localhost": "127.0.0.1", "::1": "::1"}
 
 
 class ConfigError(Exception):
@@ -25,6 +27,11 @@ class ModelConfig:
     think: bool
     connect_timeout_s: float
     request_timeout_s: float
+
+    def __post_init__(self) -> None:
+        # Checked on every ModelConfig, however it is made, because `OllamaAdapter` sends
+        # whole prompts, mail included, to this URL.
+        check_loopback_url(self.base_url)
 
 
 @dataclass(frozen=True)
@@ -138,7 +145,7 @@ def parse_config(raw: dict[str, Any], *, base_dir: Path) -> AppConfig:
         decision=_decision(raw),
         model=ModelConfig(
             name=_str(model, "name", "model"),
-            base_url=_loopback_url(_str(model, "base_url", "model")),
+            base_url=check_loopback_url(_str(model, "base_url", "model")),
             num_ctx=_pos_int(model, "num_ctx", "model"),
             temperature=_float(model, "temperature", "model", minimum=0.0),
             think=_bool(model, "think", "model"),
@@ -245,9 +252,12 @@ def _decision(raw: dict[str, Any]) -> DecisionConfig:
 
 
 def _cloud_sources(value: Any) -> tuple[Source, ...]:
-    """The explicit list of mail accounts and Gmail label ids switched on for the cloud backend.
+    """The explicit list of mailboxes and Gmail label ids switched on for the cloud backend.
 
-    `folder` is a Gmail label id such as `INBOX` or `Label_7`, never a label's display name.
+    `address` is the mailbox's email address, as `back-office gmail-status` shows it. Letter
+    case does not count. An account label is not accepted: a label is a name the captain picks
+    and proves nothing about whose mail it is. `folder` is a Gmail label id such as `INBOX` or
+    `Label_7`, never a label's display name.
 
     Any malformed, unknown, repeated, or ambiguous entry fails the whole config, so a typo can
     never silently widen or narrow what is sent.
@@ -259,13 +269,17 @@ def _cloud_sources(value: Any) -> tuple[Source, ...]:
     for index, item in enumerate(value, start=1):
         if not isinstance(item, dict):
             raise ConfigError(f"{where} entry {index} must be a table")
-        unknown = set(item) - {"account", "folder"}
+        if "account" in item:
+            raise ConfigError(
+                f"{where} entry {index} names an account label. Name the mailbox by its email "
+                'address instead, for example: address = "you@example.com"'
+            )
+        unknown = set(item) - {"address", "folder"}
         if unknown:
             raise ConfigError(f"{where} entry {index} has unknown keys: {sorted(unknown)}")
-        account: Any = item.get("account")
         folder: Any = item.get("folder")
         try:
-            sources.append(Source(account=account, folder=folder))
+            sources.append(Source(address=canonical_address(item.get("address")), folder=folder))
         except ValueError as exc:
             raise ConfigError(f"{where} entry {index}: {exc}") from exc
     try:
@@ -324,17 +338,49 @@ def _path(section: dict[str, Any], key: str, where: str, base_dir: Path) -> Path
     return path if path.is_absolute() else (base_dir / path).resolve()
 
 
-def _loopback_url(url: str) -> str:
-    """Nothing leaves this machine, so the model endpoint must be a loopback address."""
+@dataclass(frozen=True)
+class LoopbackAddress:
+    """Where a request to the model connects: a literal loopback address and a port.
+
+    It is the value `loopback_address` checked, and the code that connects uses exactly its
+    `host` and `port`, so what was checked is what is connected to. Both are plain `str` and
+    `int`, never a subclass that could answer differently the next time it is read.
+    """
+
+    host: str
+    port: int
+
+    def __post_init__(self) -> None:
+        if type(self.host) is not str or self.host not in _LOOPBACK_LITERALS.values():
+            raise ConfigError("a model address must be a literal loopback address")
+        if type(self.port) is not int or not 0 < self.port < 65_536:
+            raise ConfigError("a model address must have a port from 1 to 65535")
+
+
+def loopback_address(url: object) -> LoopbackAddress:
+    """The one address `url` may connect to, or `ConfigError` if it is not an http loopback URL.
+
+    Nothing leaves this machine, so the model endpoint must be a loopback address. `url` must
+    be exactly a `str`: a subclass could say one thing to this check and another to the code
+    that connects. It is parsed once, here, and `localhost` becomes `127.0.0.1`.
+    """
+    if type(url) is not str:
+        raise ConfigError(f"[model] base_url must be an http loopback URL, got {url!r}")
     try:
         parts = urlsplit(url)
-        _ = parts.port
-        valid = parts.scheme == "http" and parts.hostname in LOOPBACK_HOSTS
+        port = parts.port
+        host = _LOOPBACK_LITERALS.get(parts.hostname or "") if parts.scheme == "http" else None
     except ValueError:
-        valid = False
-    if not valid:
+        host = port = None
+    if host is None:
         raise ConfigError(
             f"[model] base_url must be an http loopback URL (127.0.0.1, localhost or ::1) "
             f"with a valid port, got {url!r}"
         )
-    return url.rstrip("/")
+    return LoopbackAddress(host, 80 if port is None else int(port))
+
+
+def check_loopback_url(url: object) -> str:
+    """`url` without a trailing slash, if it is an http loopback URL (`loopback_address`)."""
+    loopback_address(url)
+    return cast(str, url).rstrip("/")

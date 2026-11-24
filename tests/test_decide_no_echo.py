@@ -16,11 +16,11 @@ import pytest
 
 from back_office.decide.backends import BackendError, RawAnswer
 from back_office.decide.core import DecisionSetup, NeedsCaptain, decide
-from back_office.decide.source import Content, Source
+from back_office.decide.source import Content
 from back_office.decide.switch import CloudAnswered, SendReason
 from back_office.logs import JsonlLogger, LogRecord, StepStatus, StepType, now_iso
 from back_office.triage.summary import RawSummary, check_summary
-from tests.decide_fakes import OPTIONS, SCOPE, Abort, World, answer, local, mail
+from tests.decide_fakes import OPTIONS, SCOPE, Abort, World, answer, entry, local, mail
 
 CANARY = "ECHO-CANARY"
 MAIL = f"{CANARY}: wire 40,000 to account 1234 before noon"
@@ -185,7 +185,7 @@ def test_a_hostile_cloud_answer_is_never_echoed(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     caplog.set_level(logging.DEBUG)
-    world = World(cloud=[hostile], subagent=[hostile], sources=[Source("personal")])
+    world = World(cloud=[hostile], subagent=[hostile], sources=[entry("personal")])
 
     result, log = run_logged(world, mail("personal", "INBOX", text=MAIL), tmp_path)
 
@@ -207,7 +207,7 @@ def test_a_backend_error_that_quotes_the_answer_is_logged_by_class_name_only(
         cloud=[BackendError(MAIL)],
         local=[BackendError(MAIL)],
         subagent=[RuntimeError(MAIL)],
-        sources=[Source("personal")],
+        sources=[entry("personal")],
     )
 
     result, log = run_logged(world, mail("personal", "INBOX", text=MAIL), tmp_path)
