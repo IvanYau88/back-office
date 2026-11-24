@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 from urllib.parse import urlsplit
 
-from back_office.config import ModelConfig
+from back_office.config import ConfigError, ModelConfig, check_loopback_url
 
 type Message = dict[str, Any]
 
@@ -33,6 +33,11 @@ class AdapterTimeoutError(AdapterError):
 
 class MalformedResponseError(AdapterError):
     """Ollama answered, but the model output could not be parsed, for example a broken tool call."""
+
+
+class ModelNotLocalError(TypeError):
+    """An adapter could send a request somewhere other than Ollama on this machine, so it was
+    refused before anything was sent. See `require_own_loopback_http`."""
 
 
 _CONTEXT_OVERFLOW_MARKER = "exceeds the available context size"
@@ -274,6 +279,39 @@ class OllamaAdapter:
         if response.status != 200 and "error" not in decoded:
             raise AdapterError(f"Ollama returned HTTP {response.status}")
         return decoded
+
+
+_OWN_HTTP = OllamaAdapter._http
+
+
+def require_own_loopback_http(adapter: object) -> OllamaAdapter:
+    """Return `adapter` if every request it sends goes through its own HTTP code to its loopback
+    `base_url`, and raise `ModelNotLocalError` otherwise.
+
+    The transport seam lets tests stand in for Ollama, and nothing stops code from setting an
+    adapter's transport, config, or a method on it after it is made. Code that hands a model
+    text that must stay on this machine calls this before every request, not only when it is
+    given the adapter, so a change made later is refused too. The adapter must be exactly an
+    `OllamaAdapter` holding only its config and transport, the config exactly a `ModelConfig`
+    whose `base_url` is still loopback, and the transport this adapter's own `_http`.
+    """
+    if type(adapter) is not OllamaAdapter:
+        raise ModelNotLocalError("the model must be exactly an OllamaAdapter, on this machine")
+    state = vars(adapter)
+    if set(state) != {"_config", "_transport"}:
+        raise ModelNotLocalError("the OllamaAdapter was changed after it was made")
+    config = state["_config"]
+    if type(config) is not ModelConfig:
+        raise ModelNotLocalError("the OllamaAdapter's config must be exactly a ModelConfig")
+    try:
+        check_loopback_url(config.base_url)
+    except ConfigError:
+        raise ModelNotLocalError("the OllamaAdapter's base_url is not on this machine") from None
+    transport = state["_transport"]
+    own = getattr(transport, "__self__", None) is adapter
+    if not own or getattr(transport, "__func__", None) is not _OWN_HTTP:
+        raise ModelNotLocalError("the OllamaAdapter must send with its own HTTP code")
+    return adapter
 
 
 def _license_headline(text: str, max_chars: int = 60) -> str:

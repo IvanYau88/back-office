@@ -31,7 +31,6 @@ from enum import StrEnum, auto
 
 from back_office.decide.core import Decided, DecisionSetup, LogScope, decide
 from back_office.decide.source import Content
-from back_office.decide.switch import is_cloud_backend
 from back_office.evals.cases import LABELS
 from back_office.gmail.client import MAX_UNREAD, GmailClient
 from back_office.gmail.content import message_content, message_headers
@@ -87,10 +86,6 @@ class TriageSetup:
     max_messages: int = DEFAULT_MAX_MESSAGES
 
     def __post_init__(self) -> None:
-        if is_cloud_backend(self.summarizer):
-            raise TypeError(
-                "the summarizer has ask_cloud: mail reaches a cloud backend only through decide()"
-            )
         if type(self.summarizer) is not LocalSummarizer:
             raise TypeError("the summarizer must be a LocalSummarizer, which runs on this machine")
         if type(self.max_messages) is not int or not 1 <= self.max_messages <= MAX_UNREAD:

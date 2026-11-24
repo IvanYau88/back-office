@@ -17,6 +17,7 @@ from tests.admin_world import World as AdminWorld
 from tests.admin_world import make_world
 from tests.decide_fakes import UNSCRIPTED_CALLS
 from tests.decide_fakes import World as DecideWorld
+from tests.fakes import OllamaHandler, fake_ollama_port
 from tests.gmail_fakes import FakeGoogle, message_resource, open_mailbox
 
 LANDLORD_BODY = (
@@ -48,9 +49,15 @@ MODEL = ModelConfig(
 )
 
 
+def local_model(handler: OllamaHandler) -> ModelConfig:
+    """A model config whose loopback `base_url` is answered by `handler` (`tests/fakes.py`)."""
+    return replace(MODEL, base_url=f"http://127.0.0.1:{fake_ollama_port(handler)}")
+
+
 class FakeSummarizer:
     """A scripted local model behind a real `LocalSummarizer` (`local`), the only summarizer
-    `TriageSetup` takes. It stands in for Ollama's HTTP transport, so no request is sent.
+    `TriageSetup` takes. It stands in for Ollama below the adapter, at `http.client`, so the
+    adapter's own HTTP code runs, and no socket is opened.
 
     Each scripted reply is a `RawSummary`, which the model writes back as the JSON object the
     summarizer asks for, or an exception the transport raises. It records the email text each
@@ -62,7 +69,8 @@ class FakeSummarizer:
     def __init__(self, replies: Sequence[RawSummary | Exception] = ()) -> None:
         self._replies = list(replies)
         self.texts: list[str] = []
-        self.local = LocalSummarizer(OllamaAdapter(MODEL, transport=self))
+        self.adapter = OllamaAdapter(local_model(self))
+        self.local = LocalSummarizer(self.adapter)
 
     def script(self, *replies: RawSummary | Exception) -> None:
         self._replies.extend(replies)
