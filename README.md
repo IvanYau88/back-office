@@ -239,6 +239,7 @@ WSL 2 forwards localhost ports to Windows by default; if the browser cannot reac
 
 The address that a token opens is checked through the read-only profile endpoint and saved beside its label.
 Signing in again with the same label must use the same address, and one address cannot be signed in under two labels.
+A mailbox whose address is not plain ASCII cannot be signed in: the sign-in is refused and nothing is saved.
 The secrets store enforces both rules in code (`SecretsStore.record_sign_in`, the one place they live), and it is the only code that can make a sign-in value.
 These rules keep labels clear for you; they are not what protects mail.
 Every time a mailbox is opened, the token must prove it still opens the address saved with its label, and the [cloud switch](#the-cloud-backend-and-the-per-source-switch) matches that proven address, never the label.
