@@ -405,7 +405,7 @@ It names the backend that answered, whether the cloud backend was used and why, 
 See `DecisionLogInput` and `DecisionLogOutput` in [`logs.py`](src/back_office/logs.py).
 The context text is never logged, whichever backend answers, and only its length is.
 A failed backend is logged by exception class name only, never its text.
-The admin page does not show decision records specially yet.
+The admin page describes a decision record in one line built from its short fixed fields only: the outcome, and for a decided record the chosen option, confidence, and backend (`_decision_gist` in `admin/logindex.py`).
 
 ## Admin page
 
