@@ -31,7 +31,7 @@ the error.
 from dataclasses import dataclass, field
 from enum import StrEnum, auto
 
-from back_office.decide.core import Decided, DecisionSetup, LogScope, decide
+from back_office.decide.core import CloudSlotError, Decided, DecisionSetup, LogScope, decide
 from back_office.decide.local import DeciderNotLocalError
 from back_office.decide.source import Content
 from back_office.evals.cases import LABELS
@@ -57,6 +57,7 @@ CATEGORIES: tuple[str, ...] = (*LABELS, OTHER)
 DEFAULT_MAX_MESSAGES = 25
 SUMMARIZER_NOT_LOCAL = "summarizer_not_local"  # a forced setup's summarizer was refused
 DECIDER_NOT_LOCAL = "decider_not_local"  # a forced decision setup's backend was refused
+CLOUD_SLOT_NOT_A_GATE = "cloud_slot_not_a_gate"  # a forced decision setup's cloud slot was refused
 FALLBACK_WORDS = 40
 
 QUESTION = (
@@ -217,6 +218,10 @@ def _classify(run: _Run) -> State:
             # `DecisionSetup` checked its backends, but a frozen dataclass can still be forced.
             # decide() refused the slot before giving it any text, and every later call would too.
             run.error = DECIDER_NOT_LOCAL
+            item.problem = run.error
+            return State.FAILED
+        except CloudSlotError:
+            run.error = CLOUD_SLOT_NOT_A_GATE
             item.problem = run.error
             return State.FAILED
         if isinstance(result, Decided):

@@ -23,11 +23,23 @@ import back_office
 from back_office.adapter import LocalModel, ModelNotLocalError, OllamaAdapter
 from back_office.config import CloudConfig, DecisionConfig
 from back_office.decide.backends import DecisionRequest, RawAnswer
-from back_office.decide.core import BackendSlot, Decided, DecisionSetup, NeedsCaptain, decide
+from back_office.decide.core import (
+    BackendSlot,
+    CloudSlotError,
+    Decided,
+    DecisionSetup,
+    NeedsCaptain,
+    decide,
+)
 from back_office.decide.local import DeciderNotLocalError, LocalDecider
 from back_office.decide.switch import CloudAnswered, SendReason
 from back_office.logs import MemoryLogger
-from back_office.triage.workflow import DECIDER_NOT_LOCAL, State, run_triage
+from back_office.triage.workflow import (
+    CLOUD_SLOT_NOT_A_GATE,
+    DECIDER_NOT_LOCAL,
+    State,
+    run_triage,
+)
 from tests.decide_fakes import OPTIONS, SCOPE, FakeBackend, World, answer, entry, local, mail
 from tests.fakes import MODEL, ScriptedAdapter, chat_reply, fake_ollama_config
 from tests.triage_fakes import LANDLORD_BODY, TriageWorld
@@ -283,20 +295,22 @@ def test_a_triage_setup_takes_exactly_a_decision_setup(tmp_path: Path) -> None:
     assert world.google.requests == []
 
 
+class NotAGate:
+    """Looks like a gate, and stands in for something that sends whatever it is asked."""
+
+    model = "hosted-cloud"
+
+    def __init__(self) -> None:
+        self.sent: list[object] = []
+
+    def ask(self, request: DecisionRequest, **kwargs: object) -> CloudAnswered:
+        self.sent.append(request)
+        return CloudAnswered(SendReason.ALLOWED_ACCOUNT, RawAnswer("urgent", 1.0))
+
+
 def test_a_non_gate_forced_into_the_cloud_slot_is_refused_before_anything_is_sent() -> None:
     """Only `CloudGate.ask` reaches the cloud backend. `decide()` checks the slot again, so an
     object forced in later is never asked."""
-
-    class NotAGate:
-        model = "hosted-cloud"
-
-        def __init__(self) -> None:
-            self.sent: list[object] = []
-
-        def ask(self, request: DecisionRequest, **kwargs: object) -> CloudAnswered:
-            self.sent.append(request)
-            return CloudAnswered(SendReason.ALLOWED_ACCOUNT, RawAnswer("urgent", 1.0))
-
     world = World(cloud=[], sources=[entry("personal")])
     forced = NotAGate()
     object.__setattr__(world.setup, "cloud", forced)
@@ -304,6 +318,33 @@ def test_a_non_gate_forced_into_the_cloud_slot_is_refused_before_anything_is_sen
         decide("q?", list(OPTIONS), mail("personal"), setup=world.setup, scope=SCOPE)
     assert forced.sent == []
     assert world.local.requests == []
+
+
+def test_a_non_gate_forced_into_the_cloud_slot_fails_the_triage_run_with_a_report(
+    tmp_path: Path,
+) -> None:
+    """Like a forced local slot: the run ends FAILED with a report, not an uncaught error, and
+    neither the forced object nor any model is given the mail."""
+    decide_world = World()
+    world = TriageWorld(tmp_path, decide=decide_world)
+    forced = NotAGate()
+    object.__setattr__(world.setup.decisions, "cloud", forced)
+
+    report = run_triage(world.gmail, world.setup)
+
+    assert report.state is State.FAILED
+    assert report.error == CLOUD_SLOT_NOT_A_GATE
+    assert report.proposals == ()
+    assert forced.sent == []
+    assert decide_world.local.requests == []
+    assert world.summarizer.texts == []
+    (record,) = decide_world.logger.records
+    assert isinstance(record.output, dict)
+    assert (record.output["outcome"], record.output["error"]) == (
+        "aborted",
+        CloudSlotError.__name__,
+    )
+    assert LANDLORD_CANARY not in record.to_json()
 
 
 # ---- a local decider is fixed once it is made ---------------------------------------------------

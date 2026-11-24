@@ -332,6 +332,7 @@ So both slots take only a backend that is on this machine, enforced in code by w
 - `DecisionSetup` refuses anything else in either slot when it is built: a hosted model, a cloud backend, a subclass, a look-alike, or an `OllamaAdapter`.
 - `decide()` takes exactly a `DecisionSetup`, and checks each slot again, with the model under it, before a request reaches it.
   So an object forced into a built setup gets no text: the call ends with `DeciderNotLocalError`, which the DECISION record names, and triage stops the run with `decider_not_local`.
+  The cloud slot is checked again the same way: anything forced in that is not a `CloudGate` ends the call with `CloudSlotError`, and triage stops the run with `cloud_slot_not_a_gate`.
 - The text goes to the model as delimited, untrusted data, and the model's answer is checked by `validate_answer` like any other.
 
 `tests/test_decide_local_only.py` holds this, including the review's reproduction: a hosted decider with only `model` and `answer` is refused in each slot and receives no mail text.

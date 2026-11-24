@@ -67,6 +67,13 @@ class DecisionInputError(ValueError):
     """The call itself is wrong (bad question or options). This is a bug in the caller."""
 
 
+class CloudSlotError(TypeError):
+    """The cloud slot held something other than a `CloudGate` or None.
+
+    It was refused before it was asked anything.
+    """
+
+
 class BackendSlot(StrEnum):
     CLOUD = "cloud"
     LOCAL = "local"  # the small local model, the default
@@ -141,7 +148,7 @@ class DecisionSetup:
     def __post_init__(self) -> None:
         check_threshold(self.threshold)
         if self.cloud is not None and type(self.cloud) is not CloudGate:
-            raise TypeError("the cloud slot must be a CloudGate or None")
+            raise CloudSlotError("the cloud slot must be a CloudGate or None")
         require_local_decider(self.local, "local")
         require_local_decider(self.escalation, "escalation")
         object.__setattr__(self, "local_model", read_model(self.local))
@@ -198,7 +205,7 @@ def decide(
     the cloud backend, is decided by the local backend. `setup` must be exactly a
     `DecisionSetup`, and each backend slot is checked again before a request reaches it: a slot
     that no longer holds what the setup accepted ends the call with `DeciderNotLocalError` (or
-    `TypeError` for the cloud slot), and nothing is sent to it. One DECISION record is
+    `CloudSlotError` for the cloud slot), and nothing is sent to it. One DECISION record is
     written for every call that gets this far, including one that is cut short by an exception
     that is not an `Exception` (such as `KeyboardInterrupt`), or by a refused slot, which is
     then raised again.
@@ -342,7 +349,7 @@ class _Machine:
         if gate is None:
             return _State.LOCAL
         if type(gate) is not CloudGate:  # checked when the setup was built, but it can be forced
-            raise TypeError("the cloud slot must be a CloudGate or None")
+            raise CloudSlotError("the cloud slot must be a CloudGate or None")
         reply = gate.ask(self._request, on_verdict=self._note_verdict)
         match reply:
             case CloudRefused():
