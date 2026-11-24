@@ -15,8 +15,9 @@ keeps a caller from skipping it:
   with it, once. Every real backend must call `redeem_permit` before it sends anything:
   `tests/test_decide_boundary.py` checks every `ask_cloud` in `src/`, and the gate fails a call
   whose backend did not redeem its permit.
-- `ask_cloud` has its own name, `DecisionSetup` refuses a local backend that has it, and
-  `CloudGate` refuses a cloud backend that has `answer`, so one object cannot fill both roles.
+- `ask_cloud` has its own name, `DecisionSetup` accepts nothing but a `LocalDecider` in a local
+  slot, and `CloudGate` refuses a cloud backend that has `answer`, so one object cannot fill
+  both roles.
 
 The answer is no unless the source is explicitly switched on. Content with no source, a source
 that is not exactly a `MailSource`, a malformed one, or one that is not listed gets no. Mail
@@ -223,19 +224,13 @@ class CloudBackend(Protocol):
     every send.
 
     A cloud backend must never implement `answer`, the method of a local backend. `CloudGate`
-    refuses one that does, and `DecisionSetup` refuses a local backend that has `ask_cloud`.
+    refuses one that does, and `DecisionSetup` accepts only a `LocalDecider` in a local slot.
     """
 
     @property
     def model(self) -> str: ...
 
     def ask_cloud(self, request: DecisionRequest, permit: CloudPermit) -> RawAnswer: ...
-
-
-def is_cloud_backend(backend: object) -> bool:
-    """True for anything that implements `ask_cloud`. `DecisionSetup` refuses such an object
-    in a local slot. This keeps the name `ask_cloud` out of every module but this one."""
-    return hasattr(backend, "ask_cloud")
 
 
 @dataclass(frozen=True)

@@ -9,7 +9,8 @@ what is loaded and how much of it sits on the GPU, and how to unload a model.
 It has no transport seam: it always sends with this module's own HTTP code, to the one
 `LoopbackAddress` it checked when it was made, and it cannot be changed afterwards. Code that
 needs a model on this machine accepts exactly a `LocalModel`, which can exist only after that
-check, instead of inspecting what some other object looks like.
+check, instead of inspecting what some other object looks like: `require_local` is that one
+check, and the summarizer and the decision layer both use it.
 """
 
 import http.client
@@ -255,6 +256,18 @@ class LocalModel:
         body = _chat_body(self._config, messages, ())
         response = _send(self._address, self._config, "POST", "/api/chat", body)
         return _parse_chat(response, (time.perf_counter() - started) * 1000, self._config.name)
+
+
+def require_local(model: object) -> LocalModel:
+    """`model` if it is exactly a `LocalModel`, which can exist only on this machine.
+
+    This is the one check for "a model on this machine". It looks at what `model` is, never at
+    what it looks like, so a subclass or a look-alike is refused. Callers run it when they are
+    built and again before each request, so an object forced in later receives nothing.
+    """
+    if type(model) is not LocalModel:
+        raise ModelNotLocalError("only exactly a LocalModel, on this machine, is accepted")
+    return model
 
 
 def _chat_body(

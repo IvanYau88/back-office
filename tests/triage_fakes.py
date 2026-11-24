@@ -7,7 +7,6 @@ from pathlib import Path
 from typing import Any
 
 from back_office.adapter import LocalModel
-from back_office.config import ModelConfig
 from back_office.logs import JsonlLogger, LogRecord, MemoryLogger
 from back_office.summarizer import LocalSummarizer
 from back_office.tasks import TaskStore
@@ -17,7 +16,7 @@ from tests.admin_world import World as AdminWorld
 from tests.admin_world import make_world
 from tests.decide_fakes import UNSCRIPTED_CALLS
 from tests.decide_fakes import World as DecideWorld
-from tests.fakes import OllamaHandler, fake_ollama_port
+from tests.fakes import MODEL, chat_reply, fake_ollama_config
 from tests.gmail_fakes import FakeGoogle, message_resource, open_mailbox
 
 LANDLORD_BODY = (
@@ -36,22 +35,6 @@ def messages() -> list[dict[str, object]]:
         message_resource("m3", subject="URGENT: verify your account", body=PHISH_BODY),
         message_resource("m4", subject="Hmm", body=ODD_BODY),
     ]
-
-
-MODEL = ModelConfig(
-    name="fake-summarizer",
-    base_url="http://127.0.0.1:11434",
-    num_ctx=4096,
-    temperature=0.0,
-    think=False,
-    connect_timeout_s=1.0,
-    request_timeout_s=1.0,
-)
-
-
-def fake_ollama_config(handler: OllamaHandler) -> ModelConfig:
-    """A model config whose loopback `base_url` is answered by `handler` (`tests/fakes.py`)."""
-    return replace(MODEL, base_url=f"http://127.0.0.1:{fake_ollama_port(handler)}")
 
 
 class FakeSummarizer:
@@ -88,11 +71,6 @@ class FakeSummarizer:
         if isinstance(item, Exception):
             raise item
         return chat_reply(json.dumps({"summary": item.text, "quotes": item.quotes}))
-
-
-def chat_reply(content: str) -> dict[str, Any]:
-    """An Ollama /api/chat answer whose message is `content`."""
-    return {"message": {"role": "assistant", "content": content}, "done": True}
 
 
 def summary(text: str, *quotes: str) -> RawSummary:

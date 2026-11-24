@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 
 import back_office
+from back_office.adapter import ModelNotLocalError
 from back_office.config import CloudConfig, DecisionConfig
 from back_office.decide.backends import BackendError, DecisionRequest, RawAnswer
 from back_office.decide.core import (
@@ -132,8 +133,8 @@ def direct_setup(cloud: FakeCloud, local: FakeBackend) -> DecisionSetup:
     gate = CloudGate(SourcePolicy(enabled=True, sources=ENTRIES), cloud)
     return DecisionSetup(
         threshold=0.8,
-        local=local,
-        escalation=FakeBackend("fake-subagent"),
+        local=local.decider,
+        escalation=FakeBackend("fake-subagent").decider,
         logger=MemoryLogger(),
         cloud=gate,
     )
@@ -142,8 +143,8 @@ def direct_setup(cloud: FakeCloud, local: FakeBackend) -> DecisionSetup:
 def config_setup(cloud: FakeCloud, local: FakeBackend) -> DecisionSetup:
     return DecisionSetup.from_config(
         DecisionConfig(cloud=CloudConfig(enabled=True, sources=ENTRIES)),
-        local=local,
-        escalation=FakeBackend("fake-subagent"),
+        local=local.decider,
+        escalation=FakeBackend("fake-subagent").decider,
         logger=MemoryLogger(),
         cloud_backend=cloud,
     )
@@ -214,8 +215,8 @@ def test_the_config_never_builds_a_gate_when_cloud_is_off_or_has_no_backend() ->
         local_backend = FakeBackend("fake-local", [answer("later", 0.9)])
         setup = DecisionSetup.from_config(
             config,
-            local=local_backend,
-            escalation=FakeBackend("fake-subagent"),
+            local=local_backend.decider,
+            escalation=FakeBackend("fake-subagent").decider,
             logger=MemoryLogger(),
             cloud_backend=backend,
         )
@@ -533,8 +534,8 @@ def test_the_cloud_slot_takes_exactly_a_cloud_gate_or_nothing(slot: Any) -> None
     with pytest.raises(TypeError, match="CloudGate"):
         DecisionSetup(
             threshold=0.8,
-            local=FakeBackend("fake-local"),
-            escalation=FakeBackend("fake-subagent"),
+            local=FakeBackend("fake-local").decider,
+            escalation=FakeBackend("fake-subagent").decider,
             logger=MemoryLogger(),
             cloud=slot,
         )
@@ -551,13 +552,13 @@ def test_a_cloud_backend_cannot_be_put_in_a_local_or_escalation_slot(
 ) -> None:
     cloud = cloud_class([answer("urgent", 1.0)])
     backends: dict[str, Any] = {
-        "local": FakeBackend("fake-local"),
-        "escalation": FakeBackend("fake-subagent"),
+        "local": FakeBackend("fake-local").decider,
+        "escalation": FakeBackend("fake-subagent").decider,
     }
     backends[slot] = cloud
-    with pytest.raises(TypeError, match="ask_cloud"):
+    with pytest.raises(ModelNotLocalError, match=f"the {slot} backend must be exactly"):
         DecisionSetup(threshold=0.8, logger=MemoryLogger(), **backends)
-    with pytest.raises(TypeError, match="ask_cloud"):
+    with pytest.raises(ModelNotLocalError, match=f"the {slot} backend must be exactly"):
         DecisionSetup.from_config(
             DecisionConfig(cloud=CloudConfig(enabled=True, sources=ENTRIES)),
             logger=MemoryLogger(),
@@ -574,8 +575,8 @@ def test_a_cloud_backend_that_also_implements_answer_cannot_make_a_gate() -> Non
     with pytest.raises(TypeError, match="answer"):
         DecisionSetup.from_config(
             DecisionConfig(cloud=CloudConfig(enabled=True, sources=ENTRIES)),
-            local=FakeBackend("fake-local"),
-            escalation=FakeBackend("fake-subagent"),
+            local=FakeBackend("fake-local").decider,
+            escalation=FakeBackend("fake-subagent").decider,
             logger=MemoryLogger(),
             cloud_backend=dual,
         )
@@ -620,8 +621,8 @@ def test_no_path_after_the_first_cloud_request_asks_the_cloud_again(
     cloud = FakeCloud([cloud_reply])
     setup = DecisionSetup(
         threshold=0.8,
-        local=FakeBackend("fake-local", local_replies),
-        escalation=FakeBackend("fake-subagent", subagent),
+        local=FakeBackend("fake-local", local_replies).decider,
+        escalation=FakeBackend("fake-subagent", subagent).decider,
         logger=MemoryLogger(),
         cloud=gate_for(cloud),
     )

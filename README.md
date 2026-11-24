@@ -319,9 +319,22 @@ Gmail does not use `.env`, because Google's client file and the tokens are files
 It is for judgment only, such as an email category, "does this need me", or which subagent takes a request.
 Anything code can decide stays in code: tool choice, ordering, retries, and stop conditions.
 The code is in `src/back_office/decide/`.
-This stage has the core with fake backends and unit tests.
-There is no real backend yet: no Ollama call, no cloud client, and no HTTP.
-Nothing calls `decide()` yet.
+Triage calls it once per message.
+No real model or cloud client is wired in yet, and the tests fake Ollama below the local model.
+
+### Only a local backend gets the text without the switch
+
+`decide()` gives the local backend the whole text to judge, mail included, and below the threshold it gives the same text to the escalation backend, with no per-source switch in the way.
+So both slots take only a backend that is on this machine, enforced in code by what it is, not by what it looks like:
+
+- The only backend a local or escalation slot accepts is exactly a `LocalDecider` (`src/back_office/decide/local.py`).
+- A `LocalDecider` takes exactly a `LocalModel` (`src/back_office/adapter.py`), the same self-checking loopback model the summarizer uses, and `adapter.require_local` is the one check for that.
+- `DecisionSetup` refuses anything else in either slot when it is built: a hosted model, a cloud backend, a subclass, a look-alike, or an `OllamaAdapter`.
+- `decide()` takes exactly a `DecisionSetup`, and checks each slot again, with the model under it, before a request reaches it.
+  So an object forced into a built setup gets no text: the call ends with `DeciderNotLocalError`, which the DECISION record names, and triage stops the run with `decider_not_local`.
+- The text goes to the model as delimited, untrusted data, and the model's answer is checked by `validate_answer` like any other.
+
+`tests/test_decide_local_only.py` holds this, including the review's reproduction: a hosted decider with only `model` and `answer` is refused in each slot and receives no mail text.
 
 `content` is a `Content` carrier: the text to judge, bound to where it came from (`src/back_office/decide/source.py`).
 `Content(text)` has no source, so it is always decided on this machine.
@@ -397,7 +410,7 @@ The backend cannot be called without a `CloudPermit`, which only the policy issu
 A permit is immutable, names the one request object it was issued for, and is live only while `CloudGate.ask` is calling the backend with it.
 Every real cloud backend must call `redeem_permit(request, permit)` first in `ask_cloud`, which refuses a permit that is forged, kept for later, used twice, or presented with another request.
 The gate does not trust an answer from a backend that did not redeem its permit, and falls back to local.
-`DecisionSetup` accepts exactly a `CloudGate` or nothing in its cloud slot, and refuses a local or escalation backend that has `ask_cloud`.
+`DecisionSetup` accepts exactly a `CloudGate` or nothing in its cloud slot, and only a `LocalDecider` in a local or escalation slot, so a cloud backend cannot be put there.
 `CloudGate` refuses a cloud backend that has `answer`, so one object cannot fill both roles.
 Every backend's model name is read once, before anything is sent.
 `tests/test_decide_boundary.py` runs `decide()` with a counting fake cloud backend and denied, unknown, malformed, forged, multi-label, and allowed sources, and tries to forge a source through headers and body text and to reuse or change a permit.
@@ -636,6 +649,7 @@ any state --sign-in problem or failed write--> FAILED
   A message that cannot be read is reported with its error class name and skipped.
 - CLASSIFY calls `decide()` once per message, with the eval's category labels (`LABELS` in `evals/cases.py`) plus `other`.
   The mail is `Content` built by `gmail/content.py`, so its source is the mailbox's proven address and the API's label ids.
+  `decide()` gives it only to its `LocalDecider`s, and to the cloud backend only through the switch, so `TriageSetup` accepts exactly a `DecisionSetup`.
 - SUMMARIZE runs only for `needs-action`, `suspicious`, `other`, and for a message no backend could sort.
   The summarizer reads the whole message, so `TriageSetup` accepts only a `LocalSummarizer` (`src/back_office/summarizer.py`), which takes exactly a `LocalModel` (`src/back_office/adapter.py`).
   A `LocalModel` checks its config when it is made, turns `base_url` into one literal loopback address (`localhost` becomes `127.0.0.1`), and connects only to that address, with the standard library's HTTP client, which follows no redirect and reads no proxy setting.
