@@ -79,7 +79,7 @@ uv sync
 Pull the default model:
 
 ```
-ollama pull qwen3:14b
+ollama pull gemma4:12b-it-q4_K_M
 ```
 
 The model, base URL, context size, and timeouts live in `back-office.toml`.

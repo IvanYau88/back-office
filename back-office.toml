@@ -5,7 +5,7 @@
 display_name = "Hugo"  # shown on the admin page; the role stays "lead" in code and logs
 
 [model]
-name = "qwen3:14b"
+name = "gemma4:12b-it-q4_K_M"
 base_url = "http://127.0.0.1:11434"  # must be a loopback address
 num_ctx = 8192
 temperature = 0.0
