@@ -225,7 +225,7 @@ def test_a_failed_decision_log_write_fails_the_run_instead_of_raising(tmp_path: 
     world.setup = replace(
         world.setup, decisions=replace(world.setup.decisions, logger=FailingDecisionLogger())
     )
-    report = run_triage(world.gmail, ACCOUNT, world.setup)
+    report = run_triage(world.gmail, world.setup)
     assert report.state is State.FAILED
     assert report.error == "OSError"
     assert report.outcomes[0].problem == "OSError"
