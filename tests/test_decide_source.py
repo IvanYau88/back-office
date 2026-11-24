@@ -83,11 +83,23 @@ def test_an_account_label_is_never_a_config_entry(label: str) -> None:
         (ADDRESS, ADDRESS),
         ("Captain@Example.COM", ADDRESS),
         ("first.last+tag@mail.example.org", "first.last+tag@mail.example.org"),
+        ("Kate@Example.com", "kate@example.com"),
+        # Second Opus review C1: `casefold` turned these into another address's key, so a
+        # configured strasse@example.com allowed a proven straße@example.com, and the Kelvin
+        # sign K (U+212A) made Kate@example.com match kate@example.com. A non-ASCII address is
+        # refused outright, so no two distinct addresses can share a key.
+        ("straße@example.com", None),
+        ("\u212aate@example.com", None),
     ],
 )
 def test_an_address_has_one_spelling_and_letter_case_does_not_count(
-    written: str, address: str
+    written: str, address: str | None
 ) -> None:
+    if address is None:
+        for check in (canonical_address, check_address, Source):
+            with pytest.raises(ValueError, match="source address"):
+                check(written)
+        return
     assert canonical_address(written) == address
     assert check_address(address) == address
     assert Source(address).address == address

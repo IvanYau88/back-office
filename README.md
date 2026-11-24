@@ -373,6 +373,7 @@ folder = "Label_7"             # one Gmail label id of that mailbox
 
 An entry names a mailbox by its email address, as `back-office gmail-status` shows it.
 Letter case does not count, and nothing else is normalised: write the address exactly as shown.
+Only plain ASCII addresses are accepted, so no two different addresses can ever be treated as one.
 Mail is covered only when it was fetched from the mailbox that Google's profile endpoint says has that address.
 An account label such as `personal` is not accepted here: an entry with `account` fails the config load.
 A label is only a display name, so signing a mailbox in under another label never changes whether its mail may be sent.

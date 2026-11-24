@@ -17,7 +17,7 @@ import pytest
 
 from back_office.gmail.client import FetchedMessage, GmailClient, connect
 from back_office.gmail.content import message_content, message_headers, thread_content
-from back_office.gmail.errors import AccountMismatchError
+from back_office.gmail.errors import AccountMismatchError, GmailAuthError
 from back_office.gmail.http import GoogleHttp
 from back_office.gmail.oauth import AccessToken
 from back_office.gmail.policy import GMAIL_READONLY_SCOPE
@@ -66,6 +66,23 @@ def test_connect_binds_the_label_it_proved_and_every_fetch_carries_it() -> None:
         assert thread.source is not None
         assert (thread.source.account, thread.source.address) == (gmail.account, gmail.address)
         assert message_headers(gmail.message("m1", headers_only=True))["Subject"] == "Hello"
+
+
+@pytest.mark.parametrize(
+    ("recorded", "proven"),
+    [("strasse@example.com", "straße@example.com"), ("kate@example.com", "\u212aate@example.com")],
+)
+def test_a_proven_address_that_only_folds_to_the_recorded_one_opens_no_mailbox(
+    recorded: str, proven: str
+) -> None:
+    """Second Opus review C1: with `casefold`, Google proving straße@example.com (or the Kelvin
+    sign spelling of kate@example.com) opened a mailbox keyed as the plain ASCII address, which
+    a switch entry for that address would allow. A non-ASCII proven address now opens nothing."""
+    google = FakeGoogle(profile_reply=profile_ok(proven))
+    client = ClientInfo(CLIENT_ID, Secret(CLIENT_SECRET))
+    with pytest.raises(GmailAuthError):
+        connect(GoogleHttp(google, lambda *args: None), client, signed_in("personal", recorded))
+    assert [r.method for r in google.requests] == ["POST", "GET"]  # refresh, profile: no mail
 
 
 def test_a_token_for_another_mailbox_never_becomes_a_client_for_this_label() -> None:

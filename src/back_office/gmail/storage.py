@@ -30,6 +30,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final, TypeGuard
 
+from back_office.decide.source import canonical_address, same_address
 from back_office.gmail.errors import (
     LOGIN_COMMAND,
     AccountLabelError,
@@ -70,10 +71,6 @@ class ClientInfo:
 
     client_id: str
     client_secret: Secret
-
-
-def same_address(a: str, b: str) -> bool:
-    return a.strip().casefold() == b.strip().casefold()
 
 
 _TOKEN_MINT: Final = object()
@@ -209,6 +206,13 @@ class SecretsStore:
         matches the address `connect` proves, never the label.
         """
         token = StoredToken(account, email, refresh_token, scopes, issued_at, _mint=_TOKEN_MINT)
+        try:
+            canonical_address(email.strip())
+        except ValueError:
+            raise LoginError(
+                f"{email!r} is not an ASCII email address that back-office can compare. "
+                "Nothing was saved."
+            ) from None
         try:
             previous = self.load_token(account).email
         except SignInRequiredError:

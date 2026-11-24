@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import TypeGuard, cast
 
-from back_office.decide.source import canonical_address, check_address, check_folder
+from back_office.decide.source import canonical_address, check_address, check_folder, same_address
 from back_office.gmail.errors import (
     AccountMismatchError,
     GoogleApiError,
@@ -24,7 +24,7 @@ from back_office.gmail.policy import (
     message_url,
     require_readonly_scope,
 )
-from back_office.gmail.storage import ClientInfo, StoredToken, check_label, same_address
+from back_office.gmail.storage import ClientInfo, StoredToken, check_label
 
 
 @dataclass(frozen=True)

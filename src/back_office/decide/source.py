@@ -54,26 +54,44 @@ class Source:
 
 
 def check_address(address: object) -> str:
-    """Return `address` if it is a well formed mailbox address in lowercase, else raise.
+    """Return `address` if it is a well formed ASCII mailbox address in lowercase, else raise.
 
     Addresses are compared exactly, so there is one spelling: the one `canonical_address` gives.
+    A non-ASCII address is refused outright: Unicode case folding maps distinct addresses to
+    one key (`straße` to `strasse`, the Kelvin sign to `k`), so it could let the switch allow
+    a mailbox it does not name.
     """
     if (
         type(address) is not str
+        or not address.isascii()
         or not ADDRESS.fullmatch(address)
         or not address.isprintable()
-        or address != address.casefold()
+        or address != address.lower()
     ):
         raise ValueError(
-            "a source address must be a mailbox's email address in lowercase, "
+            "a source address must be a mailbox's ASCII email address in lowercase, "
             "such as you@example.com"
         )
     return address
 
 
 def canonical_address(address: object) -> str:
-    """The one spelling of an email address the switch compares: letter case does not count."""
-    return check_address(address.casefold() if type(address) is str else address)
+    """The one spelling of an email address the switch compares: ASCII letter case does not
+    count, and nothing else is changed. A non-ASCII address is refused, never folded."""
+    if type(address) is str and address.isascii():
+        return check_address(address.lower())
+    return check_address(address)
+
+
+def same_address(a: object, b: object) -> bool:
+    """Whether `a` and `b` are the same mailbox under the switch's rule (`canonical_address`).
+    Surrounding whitespace does not count. An address that rule refuses matches nothing."""
+    try:
+        first = canonical_address(a.strip() if type(a) is str else a)
+        second = canonical_address(b.strip() if type(b) is str else b)
+    except ValueError:
+        return False
+    return first == second
 
 
 def check_account(account: object) -> str:
