@@ -98,6 +98,8 @@ def gist(record: LogRecord) -> str:
         else:
             call = "tool call"
         return compact(f"{call} - {_outcome(record.output)}", GIST_CHARS)
+    if record.step_type is StepType.DECISION and isinstance(record.output, dict):
+        return compact(_decision_gist(record.output), GIST_CHARS)
     if record.step_type is StepType.MODEL_CALL and isinstance(record.output, dict):
         calls = record.output.get("tool_calls")
         if isinstance(calls, list) and calls:
@@ -115,9 +117,22 @@ def _call_name(call: Any) -> str:
 def _outcome(output: Any) -> str:
     if isinstance(output, dict):
         for key in ("error", "problem", "reason", "code", "source", "state"):
-            if key in output:
+            if output.get(key) is not None:
                 return compact(output[key], GIST_CHARS)
     return compact(output, GIST_CHARS)
+
+
+def _decision_gist(output: dict[str, Any]) -> str:
+    """What a decision came to, from its short fixed fields only: never context or mail text."""
+    outcome = output.get("outcome")
+    if outcome == "decided":
+        parts = ["decided", output.get("option"), output.get("confidence"), output.get("backend")]
+        return " ".join(str(p) for p in parts if isinstance(p, str | int | float))
+    if outcome == "needs_captain":
+        return "needs the captain"
+    if outcome == "aborted":
+        return f"aborted: {output['error']}" if isinstance(output.get("error"), str) else "aborted"
+    return _outcome(output)
 
 
 class LogIndex:

@@ -3,6 +3,7 @@
 import ast
 import json
 import re
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -15,7 +16,7 @@ from back_office.decide.switch import SendReason
 from back_office.evals.cases import EmailCase, Suite, load_suite
 from back_office.gmail.client import MAX_UNREAD
 from back_office.gmail.errors import GoogleApiError
-from back_office.logs import StepStatus, StepType
+from back_office.logs import LogRecord, StepStatus, StepType
 from back_office.tasks import TaskStatus, parse_result
 from back_office.triage.proposal import NOTHING_DONE, ProposedAction
 from back_office.triage.workflow import CATEGORIES, OTHER, QUESTION, State, run_triage
@@ -200,6 +201,28 @@ def test_a_message_that_cannot_be_read_is_reported_and_the_rest_go_on(tmp_path: 
     skipped = [o for o in report.outcomes if o.problem]
     assert [(o.message_id, o.problem) for o in skipped] == [("m2", GoogleApiError.__name__)]
     assert sorted(o.message_id for o in report.outcomes) == ["m1", "m2", "m3"]
+
+
+class FailingDecisionLogger:
+    """Fails every DECISION write, as a full disk would."""
+
+    def write(self, record: LogRecord) -> None:
+        if record.step_type is StepType.DECISION:
+            raise OSError("disk full")
+
+
+def test_a_failed_decision_log_write_fails_the_run_instead_of_raising(tmp_path: Path) -> None:
+    world = TriageWorld(tmp_path, decide=decide_world(NEEDS, NEWS, SUSPECT, OTHER))
+    world.setup = replace(
+        world.setup, decisions=replace(world.setup.decisions, logger=FailingDecisionLogger())
+    )
+    report = run_triage(world.gmail, ACCOUNT, world.setup)
+    assert report.state is State.FAILED
+    assert report.error == "OSError"
+    assert report.outcomes[0].problem == "OSError"
+    assert report.proposals == ()
+    assert len(world.decide.local.requests) == 1  # it stopped at the first message
+    assert "disk full" not in repr(report)
 
 
 def test_a_rejected_token_fails_the_run_with_no_proposals(tmp_path: Path) -> None:

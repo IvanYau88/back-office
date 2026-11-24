@@ -25,7 +25,7 @@ This file is the project's committed home for project-intrinsic agent knowledge:
   Markdown has one sentence per line.
 - Decisions: `decide/switch.py` is the one place that says what may be sent to the cloud backend, and `CloudGate.ask` is the only route to it.
   Never log context text, a backend's raw answer, or exception text.
-  `RawAnswer` is deliberately not a dataclass, because `LogRecord.to_json` uses `asdict`; `tests/test_decide_no_echo.py` guards this.
+  `RawAnswer` and the triage summarizer's `RawSummary` are deliberately not dataclasses, because `LogRecord.to_json` uses `asdict`; `tests/test_decide_no_echo.py` guards this.
   A mail source is never an argument: it is bound to `Content`, and only `gmail/content.py` sets it, from the fetching account and the API's `labelIds`.
   A real cloud backend's `ask_cloud` must start with `redeem_permit(request, permit)`.
   `tests/test_decide_boundary.py` drives `decide()` with a counting fake cloud backend, and its source scans enforce all of the above.
