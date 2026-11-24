@@ -5,15 +5,16 @@ Each mailbox is addressed by a short label the captain picks, such as `personal`
 read or written, `SecretsStore.check` refuses to go on when the directory is tracked by git, is
 not gitignored, or is readable by anyone but the owner.
 
-A label is what the cloud switch is keyed on, so a label must never be paired with another
-mailbox's sign-in. Google proves only which address a token opens, so the pairing of a label
-with an address is the captain's, made at sign-in, and this module is its only keeper:
+A label is a display name the captain picks. It decides nothing about what may be sent to the
+cloud backend: the switch matches the address Google proves when `connect` opens the mailbox.
+So that a label still means one mailbox to the captain, this module keeps the pairing tidy:
 
 - A `StoredToken` can be made only here, by `SecretsStore.record_sign_in` or by reading a token
   file back, so no caller can build one, or copy one with `dataclasses.replace`, under another
   label.
-- `record_sign_in` keeps the pairing one to one: a label keeps the address it was first signed
-  in as, and an address signed in under one label is refused under any other.
+- `record_sign_in` is the one place that keeps the pairing one to one in a secrets directory:
+  a label keeps the address it was first signed in as, and an address signed in under one
+  label is refused under any other.
 - `connect` then proves, every time, that the token opens the address recorded with its label.
 """
 
@@ -30,10 +31,11 @@ from pathlib import Path
 from typing import Any, Final, TypeGuard
 
 from back_office.gmail.errors import (
+    LOGIN_COMMAND,
     AccountLabelError,
-    AccountMismatchError,
     ClientFileError,
     InsecureStorageError,
+    LoginError,
     SignInRequiredError,
     StorageError,
     TokenCorruptError,
@@ -199,9 +201,11 @@ class SecretsStore:
     ) -> StoredToken:
         """Save a new sign-in for `account` and return it. Only that account's file is written.
 
-        `email` must be the address Gmail's profile endpoint returned for this very sign-in. A
-        label keeps the address it was signed in as, and an address recorded under another
-        label is refused here, so no code can save one mailbox's sign-in under another label.
+        `email` is the address Gmail's profile endpoint returned for this very sign-in. This
+        is the one place the one-label-one-address rule lives: a label keeps the address it was
+        signed in as, and an address recorded here under another label is refused. The rule
+        keeps labels clear for the captain. It is not what protects mail: the cloud switch
+        matches the address `connect` proves, never the label.
         """
         token = StoredToken(account, email, refresh_token, scopes, issued_at, _mint=_TOKEN_MINT)
         try:
@@ -209,8 +213,10 @@ class SecretsStore:
         except SignInRequiredError:
             previous = None  # missing or corrupt: a fresh sign-in replaces it
         if previous is not None and not same_address(previous, email):
-            raise AccountMismatchError(
-                f"Account '{account}' is {previous}, not {email}. Nothing was saved.", account
+            raise LoginError(
+                f"You signed in as {email}, but account '{account}' is {previous}. "
+                f"Nothing was saved. Sign in as {previous}, or delete "
+                f"{self.token_path(account)} first to use the label for another mailbox."
             )
         for label in self.accounts():
             if label == account:
@@ -220,9 +226,9 @@ class SecretsStore:
             except SignInRequiredError:
                 continue  # an unreadable token cannot be compared; status reports it
             if same_address(other, email):
-                raise AccountMismatchError(
-                    f"{email} is already signed in as account '{label}'. Nothing was saved.",
-                    account,
+                raise LoginError(
+                    f"{email} is already signed in as account '{label}'. Nothing was saved. "
+                    f"Use `{LOGIN_COMMAND} --account {label}` to renew that sign-in."
                 )
         self._save(token)
         return token

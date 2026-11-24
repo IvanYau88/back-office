@@ -13,7 +13,6 @@ import pytest
 import back_office.triage as triage_package
 from back_office.admin.decisions import Choice
 from back_office.decide.backends import BackendError
-from back_office.decide.source import MailSource, Source
 from back_office.decide.switch import SendReason
 from back_office.evals.cases import EmailCase, Suite, load_suite
 from back_office.gmail.client import MAX_UNREAD, connect
@@ -26,7 +25,7 @@ from back_office.tasks import TaskStatus, parse_result
 from back_office.triage.proposal import NOTHING_DONE, ProposedAction
 from back_office.triage.workflow import CATEGORIES, OTHER, QUESTION, State, run_triage
 from tests.decide_fakes import World as DecideWorld
-from tests.decide_fakes import answer
+from tests.decide_fakes import answer, entry, mail_source
 from tests.fakes import make_gmail_config
 from tests.gmail_fakes import (
     CLIENT_ID,
@@ -34,6 +33,7 @@ from tests.gmail_fakes import (
     WORK_EMAIL,
     WORK_REFRESH_TOKEN,
     FakeGoogle,
+    address_of,
     message_resource,
     open_mailbox,
     two_accounts,
@@ -378,7 +378,7 @@ def test_the_content_decide_sees_carries_the_account_and_label_ids_from_the_api(
     decide = DecideWorld(
         local=[answer(NEWS, 0.9)],
         cloud=[answer(NEWS, 0.95)],
-        sources=[Source(ACCOUNT)],
+        sources=[entry(ACCOUNT)],
     )
     world = TriageWorld(
         tmp_path,
@@ -389,7 +389,7 @@ def test_the_content_decide_sees_carries_the_account_and_label_ids_from_the_api(
     )
     run_triage(world.gmail, world.setup)
     assert decide.cloud is not None
-    assert decide.cloud.sources == [MailSource(ACCOUNT, frozenset({"INBOX", "UNREAD", "Label_9"}))]
+    assert decide.cloud.sources == [mail_source(ACCOUNT, "INBOX", "UNREAD", "Label_9")]
     assert decide.local.requests == []  # the cloud answered; this is the switch working as built
     assert decide.logger.records[0].output["cloud_send"] == SendReason.ALLOWED_ACCOUNT.value
 
@@ -406,7 +406,7 @@ def test_with_the_switch_off_by_default_nothing_goes_to_the_cloud_backend(
 
 
 def test_a_source_not_switched_on_is_decided_locally(tmp_path: Path) -> None:
-    decide = DecideWorld(local=[answer(NEWS, 0.9)] * 4, cloud=[], sources=[Source("work")])
+    decide = DecideWorld(local=[answer(NEWS, 0.9)] * 4, cloud=[], sources=[entry("work")])
     world = TriageWorld(tmp_path, decide=decide)
     run_triage(world.gmail, world.setup)
     assert decide.cloud is not None
@@ -423,7 +423,7 @@ def test_work_mail_is_never_sent_as_personal_whatever_client_the_caller_holds(
     caller holds a client that opened the `work` mailbox (a lookup by the wrong key, or a zipped
     list out of order). There is no label to pass, so the work mail is sourced as `work`, the
     switch says no, and it is decided on this machine."""
-    decide = DecideWorld(local=[answer(NEWS, 0.9)] * 4, cloud=[], sources=[Source(ACCOUNT)])
+    decide = DecideWorld(local=[answer(NEWS, 0.9)] * 4, cloud=[], sources=[entry(ACCOUNT)])
     world = TriageWorld(tmp_path, decide=decide)
     work = open_mailbox(
         two_accounts(world.google), "work", email=WORK_EMAIL, refresh_token=WORK_REFRESH_TOKEN
@@ -433,9 +433,7 @@ def test_work_mail_is_never_sent_as_personal_whatever_client_the_caller_holds(
 
     assert decide.cloud is not None
     assert decide.cloud.requests == []
-    assert [r.source for r in decide.local.requests] == [
-        MailSource("work", frozenset({"INBOX", "UNREAD"}))
-    ] * 4
+    assert [r.source for r in decide.local.requests] == [mail_source("work", "INBOX", "UNREAD")] * 4
     decisions = [r for r in decide.logger.records if r.step_type is StepType.DECISION]
     assert {r.output["cloud_send"] for r in decisions} == {SendReason.NOT_LISTED.value}
     assert report.account == "work"
@@ -450,7 +448,7 @@ def test_a_work_sign_in_relabelled_as_personal_never_sends_work_mail_to_the_clou
     work mailbox as `personal`, and with the cloud on for `personal` only, work mail went to the
     cloud backend. A label alone must never be enough to make mail `personal`."""
     decide = DecideWorld(
-        local=[answer(NEWS, 0.9)] * 4, cloud=[answer(NEWS, 0.9)] * 4, sources=[Source(ACCOUNT)]
+        local=[answer(NEWS, 0.9)] * 4, cloud=[answer(NEWS, 0.9)] * 4, sources=[entry(ACCOUNT)]
     )
     world = TriageWorld(tmp_path, decide=decide)
     google = two_accounts(world.google)
@@ -475,6 +473,59 @@ def test_a_work_sign_in_relabelled_as_personal_never_sends_work_mail_to_the_clou
             triage_as_personal(forge)
     assert decide.cloud is not None
     assert decide.cloud.requests == []
+
+
+def test_a_work_sign_in_recorded_as_personal_in_a_fresh_folder_sends_nothing_to_the_cloud(
+    tmp_path: Path,
+) -> None:
+    """Review finding on gap A: the label was still the caller's to choose. `record_sign_in` is
+    public and a secrets store can be made on any folder, so the work sign-in recorded under
+    the label `personal` in a fresh folder is a genuine `StoredToken`, and `connect` opens the
+    work mailbox with it. While the switch was keyed on the label, that sent work mail to the
+    cloud backend as `personal`. The switch names the personal mailbox's address, and the work
+    mailbox's address, which Google proves, is not it."""
+    decide = DecideWorld(
+        local=[answer(NEWS, 0.9)] * 4, cloud=[answer(NEWS, 0.9)] * 4, sources=[entry(ACCOUNT)]
+    )
+    world = TriageWorld(tmp_path, decide=decide)
+    google = two_accounts(world.google)
+    config = make_gmail_config(tmp_path)
+    write_token(config, account="work", email=WORK_EMAIL, refresh_token=WORK_REFRESH_TOKEN)
+    work = SecretsStore(config.secrets_dir).load_token("work")
+    fresh = tmp_path / "fresh-secrets"
+    fresh.mkdir(mode=0o700)
+    relabelled = SecretsStore(fresh).record_sign_in(
+        ACCOUNT, work.email, work.refresh_token, work.scopes, work.issued_at
+    )
+    client = ClientInfo(CLIENT_ID, Secret(CLIENT_SECRET))
+    gmail, _ = connect(GoogleHttp(google, lambda *args: None), client, relabelled)
+    assert (gmail.account, gmail.address) == (ACCOUNT, WORK_EMAIL)
+
+    report = run_triage(gmail, world.setup)
+
+    assert report.state is State.DONE
+    assert decide.cloud is not None
+    assert decide.cloud.requests == []
+    assert decide.cloud.permits == []
+    assert len(decide.local.requests) == 4
+    assert {r.source.address for r in decide.local.requests if r.source} == {WORK_EMAIL}
+    decisions = [r for r in decide.logger.records if r.step_type is StepType.DECISION]
+    assert {r.output["cloud_send"] for r in decisions} == {SendReason.NOT_LISTED.value}
+
+
+def test_the_personal_mailbox_is_sent_whatever_label_its_sign_in_has(tmp_path: Path) -> None:
+    """The other half of the same rule: the label is a display name, so the mailbox the switch
+    names by address is covered even when its sign-in is labelled something else."""
+    decide = DecideWorld(local=[], cloud=[answer(NEWS, 0.9)] * 4, sources=[entry(ACCOUNT)])
+    world = TriageWorld(tmp_path, decide=decide)
+    home = open_mailbox(world.google, "home")  # the personal mailbox, under another label
+
+    run_triage(home, world.setup)
+
+    assert decide.cloud is not None
+    assert len(decide.cloud.requests) == 4
+    assert {s.address for s in decide.cloud.sources} == {address_of(ACCOUNT)}
+    assert decide.local.requests == []
 
 
 def test_run_triage_takes_no_account_label_and_refuses_a_client_connect_did_not_open(

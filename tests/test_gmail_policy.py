@@ -91,18 +91,18 @@ def test_a_gmail_client_cannot_be_built_with_another_scope() -> None:
     object.__setattr__(forged, "value", Secret("t"))
     object.__setattr__(forged, "scopes", frozenset({"https://mail.google.com/"}))
     with pytest.raises(ScopeError):
-        GmailClient(http, forged, "personal")
+        GmailClient(http, forged, "personal", "captain@example.com")
     with pytest.raises(ScopeError):
         read_profile(http, forged)
     with pytest.raises(TypeError):
-        GmailClient(http, "a raw token", "personal")  # type: ignore[arg-type]
+        GmailClient(http, "a raw token", "personal", "captain@example.com")  # type: ignore[arg-type]
     good = AccessToken(Secret("t"), frozenset({GMAIL_READONLY_SCOPE}))
     assert read_profile(http, good).email
 
 
 def test_the_gmail_client_only_reads() -> None:
     public = {name for name in vars(GmailClient) if not name.startswith("_")}
-    assert public == {"account", "labels", "message", "profile", "scopes", "unread"}
+    assert public == {"account", "address", "labels", "message", "profile", "scopes", "unread"}
 
 
 def test_a_secret_never_prints_its_value() -> None:

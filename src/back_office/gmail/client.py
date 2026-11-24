@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import TypeGuard
 
-from back_office.decide.source import check_folder
+from back_office.decide.source import canonical_address, check_address, check_folder
 from back_office.gmail.errors import (
     AccountMismatchError,
     GoogleApiError,
@@ -78,31 +78,40 @@ _FETCH_MINT = object()  # only `GmailClient.message` holds it
 
 
 class FetchedMessage:
-    """One `users.messages.get` resource, bound to the account whose mailbox it came from.
+    """One `users.messages.get` resource, bound to the mailbox it came from.
 
-    Only `GmailClient.message` makes one, from the client's own proven account, so the account
-    and the mail can never be paired by a caller. `back_office.gmail.content` builds `Content`
-    only from this. It cannot be changed, and `resource` is a fresh copy on every read, so no
-    caller can edit the label ids the source is taken from. It holds mail, so the repr shows
-    only the account, and it is deliberately not a dataclass: `asdict`, which
-    `LogRecord.to_json` uses, would otherwise copy the mail into a log line.
+    Only `GmailClient.message` makes one, from the client's own proven address and its label,
+    so the mailbox and the mail can never be paired by a caller. `back_office.gmail.content`
+    builds `Content` only from this. It cannot be changed, and `resource` is a fresh copy on
+    every read, so no caller can edit the label ids the source is taken from. It holds mail, so
+    the repr shows only the account label, and it is deliberately not a dataclass: `asdict`,
+    which `LogRecord.to_json` uses, would otherwise copy the mail into a log line.
     """
 
-    __slots__ = ("_account", "_resource")
+    __slots__ = ("_account", "_address", "_resource")
 
     _account: str
+    _address: str
     _resource: dict[str, object]
 
-    def __init__(self, account: str, resource: dict[str, object], *, _mint: object = None) -> None:
+    def __init__(
+        self, account: str, address: str, resource: dict[str, object], *, _mint: object = None
+    ) -> None:
         if _mint is not _FETCH_MINT:
             raise TypeError("only GmailClient.message can make a FetchedMessage")
         object.__setattr__(self, "_account", check_label(account))
+        object.__setattr__(self, "_address", check_address(address))
         object.__setattr__(self, "_resource", copy.deepcopy(resource))
 
     @property
     def account(self) -> str:
-        """The label of the account whose mailbox this message was fetched from."""
+        """The captain's label for the mailbox this message was fetched from. A display name."""
         return self._account
+
+    @property
+    def address(self) -> str:
+        """The proven address of the mailbox this message was fetched from."""
+        return self._address
 
     @property
     def resource(self) -> dict[str, object]:
@@ -131,20 +140,28 @@ class GmailClient:
     The scope is checked here as well as on `AccessToken`, so no Gmail client built from this
     package can hold a token that could send, delete, move, or edit mail.
 
-    `account` is the label of the mailbox the client opened. Only `connect` can build a client,
-    after it has proven that the token opens the mailbox recorded for that label, so the label
-    can never be paired with another account's mailbox. It cannot be changed, and every message
-    the client fetches carries it (`FetchedMessage`).
+    `address` is the address of the mailbox the client opened, as Google's profile endpoint
+    returned it for this very token. Only `connect` can build a client, after it has read that
+    address, so no caller can name the mailbox. It is what the cloud switch matches. `account`
+    is the captain's label for the sign-in: a display name that decides nothing. Neither can be
+    changed, and every message the client fetches carries both (`FetchedMessage`).
     """
 
-    __slots__ = ("_account", "_http", "_token")
+    __slots__ = ("_account", "_address", "_http", "_token")
 
     _account: str
+    _address: str
     _http: GoogleHttp
     _token: AccessToken
 
     def __init__(
-        self, http: GoogleHttp, token: AccessToken, account: str, *, _mint: object = None
+        self,
+        http: GoogleHttp,
+        token: AccessToken,
+        account: str,
+        address: str,
+        *,
+        _mint: object = None,
     ) -> None:
         if not isinstance(token, AccessToken):
             raise TypeError("GmailClient needs an AccessToken")
@@ -152,6 +169,7 @@ class GmailClient:
         if _mint is not _MAILBOX_MINT:
             raise TypeError("only connect() can open a mailbox, because it proves the account")
         object.__setattr__(self, "_account", check_label(account))
+        object.__setattr__(self, "_address", check_address(address))
         object.__setattr__(self, "_http", http)
         object.__setattr__(self, "_token", token)
 
@@ -163,8 +181,13 @@ class GmailClient:
 
     @property
     def account(self) -> str:
-        """The label of the account whose mailbox this client opened, proven by `connect`."""
+        """The captain's label for the mailbox this client opened. A display name."""
         return self._account
+
+    @property
+    def address(self) -> str:
+        """The address of the mailbox this client opened, proven by `connect`, in lowercase."""
+        return self._address
 
     @property
     def scopes(self) -> frozenset[str]:
@@ -203,7 +226,7 @@ class GmailClient:
         """`users.messages.get`: one message resource, format `full`, or `metadata` with only
         the headers in HEADERS_ONLY. It changes nothing: a read does not mark mail as read.
 
-        The resource is returned as Gmail sent it, bound to this client's account. Build
+        The resource is returned as Gmail sent it, bound to this client's mailbox. Build
         `Content` from it only with `back_office.gmail.content`, which is what binds the mail's
         source.
         """
@@ -213,7 +236,7 @@ class GmailClient:
         data = self._get(message_url(message_id), query)
         if data.get("id") != message_id:
             raise GoogleApiError("Gmail returned a different message than the one asked for.")
-        return FetchedMessage(self._account, data, _mint=_FETCH_MINT)
+        return FetchedMessage(self._account, self._address, data, _mint=_FETCH_MINT)
 
     def _get(self, url: str, query: Sequence[tuple[str, str]] = ()) -> dict[str, object]:
         return _get(self._http, self._token, url, query)
@@ -249,16 +272,17 @@ def _get(
 def connect(
     http: GoogleHttp, client: ClientInfo, token: StoredToken
 ) -> tuple[GmailClient, Profile]:
-    """Open one account's mailbox, read-only, and prove it is the mailbox the label names.
+    """Open one account's mailbox, read-only, and prove which mailbox it is.
 
-    The token is refreshed, then the profile address must match the address recorded at
-    sign-in, so a token can never be used for the wrong mailbox without an error. Only then is
-    the client built, with the label bound to it: this is the one place a `GmailClient` and
-    its `account` are made, so no caller can pair a mailbox with another account's label.
+    The token is refreshed, then Google's profile endpoint says which address it opens. That
+    address must match the one recorded at sign-in, so a token can never be used for the wrong
+    mailbox without an error. Only then is the client built, with the proven address bound to
+    it: this is the one place a `GmailClient` and its `address` are made, and the address comes
+    from Google's answer, never from the token file or a caller. The cloud switch matches that
+    address, so the label on the token, which the captain picks, decides nothing about what may
+    be sent.
 
-    The label is bound only because the token proves the address the captain signed that label
-    in as. The token must be a `StoredToken` from the secrets store, the only place one is
-    made, so a label cannot be put on another account's sign-in on the way here.
+    The token must be a `StoredToken` from the secrets store, the only place one is made.
     """
     if type(token) is not StoredToken:
         raise TypeError("connect needs a StoredToken from the secrets store")
@@ -274,7 +298,11 @@ def connect(
             "It was not used.",
             token.account,
         )
-    return GmailClient(http, access, token.account, _mint=_MAILBOX_MINT), profile
+    try:
+        address = canonical_address(profile.email)
+    except ValueError:
+        raise GoogleApiError("Gmail's profile response had no valid email address.") from None
+    return GmailClient(http, access, token.account, address, _mint=_MAILBOX_MINT), profile
 
 
 def _label(item: object) -> Label:

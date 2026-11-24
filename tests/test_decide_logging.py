@@ -8,7 +8,7 @@ import pytest
 
 from back_office.decide.backends import BackendError
 from back_office.decide.core import DecisionSetup, LogScope, decide
-from back_office.decide.source import Content, Source
+from back_office.decide.source import Content
 from back_office.decide.switch import CloudGate, SourcePolicy
 from back_office.logs import JsonlLogger, LogRecord, StepStatus, StepType
 from tests.decide_fakes import (
@@ -20,12 +20,13 @@ from tests.decide_fakes import (
     RateLimit,
     World,
     answer,
+    entry,
     forced,
     local,
     mail,
 )
 
-PERSONAL = Source("personal")
+PERSONAL = entry("personal")
 KEY = "KEY-CANARY-s3cr3t"
 
 

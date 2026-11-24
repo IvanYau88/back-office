@@ -1,8 +1,18 @@
-"""The account label rule in the cloud switch must accept exactly what a Gmail label accepts."""
+"""What the cloud switch accepts as a mailbox address and as a display label.
+
+The switch matches a mailbox by its address, in one spelling. The account label is only shown,
+and its rule must accept exactly what a Gmail account label accepts.
+"""
 
 import pytest
 
-from back_office.decide.source import Source, check_fields
+from back_office.decide.source import (
+    MailSource,
+    Source,
+    canonical_address,
+    check_account,
+    check_address,
+)
 from back_office.gmail.errors import AccountLabelError
 from back_office.gmail.storage import check_label
 
@@ -28,6 +38,7 @@ LABELS = [
     "a\x00",
     " a",
 ]
+ADDRESS = "captain@example.com"
 
 
 def gmail_accepts(label: str) -> bool:
@@ -40,7 +51,7 @@ def gmail_accepts(label: str) -> bool:
 
 def source_accepts(label: str) -> bool:
     try:
-        check_fields(label, None)
+        check_account(label)
     except ValueError:
         return False
     return True
@@ -51,10 +62,44 @@ def test_the_source_label_rule_agrees_with_the_gmail_rule(label: str) -> None:
     assert source_accepts(label) is gmail_accepts(label)
 
 
-def test_a_source_is_built_for_exactly_the_labels_gmail_accepts() -> None:
+def test_a_mail_source_is_built_for_exactly_the_labels_gmail_accepts() -> None:
     for label in LABELS:
         if gmail_accepts(label):
-            assert Source(label).account == label
+            assert MailSource(label, ADDRESS).account == label
         else:
             with pytest.raises(ValueError, match="source account"):
-                Source(label)
+                MailSource(label, ADDRESS)
+
+
+@pytest.mark.parametrize("label", [label for label in LABELS if "@" not in label])
+def test_an_account_label_is_never_a_config_entry(label: str) -> None:
+    with pytest.raises(ValueError, match="source address"):
+        Source(label)
+
+
+@pytest.mark.parametrize(
+    ("written", "address"),
+    [
+        (ADDRESS, ADDRESS),
+        ("Captain@Example.COM", ADDRESS),
+        ("first.last+tag@mail.example.org", "first.last+tag@mail.example.org"),
+    ],
+)
+def test_an_address_has_one_spelling_and_letter_case_does_not_count(
+    written: str, address: str
+) -> None:
+    assert canonical_address(written) == address
+    assert check_address(address) == address
+    assert Source(address).address == address
+    assert Source(address).describe() == address
+    assert Source(address, "Label_7").describe() == f"{address}/Label_7"
+
+
+@pytest.mark.parametrize(
+    "bad", ["", "personal", f" {ADDRESS}", f"{ADDRESS}\n", "a@b@c", "@b", "a@", None, 3, b"a@b"]
+)
+def test_what_is_not_an_address_is_refused_not_repaired(bad: object) -> None:
+    with pytest.raises(ValueError, match="source address"):
+        canonical_address(bad)
+    with pytest.raises(ValueError, match="source address"):
+        check_address(bad)

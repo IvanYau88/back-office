@@ -44,11 +44,13 @@ threshold = 0.8
 
 # The optional cloud backend. Off by default. Turning it on for a source is the one case besides
 # Gmail where content leaves this machine. A source that is not listed is always decided locally.
-# List each mail account or Gmail label id you switch on, one table per entry, for example:
+# List each mailbox or Gmail label id you switch on, one table per entry. A mailbox is named by
+# its email address, as `back-office gmail-status` shows it, never by its account label, which
+# is only a display name. For example:
 #   [[decision.cloud.sources]]
-#   account = "personal"         # the whole account, every label in it
+#   address = "you@example.com"  # the whole mailbox, every label in it
 #   [[decision.cloud.sources]]
-#   account = "work"
-#   folder = "Label_7"           # one Gmail label id of that account, never its name
+#   address = "you@work.example"
+#   folder = "Label_7"           # one Gmail label id of that mailbox, never its name
 [decision.cloud]
 enabled = false

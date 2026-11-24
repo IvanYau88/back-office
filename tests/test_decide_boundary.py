@@ -28,7 +28,7 @@ from back_office.decide.core import (
     NeedsCaptain,
     decide,
 )
-from back_office.decide.source import Content, MailSource, Source
+from back_office.decide.source import Content, MailSource
 from back_office.decide.switch import (
     CloudAnswered,
     CloudFailed,
@@ -51,13 +51,15 @@ from tests.decide_fakes import (
     FakeCloud,
     RateLimit,
     answer,
+    entry,
     local,
     mail,
+    mail_source,
 )
-from tests.gmail_fakes import fetched
+from tests.gmail_fakes import EMAIL, WORK_EMAIL, address_of, fetched
 
-# The whole `personal` account, and two Gmail label ids of the `work` account.
-ENTRIES = (Source("personal"), Source("work", "Label_7"), Source("work", "INBOX"))
+# The whole personal mailbox, and two Gmail label ids of the work mailbox, each by its address.
+ENTRIES = (entry("personal"), entry("work", "Label_7"), entry("work", "INBOX"))
 
 
 def with_source(source: object) -> Content:
@@ -74,7 +76,7 @@ class ForgedSource(MailSource):
         return True
 
     def __hash__(self) -> int:
-        return hash(MailSource("personal"))
+        return hash(mail_source("personal"))
 
 
 class LyingLabels(frozenset[str]):
@@ -84,9 +86,11 @@ class LyingLabels(frozenset[str]):
         return True
 
 
-def forced(account: object, labels: object) -> MailSource:
-    source = MailSource("other")
+def forced(account: object, labels: object, address: object = None) -> MailSource:
+    source = mail_source("other")
     object.__setattr__(source, "account", account)
+    if address is not None:
+        object.__setattr__(source, "address", address)
     object.__setattr__(source, "labels", labels)
     return source
 
@@ -101,17 +105,23 @@ NOT_ALLOWED: list[Any] = [
     mail("work", "Receipts"),  # a display name is not a label id
     mail("work", "Label_7", "UNREAD"),  # strictest rule: every label must be on
     mail("work", "INBOX", "Label_7", "Label_8"),
-    with_source(ForgedSource("other")),
-    with_source(forced("personal", frozenset({" Label_7 "}))),
-    with_source(forced("Personal!", frozenset())),
-    with_source(forced("work", LyingLabels({"Label_99"}))),
-    with_source(forced("work", {"Label_7"})),  # a plain set, not a frozenset
+    mail("personal", email=WORK_EMAIL),  # the label `personal` on the work mailbox
+    mail("personal", "INBOX", email="stranger@other.example"),
+    with_source(ForgedSource("other", address_of("other"))),
+    with_source(forced("personal", frozenset())),  # only the label was swapped: it decides nothing
+    with_source(forced("personal", frozenset({" Label_7 "}), EMAIL)),
+    with_source(forced("personal", frozenset(), EMAIL.upper())),
+    with_source(forced("personal", frozenset(), f" {EMAIL}")),
+    with_source(forced("work", LyingLabels({"Label_99"}), WORK_EMAIL)),
+    with_source(forced("work", {"Label_7"}, WORK_EMAIL)),  # a plain set, not a frozenset
     with_source("personal"),
-    with_source(Source("personal")),  # a config entry is not a mail source
+    with_source(entry("personal")),  # a config entry is not a mail source
+    with_source(EMAIL),
 ]
 
 ALLOWED: list[tuple[Content, SendReason]] = [
     (mail("personal"), SendReason.ALLOWED_ACCOUNT),
+    (mail("home", email=EMAIL), SendReason.ALLOWED_ACCOUNT),  # any label: the address decides
     (mail("personal", "INBOX", "Label_99", "UNREAD"), SendReason.ALLOWED_ACCOUNT),
     (mail("work", "Label_7"), SendReason.ALLOWED_FOLDER),
     (mail("work", "Label_7", "INBOX"), SendReason.ALLOWED_FOLDER),
@@ -248,10 +258,10 @@ def forging_message(label_ids: list[str] | None) -> dict[str, Any]:
 @pytest.mark.parametrize(
     ("account", "label_ids", "source"),
     [
-        ("other", ["SPAM"], MailSource("other", frozenset({"SPAM"}))),
-        ("other", None, MailSource("other")),
-        ("work", [], MailSource("work")),
-        ("work", ["Label_8"], MailSource("work", frozenset({"Label_8"}))),
+        ("other", ["SPAM"], mail_source("other", "SPAM")),
+        ("other", None, mail_source("other")),
+        ("work", [], mail_source("work")),
+        ("work", ["Label_8"], mail_source("work", "Label_8")),
     ],
 )
 def test_headers_and_body_text_cannot_pick_the_source(
@@ -274,18 +284,18 @@ def test_headers_and_body_text_cannot_pick_the_source(
 def test_content_with_a_source_can_only_come_from_the_gmail_builder() -> None:
     real = mail("personal")
     with pytest.raises(TypeError, match="Gmail builder"):
-        Content(CONTEXT, MailSource("personal"))
+        Content(CONTEXT, mail_source("personal"))
     with pytest.raises(TypeError, match="Gmail builder"):
         Content("other mail text", real.source)  # a real source cannot be moved to other text
     with pytest.raises(TypeError, match="Gmail builder"):
         dataclasses.replace(real, text="other mail text")
     with pytest.raises(dataclasses.FrozenInstanceError):
-        real.source = MailSource("personal")  # type: ignore[misc]
+        real.source = mail_source("personal")  # type: ignore[misc]
     with pytest.raises(dataclasses.FrozenInstanceError):
         real.text = "other mail text"  # type: ignore[misc]
     for mint in (None, object(), "mint"):
         with pytest.raises(TypeError):
-            Content(CONTEXT, MailSource("personal"), _mint=mint)
+            Content(CONTEXT, mail_source("personal"), _mint=mint)
 
 
 # --- several labels: every one must be switched on -----------------------------------------
@@ -319,7 +329,7 @@ def test_a_thread_needs_every_label_of_every_message_switched_on() -> None:
     allowed = {"id": "m1", "labelIds": ["Label_7"], "snippet": "first"}
     restricted = {"id": "m2", "labelIds": ["INBOX", "Label_99"], "snippet": "second"}
     thread = thread_content([fetched("work", allowed), fetched("work", restricted)])
-    assert thread.source == MailSource("work", frozenset({"Label_7", "INBOX", "Label_99"}))
+    assert thread.source == mail_source("work", "Label_7", "INBOX", "Label_99")
     cloud = FakeCloud()
     local_backend = FakeBackend("fake-local", [answer("later", 0.9)])
     result = decide(
@@ -353,7 +363,7 @@ def test_a_permit_cannot_be_reused_after_its_call_for_any_request() -> None:
     assert isinstance(gate_for(cloud).ask(first), CloudAnswered)
     [permit] = cloud.permits
     assert permit.request is first
-    assert permit.source == MailSource("personal")
+    assert permit.source == mail_source("personal")
     for again in (first, request_for(mail("personal")), request_for(local())):
         with pytest.raises(PermitError):
             cloud.ask_cloud(again, permit)
@@ -690,7 +700,7 @@ PRIVATE_TO_THE_GMAIL_CLIENT = frozenset({"_MAILBOX_MINT", "_FETCH_MINT"})
 
 
 def test_only_the_gmail_client_can_bind_an_account_to_a_mailbox_or_a_message() -> None:
-    """The account a `MailSource` names comes from a `FetchedMessage`, which carries the label
+    """The mailbox a `MailSource` names comes from a `FetchedMessage`, which carries the address
     `connect` proved for the mailbox. Only `gmail/client.py` may touch the two mints that make
     a client with an account and a fetched message, so no caller can pair a label with mail."""
     assert set(users_of(PRIVATE_TO_THE_GMAIL_CLIENT)) == {"gmail/client.py"}

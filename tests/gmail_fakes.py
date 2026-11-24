@@ -280,6 +280,13 @@ def two_accounts(google: FakeGoogle) -> FakeGoogle:
     return google
 
 
+def address_of(account: str) -> str:
+    """The address of the mailbox tests keep under `account`. A label that is neither of the
+    captain's two gets an address of its own, so no two labels share a mailbox by accident."""
+    known = {ACCOUNT: EMAIL, "work": WORK_EMAIL}
+    return known.get(account, f"{account}@other.example")
+
+
 def signed_in(
     account: str = ACCOUNT,
     email: str = EMAIL,
@@ -314,12 +321,14 @@ def open_mailbox(
     return gmail
 
 
-def fetched(account: str, resource: dict[str, Any]) -> FetchedMessage:
+def fetched(account: str, resource: dict[str, Any], *, email: str | None = None) -> FetchedMessage:
     """`resource`, fetched through a client opened on `account`: the only way to get mail that
-    `back_office.gmail.content` will build into content."""
-    google = FakeGoogle()
+    `back_office.gmail.content` will build into content. The mailbox is the one at
+    `address_of(account)`, unless `email` names another, and Google proves it."""
+    address = address_of(account) if email is None else email
+    google = FakeGoogle(profile_reply=profile_ok(address))
     google.messages[str(resource["id"])] = (200, resource)
-    return open_mailbox(google, account).message(str(resource["id"]))
+    return open_mailbox(google, account, email=address).message(str(resource["id"]))
 
 
 class BrowserTerminal(io.StringIO):

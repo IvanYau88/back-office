@@ -8,7 +8,7 @@ from back_office.decide.source import Content, MailSource, Source
 from back_office.decide.switch import CloudGate, CloudPermit, SourcePolicy, redeem_permit
 from back_office.gmail.content import message_content
 from back_office.logs import MemoryLogger
-from tests.gmail_fakes import fetched
+from tests.gmail_fakes import address_of, fetched
 
 OPTIONS = ("urgent", "later", "ignore")
 CONTEXT = "CONTEXT-CANARY: the contract is attached"
@@ -20,11 +20,21 @@ THRESHOLD = 0.8
 UNSCRIPTED_CALLS: list[str] = []
 
 
-def mail(account: str, *labels: str, text: str = CONTEXT) -> Content:
+def entry(account: str, folder: str | None = None) -> Source:
+    """The config entry that switches on the mailbox tests keep under `account`."""
+    return Source(address_of(account), folder)
+
+
+def mail_source(account: str, *labels: str) -> MailSource:
+    """The source of mail fetched from the mailbox tests keep under `account`."""
+    return MailSource(account, address_of(account), frozenset(labels))
+
+
+def mail(account: str, *labels: str, text: str = CONTEXT, email: str | None = None) -> Content:
     """Mail content built the only way it can be: by the Gmail builder, from a message a
-    client opened on `account` fetched."""
+    client opened on `account` fetched. `email` opens another mailbox under that label."""
     resource = {"id": "m1", "labelIds": list(labels), "snippet": text}
-    return message_content(fetched(account, resource))
+    return message_content(fetched(account, resource, email=email))
 
 
 def forced(source: object, text: str = CONTEXT) -> Content:

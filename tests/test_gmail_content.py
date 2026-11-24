@@ -5,9 +5,9 @@ from typing import Any
 
 import pytest
 
-from back_office.decide.source import MailSource
 from back_office.gmail.content import MAX_PARTS, message_content, thread_content
 from back_office.gmail.errors import GoogleApiError
+from tests.decide_fakes import mail_source
 from tests.gmail_fakes import fetched
 
 
@@ -21,11 +21,11 @@ def message(**fields: Any) -> dict[str, Any]:
 
 def test_the_source_is_the_fetching_account_and_the_api_label_ids() -> None:
     content = message_content(fetched("work", message(labelIds=["INBOX", "Label_7", "UNREAD"])))
-    assert content.source == MailSource("work", frozenset({"INBOX", "Label_7", "UNREAD"}))
+    assert content.source == mail_source("work", "INBOX", "Label_7", "UNREAD")
 
 
 def test_a_message_without_label_ids_has_no_labels() -> None:
-    assert message_content(fetched("work", {"id": "m1"})).source == MailSource("work")
+    assert message_content(fetched("work", {"id": "m1"})).source == mail_source("work")
 
 
 def test_the_text_holds_the_kept_headers_and_the_plain_body() -> None:
@@ -73,7 +73,7 @@ def test_a_thread_holds_every_message_and_every_label() -> None:
         fetched("work", message(id="m2", labelIds=["INBOX", "SENT"], snippet="second")),
     ]
     content = thread_content(thread)
-    assert content.source == MailSource("work", frozenset({"Label_7", "INBOX", "SENT"}))
+    assert content.source == mail_source("work", "Label_7", "INBOX", "SENT")
     assert content.text == "first\n\n---\n\nsecond"
 
 
@@ -148,4 +148,4 @@ def test_a_thread_is_read_once_so_its_text_and_its_account_are_the_same_messages
 
     content = thread_content(Shifty())
     assert "WORK-CANARY" in content.text
-    assert content.source == MailSource("work", frozenset({"INBOX"}))
+    assert content.source == mail_source("work", "INBOX")

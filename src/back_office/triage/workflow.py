@@ -76,7 +76,7 @@ class TriageSetup:
     """What a run uses. Fixed before it starts.
 
     `summarizer` reads full mail text, so it must be exactly a `LocalSummarizer`, which reaches
-    a model only through `OllamaAdapter` on this machine. Any other object is refused here,
+    a model only through a `LocalModel` on this machine. Any other object is refused here,
     before any mail is read: a cloud backend, an object that only looks like a summarizer, or
     a subclass. Mail reaches the cloud backend only through `decide()` and its switch.
     """
@@ -150,8 +150,8 @@ class _Run:
 
 
 def run_triage(gmail: GmailClient, setup: TriageSetup) -> TriageReport:
-    """Triage the unread mail of the mailbox `gmail` opened. Its account is `gmail.account`,
-    bound when `connect` proved the mailbox, so there is no separate label to get wrong."""
+    """Triage the unread mail of the mailbox `gmail` opened. Whose mail it is comes from
+    `gmail.address`, which `connect` proved, so there is no separate label to get wrong."""
     if type(gmail) is not GmailClient:
         raise TypeError("run_triage needs the GmailClient that connect() opened")
     if type(setup) is not TriageSetup:

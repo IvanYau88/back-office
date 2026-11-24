@@ -12,9 +12,9 @@ import pytest
 from back_office.config import GmailConfig
 from back_office.gmail.errors import (
     AccountLabelError,
-    AccountMismatchError,
     ClientFileError,
     InsecureStorageError,
+    LoginError,
     ScopeError,
     StorageError,
     TokenCorruptError,
@@ -281,7 +281,7 @@ def test_an_address_signed_in_under_one_label_is_refused_under_another(gmail: Gm
     store.check()
     sign_in(store, account="work", email=WORK_EMAIL, refresh_token=Secret(WORK_REFRESH_TOKEN))
     before = sorted(p.read_text() for p in gmail.secrets_dir.iterdir())
-    with pytest.raises(AccountMismatchError, match="already signed in as account 'work'"):
+    with pytest.raises(LoginError, match="already signed in as account 'work'"):
         sign_in(store, email=f" {WORK_EMAIL.upper()} ", refresh_token=Secret(WORK_REFRESH_TOKEN))
     assert store.accounts() == ["work"]
     assert sorted(p.read_text() for p in gmail.secrets_dir.iterdir()) == before
@@ -291,7 +291,9 @@ def test_a_label_keeps_the_address_it_was_signed_in_as(gmail: GmailConfig) -> No
     store = store_for(gmail)
     store.check()
     first = sign_in(store)
-    with pytest.raises(AccountMismatchError, match=f"is {EMAIL}, not {WORK_EMAIL}"):
+    with pytest.raises(
+        LoginError, match=f"You signed in as {WORK_EMAIL}, but account '{ACCOUNT}' is {EMAIL}"
+    ):
         sign_in(store, email=WORK_EMAIL, refresh_token=Secret(WORK_REFRESH_TOKEN))
     assert store.load_token(ACCOUNT) == first
     renewed = sign_in(store, issued_at=datetime(2026, 11, 21, tzinfo=UTC))  # a renewal is fine

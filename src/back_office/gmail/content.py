@@ -1,9 +1,10 @@
 """Turn Gmail messages a `GmailClient` fetched into `Content` for `decide()`.
 
-This is the one module that gives content a source. The source is the account of the mailbox
-the mail was fetched from and the `labelIds` the API returned, nothing else. Both come from a
-`FetchedMessage`, which only `GmailClient.message` makes, from the account `connect` proved,
-so no caller can name the account: there is no label argument to get wrong. Headers, the
+This is the one module that gives content a source. The source is the proven address of the
+mailbox the mail was fetched from, that mailbox's display label, and the `labelIds` the API
+returned, nothing else. All come from a `FetchedMessage`, which only `GmailClient.message`
+makes, from the address `connect` proved, so no caller can name the mailbox: there is no
+address or label argument to get wrong. Headers, the
 snippet, and body text go into the text to judge and never into the source, so an email cannot
 pick where it is attributed. A thread's source holds the label ids of every message in it, so
 the strictest rule in the switch covers the whole thread.
@@ -28,16 +29,16 @@ def message_content(message: FetchedMessage) -> Content:
     """Content for one message (format `full`), sourced as the mailbox it was fetched from."""
     resource = _resource(message)
     labels = _label_ids(resource)
-    source = MailSource(message.account, labels)
+    source = MailSource(message.account, message.address, labels)
     return Content(_message_text(resource), source, _mint=_CONTENT_MINT)
 
 
 def thread_content(messages: Sequence[FetchedMessage]) -> Content:
     """Content for one thread, from its messages (format `full`) as fetched, oldest first.
 
-    Every message must come from the same mailbox, which is the source's account. The source
+    Every message must come from the same mailbox, which is the source's address. The source
     holds every label id of every message, so each one must be switched on. `messages` is read
-    exactly once, so the text and the account always come from the same messages.
+    exactly once, so the text and the mailbox always come from the same messages.
     """
     if isinstance(messages, FetchedMessage | str | Mapping) or not isinstance(messages, Sequence):
         raise TypeError("thread content is built from a sequence of fetched messages")
@@ -45,15 +46,16 @@ def thread_content(messages: Sequence[FetchedMessage]) -> Content:
     resources = [_resource(message) for message in thread]
     if not resources:
         raise ValueError("a thread has at least one message")
-    accounts = {message.account for message in thread}
-    if len(accounts) != 1:
+    mailboxes = {(message.account, message.address) for message in thread}
+    if len(mailboxes) != 1:
         raise ValueError("a thread's messages must all come from one mailbox")
+    account, address = mailboxes.pop()
     labels: set[str] = set()
     texts: list[str] = []
     for resource in resources:
         labels |= _label_ids(resource)
         texts.append(_message_text(resource))
-    source = MailSource(accounts.pop(), frozenset(labels))
+    source = MailSource(account, address, frozenset(labels))
     return Content("\n\n---\n\n".join(texts), source, _mint=_CONTENT_MINT)
 
 
@@ -65,7 +67,7 @@ def message_headers(message: FetchedMessage) -> dict[str, str]:
 
 def _resource(message: object) -> dict[str, object]:
     """The resource of a message a `GmailClient` fetched. Anything else, such as a bare
-    account label or a resource dict, is refused, because it would carry no proven account."""
+    account label or a resource dict, is refused, because it would carry no proven mailbox."""
     if type(message) is not FetchedMessage:
         raise TypeError("mail content is built only from a message a GmailClient fetched")
     return message.resource

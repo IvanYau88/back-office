@@ -22,12 +22,15 @@ from tests.decide_fakes import (
     RateLimit,
     World,
     answer,
+    entry,
     local,
     mail,
+    mail_source,
 )
+from tests.gmail_fakes import EMAIL, WORK_EMAIL
 
-PERSONAL = Source("personal")
-WORK_RECEIPTS = Source("work", "Label_7")  # a folder entry is a Gmail label id
+PERSONAL = entry("personal")
+WORK_RECEIPTS = entry("work", "Label_7")  # a folder entry is a Gmail label id
 
 
 def policy(*sources: Source, enabled: bool = True) -> SourcePolicy:
@@ -35,7 +38,7 @@ def policy(*sources: Source, enabled: bool = True) -> SourcePolicy:
 
 
 def src(account: str, *labels: str) -> MailSource:
-    return MailSource(account, frozenset(labels))
+    return mail_source(account, *labels)
 
 
 def request(content: Content) -> DecisionRequest:
@@ -70,6 +73,21 @@ def test_the_default_is_deny_for_every_source() -> None:
         ([PERSONAL], src("personal"), SendReason.ALLOWED_ACCOUNT),
         ([PERSONAL], src("personal", "INBOX"), SendReason.ALLOWED_ACCOUNT),
         ([PERSONAL], src("personal", "Anything at all", "UNREAD"), SendReason.ALLOWED_ACCOUNT),
+        # the address decides, whatever label the sign-in was given
+        ([PERSONAL], MailSource("home", EMAIL), SendReason.ALLOWED_ACCOUNT),
+        ([PERSONAL], MailSource("personal", WORK_EMAIL), SendReason.NOT_LISTED),
+        ([PERSONAL], MailSource("personal", "captain@example.co"), SendReason.NOT_LISTED),
+        ([PERSONAL], MailSource("personal", f"x{EMAIL}"), SendReason.NOT_LISTED),
+        (
+            [WORK_RECEIPTS],
+            MailSource("work", EMAIL, frozenset({"Label_7"})),
+            SendReason.NOT_LISTED,
+        ),
+        (
+            [WORK_RECEIPTS],
+            MailSource("personal", WORK_EMAIL, frozenset({"Label_7"})),
+            SendReason.ALLOWED_FOLDER,
+        ),
         # a folder entry covers mail whose labels are all listed
         ([WORK_RECEIPTS], src("work", "Label_7"), SendReason.ALLOWED_FOLDER),
         ([PERSONAL, WORK_RECEIPTS], src("work", "Label_7"), SendReason.ALLOWED_FOLDER),
@@ -87,7 +105,7 @@ def test_the_default_is_deny_for_every_source() -> None:
         # several labels: every one must be listed
         ([WORK_RECEIPTS], src("work", "Label_7", "INBOX"), SendReason.LABEL_NOT_LISTED),
         (
-            [WORK_RECEIPTS, Source("work", "INBOX")],
+            [WORK_RECEIPTS, entry("work", "INBOX")],
             src("work", "Label_7", "INBOX"),
             SendReason.ALLOWED_FOLDER,
         ),
@@ -95,8 +113,10 @@ def test_the_default_is_deny_for_every_source() -> None:
         ([PERSONAL], None, SendReason.NO_SOURCE),
         ([PERSONAL], "personal", SendReason.UNKNOWN_SOURCE),
         ([PERSONAL], ("personal", None), SendReason.UNKNOWN_SOURCE),
-        ([PERSONAL], Source("personal"), SendReason.UNKNOWN_SOURCE),  # an entry, not mail
+        ([PERSONAL], entry("personal"), SendReason.UNKNOWN_SOURCE),  # an entry, not mail
         ([PERSONAL], {"account": "personal"}, SendReason.UNKNOWN_SOURCE),
+        ([PERSONAL], EMAIL, SendReason.UNKNOWN_SOURCE),
+        ([PERSONAL], {"address": EMAIL}, SendReason.UNKNOWN_SOURCE),
         ([PERSONAL], b"personal", SendReason.UNKNOWN_SOURCE),
         ([PERSONAL], 1, SendReason.UNKNOWN_SOURCE),
         ([PERSONAL], object(), SendReason.UNKNOWN_SOURCE),
@@ -123,14 +143,19 @@ def test_a_subclass_cannot_pose_as_a_listed_source() -> None:
         def __hash__(self) -> int:
             return hash(src("personal"))
 
-    assert policy(PERSONAL).reason_for(Liar("other")) is SendReason.UNKNOWN_SOURCE
-    assert policy(PERSONAL).check(request(forced(Liar("other")))).permit is None
+    liar = Liar("personal", EMAIL)
+    assert policy(PERSONAL).reason_for(liar) is SendReason.UNKNOWN_SOURCE
+    assert policy(PERSONAL).check(request(forced(liar))).permit is None
 
 
 def test_a_source_changed_after_it_was_built_is_checked_again() -> None:
-    source = src("work", "Label_7")
-    object.__setattr__(source, "account", "PERSONAL; DROP")
-    assert policy(PERSONAL, WORK_RECEIPTS).reason_for(source) is SendReason.UNKNOWN_SOURCE
+    for address in ("CAPTAIN@WORK.EXAMPLE", f"{WORK_EMAIL} ", "work", 7, None):
+        source = src("work", "Label_7")
+        object.__setattr__(source, "address", address)
+        assert policy(PERSONAL, WORK_RECEIPTS).reason_for(source) is SendReason.UNKNOWN_SOURCE
+    relabelled = src("work", "Label_7")
+    object.__setattr__(relabelled, "account", "personal")  # the label decides nothing
+    assert policy(PERSONAL).reason_for(relabelled) is SendReason.NOT_LISTED
     for labels in (frozenset({7}), frozenset({" Label_7"}), {"Label_7"}, ["Label_7"], "Label_7"):
         bad = src("work", "Label_7")
         object.__setattr__(bad, "labels", labels)
@@ -138,37 +163,63 @@ def test_a_source_changed_after_it_was_built_is_checked_again() -> None:
 
 
 @pytest.mark.parametrize(
-    ("account", "folder"),
+    ("address", "folder"),
     [
         ("", None),
-        ("Personal", None),  # labels are lowercase
-        ("a b", None),
-        ("-a", None),
-        ("a" * 33, None),
-        ("personal/work", None),
-        ("personal\n", None),
+        ("personal", None),  # an account label is not an address
+        ("Captain@example.com", None),  # one spelling only: lowercase
+        ("captain@example.com ", None),
+        (" captain@example.com", None),
+        ("captain @example.com", None),
+        ("captain@example.com\n", None),
+        ("captain@@example.com", None),
+        ("captain@a@example.com", None),
+        ("@example.com", None),
+        ("captain@", None),
+        ("c" * 65 + "@example.com", None),
+        ("captain@" + "e" * 256, None),
+        ("captain\x00@example.com", None),
         (None, None),
         (3, None),
-        ("personal", ""),
-        ("personal", " Receipts"),
-        ("personal", "Receipts "),
-        ("personal", "Re\nceipts"),
-        ("personal", "x" * 256),
-        ("personal", 3),
-        ("personal", b"x"),
+        (b"captain@example.com", None),
+        (EMAIL, ""),
+        (EMAIL, " Receipts"),
+        (EMAIL, "Receipts "),
+        (EMAIL, "Re\nceipts"),
+        (EMAIL, "x" * 256),
+        (EMAIL, 3),
+        (EMAIL, b"x"),
     ],
 )
-def test_a_malformed_source_cannot_be_built(account: Any, folder: Any) -> None:
+def test_a_malformed_source_cannot_be_built(address: Any, folder: Any) -> None:
     with pytest.raises(ValueError, match="source"):
-        Source(account, folder)
+        Source(address, folder)
     with pytest.raises(ValueError, match="source"):
-        MailSource(account, frozenset() if folder is None else frozenset({folder}))
+        MailSource("personal", address, frozenset() if folder is None else frozenset({folder}))
+
+
+@pytest.mark.parametrize(
+    "account", ["", "Personal", "a b", "-a", "a" * 33, "personal/work", "personal\n", None, 3]
+)
+def test_a_mail_source_with_a_malformed_label_cannot_be_built(account: Any) -> None:
+    with pytest.raises(ValueError, match="source account"):
+        MailSource(account, EMAIL)
+
+
+def test_a_str_subclass_cannot_pose_as_an_address() -> None:
+    class Shifty(str):
+        def casefold(self) -> str:
+            return EMAIL
+
+    for build in (Source, lambda address: MailSource("personal", address)):
+        with pytest.raises(ValueError, match="source address"):
+            build(Shifty(WORK_EMAIL))
 
 
 @pytest.mark.parametrize("labels", [{"INBOX"}, ["INBOX"], ("INBOX",), "INBOX", None])
 def test_mail_labels_must_be_a_frozenset(labels: Any) -> None:
     with pytest.raises(ValueError, match="frozenset"):
-        MailSource("personal", labels)
+        MailSource("personal", EMAIL, labels)
 
 
 @pytest.mark.parametrize(
@@ -176,8 +227,8 @@ def test_mail_labels_must_be_a_frozenset(labels: Any) -> None:
     [
         [PERSONAL, PERSONAL],
         [WORK_RECEIPTS, WORK_RECEIPTS],
-        [Source("work"), WORK_RECEIPTS],  # a folder inside an account that is already on
-        [WORK_RECEIPTS, Source("work")],
+        [entry("work"), WORK_RECEIPTS],  # a folder inside an account that is already on
+        [WORK_RECEIPTS, entry("work")],
         ["personal"],
         [None],
     ],
@@ -194,7 +245,7 @@ def test_the_enabled_flag_must_be_a_real_bool(enabled: Any) -> None:
 
 
 def test_two_folders_of_one_account_and_the_account_alone_elsewhere_is_fine() -> None:
-    p = policy(Source("work", "Label_7"), Source("work", "Label_8"), PERSONAL)
+    p = policy(entry("work", "Label_7"), entry("work", "Label_8"), PERSONAL)
     assert p.reason_for(src("work", "Label_8")) is SendReason.ALLOWED_FOLDER
     assert p.reason_for(src("work", "Label_7")) is SendReason.ALLOWED_FOLDER
     assert p.reason_for(src("work", "Label_7", "Label_8")) is SendReason.ALLOWED_FOLDER

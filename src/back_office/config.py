@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlsplit
 
-from back_office.decide.source import Source, check_entries
+from back_office.decide.source import Source, canonical_address, check_entries
 
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 # What each accepted host name connects to: a literal address, so no name lookup happens later.
@@ -252,9 +252,12 @@ def _decision(raw: dict[str, Any]) -> DecisionConfig:
 
 
 def _cloud_sources(value: Any) -> tuple[Source, ...]:
-    """The explicit list of mail accounts and Gmail label ids switched on for the cloud backend.
+    """The explicit list of mailboxes and Gmail label ids switched on for the cloud backend.
 
-    `folder` is a Gmail label id such as `INBOX` or `Label_7`, never a label's display name.
+    `address` is the mailbox's email address, as `back-office gmail-status` shows it. Letter
+    case does not count. An account label is not accepted: a label is a name the captain picks
+    and proves nothing about whose mail it is. `folder` is a Gmail label id such as `INBOX` or
+    `Label_7`, never a label's display name.
 
     Any malformed, unknown, repeated, or ambiguous entry fails the whole config, so a typo can
     never silently widen or narrow what is sent.
@@ -266,13 +269,17 @@ def _cloud_sources(value: Any) -> tuple[Source, ...]:
     for index, item in enumerate(value, start=1):
         if not isinstance(item, dict):
             raise ConfigError(f"{where} entry {index} must be a table")
-        unknown = set(item) - {"account", "folder"}
+        if "account" in item:
+            raise ConfigError(
+                f"{where} entry {index} names an account label. Name the mailbox by its email "
+                'address instead, for example: address = "you@example.com"'
+            )
+        unknown = set(item) - {"address", "folder"}
         if unknown:
             raise ConfigError(f"{where} entry {index} has unknown keys: {sorted(unknown)}")
-        account: Any = item.get("account")
         folder: Any = item.get("folder")
         try:
-            sources.append(Source(account=account, folder=folder))
+            sources.append(Source(address=canonical_address(item.get("address")), folder=folder))
         except ValueError as exc:
             raise ConfigError(f"{where} entry {index}: {exc}") from exc
     try:

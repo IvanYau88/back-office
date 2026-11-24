@@ -2,13 +2,17 @@
 
 Two shapes, kept apart on purpose:
 
-- `Source` is one entry the captain writes in the config: a mail account label, and optionally
-  one Gmail label id (`folder`). The per-source switch (`switch.py`) is keyed on these.
-- `MailSource` is where one piece of mail came from: the account label the mail was fetched
-  with, and every Gmail label id the API returned for it.
+- `Source` is one entry the captain writes in the config: the email address of a mailbox, and
+  optionally one Gmail label id (`folder`). The per-source switch (`switch.py`) is keyed on these.
+- `MailSource` is where one piece of mail came from: the address of the mailbox it was fetched
+  from, as Google's profile endpoint proved it when the mailbox was opened, the account label
+  the captain gave that sign-in, and every Gmail label id the API returned for the mail.
+
+The switch matches on the proven address only. The account label is a display name: the captain
+picks it, so it decides nothing about what may be sent.
 
 `Content` carries the text `decide()` judges together with its `MailSource`. Only the Gmail
-builder (`back_office.gmail.content`) attaches a source, from the account it fetched with and
+builder (`back_office.gmail.content`) attaches a source, from the mailbox it fetched from and
 the API's label ids, never from headers or body text. Content built anywhere else has no
 source, so it is never sent to the cloud backend. Every field is validated when it is built
 and again whenever the switch reads it, so a malformed source can never match an entry.
@@ -23,40 +27,69 @@ from typing import Final
 # because config.py imports this module and the Gmail package imports config.py.
 # `tests/test_decide_source.py` fails if the two ever differ.
 ACCOUNT_LABEL = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
+ADDRESS = re.compile(r"[^@\s]{1,64}@[^@\s]{1,255}")
 MAX_FOLDER_CHARS = 255
 
 
 @dataclass(frozen=True)
 class Source:
-    """One config entry: a mail account label, and a Gmail label id in it, or no folder.
+    """One config entry: a mailbox's email address, and a Gmail label id in it, or no folder.
 
-    No folder means the whole account is switched on, every label in it included. A folder is
-    a Gmail label id as the API returns it, such as `INBOX` or `Label_12`, and means only mail
+    The address is the one `back-office gmail-status` shows for the mailbox, in lowercase. No
+    folder means the whole mailbox is switched on, every label in it included. A folder is a
+    Gmail label id as the API returns it, such as `INBOX` or `Label_12`, and means only mail
     whose labels are all switched on. Label ids are compared exactly: no case folding,
     trimming, or normalisation, and a label's display name never matches.
     """
 
-    account: str
+    address: str
     folder: str | None = None
 
     def __post_init__(self) -> None:
-        check_fields(self.account, self.folder)
+        check_fields(self.address, self.folder)
 
     def describe(self) -> str:
         """A short label for messages. It holds only what the captain wrote in the config."""
-        return self.account if self.folder is None else f"{self.account}/{self.folder}"
+        return self.address if self.folder is None else f"{self.address}/{self.folder}"
 
 
-def check_fields(account: object, folder: object) -> tuple[str, str | None]:
-    """Return (account, folder) if both are well formed, else raise ValueError."""
+def check_address(address: object) -> str:
+    """Return `address` if it is a well formed mailbox address in lowercase, else raise.
+
+    Addresses are compared exactly, so there is one spelling: the one `canonical_address` gives.
+    """
+    if (
+        type(address) is not str
+        or not ADDRESS.fullmatch(address)
+        or not address.isprintable()
+        or address != address.casefold()
+    ):
+        raise ValueError(
+            "a source address must be a mailbox's email address in lowercase, "
+            "such as you@example.com"
+        )
+    return address
+
+
+def canonical_address(address: object) -> str:
+    """The one spelling of an email address the switch compares: letter case does not count."""
+    return check_address(address.casefold() if type(address) is str else address)
+
+
+def check_account(account: object) -> str:
+    """Return `account`, a display label, if it is well formed, else raise ValueError."""
     if type(account) is not str or not ACCOUNT_LABEL.fullmatch(account):
         raise ValueError(
             "a source account must be a label of 1 to 32 lowercase letters, digits, '-' or '_', "
             "starting with a letter or digit"
         )
-    if folder is None:
-        return account, None
-    return account, check_folder(folder)
+    return account
+
+
+def check_fields(address: object, folder: object) -> tuple[str, str | None]:
+    """Return (address, folder) if both are well formed, else raise ValueError."""
+    checked = check_address(address)
+    return checked, None if folder is None else check_folder(folder)
 
 
 def check_folder(folder: object) -> str:
@@ -86,20 +119,27 @@ def check_labels(labels: object) -> frozenset[str]:
 
 @dataclass(frozen=True)
 class MailSource:
-    """Where one piece of mail came from: the account label it was fetched with, and every
-    Gmail label id the API returned for it (for a thread, for any of its messages).
+    """Where one piece of mail came from: the mailbox it was fetched from, and every Gmail
+    label id the API returned for it (for a thread, for any of its messages).
+
+    `address` is the mailbox's address as Google's profile endpoint returned it when `connect`
+    opened the mailbox. It is the only field that says whose mail this is, and the only one the
+    switch matches. `account` is the captain's label for that sign-in, kept for display and the
+    step log, and decides nothing.
 
     It is a plain value. What makes it trustworthy is that only the Gmail builder can put one
-    in a `Content`. The switch allows it only if the whole account is switched on, or every
+    in a `Content`. The switch allows it only if the whole mailbox is switched on, or every
     one of its labels is (the strictest rule). Mail with no label is covered only by a
-    whole-account entry.
+    whole-mailbox entry.
     """
 
     account: str
+    address: str
     labels: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
-        check_fields(self.account, None)
+        check_account(self.account)
+        check_address(self.address)
         check_labels(self.labels)
 
 
@@ -133,21 +173,21 @@ class Content:
 def check_entries(entries: Iterable[Source]) -> tuple[Source, ...]:
     """Return the config entries if they are unambiguous, else raise ValueError.
 
-    Refused: a repeated entry, and a folder entry for an account that is already switched on as
+    Refused: a repeated entry, and a folder entry for a mailbox that is already switched on as
     a whole, because it is unclear whether the captain meant the folder alone.
     """
     checked = tuple(entries)
     for entry in checked:
         if type(entry) is not Source:
             raise ValueError("a switched-on source must be a Source")
-        check_fields(entry.account, entry.folder)
+        check_fields(entry.address, entry.folder)
     if len(set(checked)) != len(checked):
         raise ValueError("a source is listed more than once")
-    whole = {entry.account for entry in checked if entry.folder is None}
+    whole = {entry.address for entry in checked if entry.folder is None}
     for entry in checked:
-        if entry.folder is not None and entry.account in whole:
+        if entry.folder is not None and entry.address in whole:
             raise ValueError(
-                f"account '{entry.account}' is switched on as a whole, so the folder entry "
-                f"'{entry.describe()}' is ambiguous: list the account alone or only its folders"
+                f"mailbox '{entry.address}' is switched on as a whole, so the folder entry "
+                f"'{entry.describe()}' is ambiguous: list the mailbox alone or only its folders"
             )
     return checked
