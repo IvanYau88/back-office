@@ -317,7 +317,7 @@ def _attempt(
         return grade_tool_calls(case, reply.tool_calls)
     for attempt in range(max_retries + 1):
         reply = tally.add(adapter.chat(list(messages), tools))
-        answer, problem = _parse_answer(case, reply, accept_code_fence)
+        answer, problem = parse_answer(case, reply, accept_code_fence)
         if answer is not None:
             if isinstance(case, EmailCase):
                 return grade_classification(case, answer, reply.content)
@@ -348,7 +348,7 @@ def _attempt(
     return None
 
 
-def _parse_answer(
+def parse_answer(
     case: Case, reply: ChatResult, accept_code_fence: bool
 ) -> tuple[dict[str, Any] | None, str]:
     """The answer if it is well formed, else None and why not. Content is graded later.

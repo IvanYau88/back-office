@@ -9,6 +9,7 @@ from typing import Any
 from back_office.adapter import is_tool_call_parse_error
 from back_office.evals.cases import Suite
 from back_office.evals.events import Event, attempt_span
+from back_office.evals.regrade import RegradeRecord, RegradeStatus
 from back_office.evals.results import AttemptRecord, ModelRecord, Record
 from back_office.evals.stats import (
     PairedComparison,
@@ -117,8 +118,13 @@ def render(
     notes: str = "",
     events: Sequence[Event] = (),
     compare: Sequence[tuple[str, str]] = (),
+    regrades: Sequence[RegradeRecord] = (),
 ) -> str:
-    """Render the report. The top two models are always paired; `compare` adds more pairs."""
+    """Render the report. The top two models are always paired; `compare` adds more pairs.
+
+    `regrades` adds a table that shows the recorded and the regraded summary verdicts side by
+    side. The recorded verdicts stay the ones in every other table.
+    """
     attempts = latest_attempts(records)
     models = latest_models(records)
     order = list(dict.fromkeys([*models, *(a.model for a in attempts)]))
@@ -139,6 +145,7 @@ def render(
     out += _models(order, models)
     for suite in [*suites, ALL]:
         out += _suite_table(suite, evaluated, grouped)
+    out += _grader_versions(regrades, evaluated, grouped)
     out += _events(events, evaluated, attempts)
     out += _comparison(evaluated, grouped, suites, None)
     for pair in compare:
@@ -291,6 +298,59 @@ def _suite_table(
             f"| {row.retries} | {_seconds(row.p50_ms)} | {_seconds(row.p90_ms)} |"
         )
     return [*out, ""]
+
+
+def _grader_versions(
+    regrades: Sequence[RegradeRecord],
+    evaluated: Sequence[str],
+    grouped: dict[tuple[str, str], list[AttemptRecord]],
+) -> list[str]:
+    """Recorded and regraded pass counts side by side. Empty when there is no regrade file.
+
+    An attempt that was not regraded keeps its recorded outcome in the new column and is counted
+    in the last column.
+    """
+    if not regrades:
+        return []
+    summary = Suite.GROUNDED_SUMMARY.value
+    out = [
+        "## Grader versions",
+        "",
+        "Recorded verdicts are unchanged in every other table.",
+        "The regraded column applies the current summary grader to the saved answers, "
+        "with no model call.",
+        "",
+        "| Model | Summary recorded | Summary regraded | All suites recorded "
+        "| All suites regraded | Failed to passed | Passed to failed | Not regraded |",
+        "|---|---|---|---|---|---|---|---|",
+    ]
+    for model in evaluated:
+        mine = {r.key: r for r in regrades if r.model == model}
+        flipped_up = flipped_down = not_regraded = 0
+        for a in grouped.get((model, summary), []):
+            r = mine.get(a.key)
+            if r is None or r.new is None:
+                not_regraded += r is not None and r.status != RegradeStatus.ALREADY_CURRENT
+                continue
+            was, now = r.old.outcome == Outcome.PASS.value, r.new.outcome == Outcome.PASS.value
+            flipped_up += now and not was
+            flipped_down += was and not now
+        every = grouped.get((model, ALL), [])
+        old_all = sum(a.outcome is Outcome.PASS for a in every)
+        sum_runs = grouped.get((model, summary), [])
+        old_sum = sum(a.outcome is Outcome.PASS for a in sum_runs)
+        out.append(
+            f"| `{model}` | {_score(old_sum, len(sum_runs))} "
+            f"| {_score(old_sum + flipped_up - flipped_down, len(sum_runs))} "
+            f"| {_score(old_all, len(every))} "
+            f"| {_score(old_all + flipped_up - flipped_down, len(every))} "
+            f"| {flipped_up} | {flipped_down} | {not_regraded} |"
+        )
+    return [*out, ""]
+
+
+def _score(passed: int, total: int) -> str:
+    return f"{passed}/{total} ({passed / total:.0%})" if total else "n/a"
 
 
 def _events(
