@@ -329,7 +329,8 @@ The source is the address of the mailbox the mail was fetched from and the `labe
 The address is the one Google's profile endpoint returned when `connect()` opened the mailbox, so it is what the token itself proves, not what a caller or a token file says.
 The builder takes no address and no account label: it takes a `FetchedMessage`, which only `GmailClient.message` makes, and a `GmailClient` carries the address that `connect()` proved.
 So a caller can never pair one mailbox's mail with another mailbox's address.
-The source also carries the account label, for display and the step log only: a label is a name you pick, so it decides nothing about what may be sent.
+The source also carries the account label, for display only: a label is a name you pick, so it decides nothing about what may be sent.
+Each decision's step log record names both, the proven address and the label, so the log says which mailbox the switch allowed or refused.
 Headers and body go into the text to judge, and only there.
 
 ### Threshold and escalation

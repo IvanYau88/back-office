@@ -34,6 +34,7 @@ from back_office.gmail.errors import (
     LOGIN_COMMAND,
     AccountLabelError,
     ClientFileError,
+    GmailAuthError,
     InsecureStorageError,
     LoginError,
     SignInRequiredError,
@@ -223,8 +224,8 @@ class SecretsStore:
                 continue
             try:
                 other = self.load_token(label).email
-            except SignInRequiredError:
-                continue  # an unreadable token cannot be compared; status reports it
+            except GmailAuthError:
+                continue  # an unreadable or unsafe token is not trusted; status reports it
             if same_address(other, email):
                 raise LoginError(
                     f"{email} is already signed in as account '{label}'. Nothing was saved. "

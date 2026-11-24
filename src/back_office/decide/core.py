@@ -34,7 +34,13 @@ from back_office.decide.backends import (
     problem_for,
     read_model,
 )
-from back_office.decide.source import Content, MailSource, check_account, check_labels
+from back_office.decide.source import (
+    Content,
+    MailSource,
+    check_account,
+    check_address,
+    check_labels,
+)
 from back_office.decide.switch import (
     CloudAnswered,
     CloudBackend,
@@ -445,7 +451,8 @@ def _source_log(source: object) -> DecisionSourceLog | None:
         return None
     try:
         account = check_account(source.account)
+        address = check_address(source.address)
         labels = check_labels(source.labels)
     except ValueError:
         return None
-    return {"account": account, "labels": sorted(labels)}
+    return {"account": account, "address": address, "labels": sorted(labels)}

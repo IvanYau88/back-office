@@ -10,7 +10,7 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Protocol, TypedDict
+from typing import Any, NotRequired, Protocol, TypedDict
 
 
 class StepType(StrEnum):
@@ -31,12 +31,17 @@ class StepStatus(StrEnum):
 
 
 class DecisionSourceLog(TypedDict):
-    """The mail account label and Gmail label ids a decision is about. Never any mail text.
+    """The mailbox and Gmail label ids a decision is about. Never any mail text.
 
-    `labels` are label ids as the Gmail API returned them, sorted, and may be empty.
+    `address` is the mailbox's address as Google proved it when the mailbox was opened: it is
+    what the cloud switch matched, so it is what says which mailbox `cloud_send` is about.
+    `account` is the captain's display label for that sign-in and decides nothing. Records
+    written before the switch matched addresses have no `address`, so a reader must not
+    require it. `labels` are label ids as the Gmail API returned them, sorted, and may be empty.
     """
 
     account: str
+    address: NotRequired[str]
     labels: list[str]
 
 

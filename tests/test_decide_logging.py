@@ -25,6 +25,7 @@ from tests.decide_fakes import (
     local,
     mail,
 )
+from tests.gmail_fakes import EMAIL, WORK_EMAIL
 
 PERSONAL = entry("personal")
 KEY = "KEY-CANARY-s3cr3t"
@@ -79,7 +80,50 @@ def test_a_cloud_answer_is_named_as_cloud_with_the_source() -> None:
     assert (record.output["backend"], record.output["cloud_send"]) == ("cloud", "allowed_account")
     assert record.model == "fake-cloud"
     assert isinstance(record.input, dict)
-    assert record.input["source"] == {"account": "personal", "labels": ["INBOX", "Label_3"]}
+    assert record.input["source"] == {
+        "account": "personal",
+        "address": EMAIL,
+        "labels": ["INBOX", "Label_3"],
+    }
+
+
+def test_the_record_names_the_mailbox_the_switch_matched_not_only_its_label() -> None:
+    """The label is a display name, so it cannot say which mailbox `cloud_send` is about: the
+    personal mailbox signed in as `home` is sent, and a work sign-in recorded as `personal` is
+    not. The record carries the proven address, so an audit reads the right mailbox."""
+    sent = one_record(
+        World(cloud=[answer("urgent", 0.9)], sources=[PERSONAL]), mail("home", "INBOX", email=EMAIL)
+    )
+    assert isinstance(sent.input, dict)
+    assert isinstance(sent.output, dict)
+    assert sent.input["source"] == {"account": "home", "address": EMAIL, "labels": ["INBOX"]}
+    assert (sent.output["backend"], sent.output["cloud_send"]) == ("cloud", "allowed_account")
+
+    kept = one_record(
+        World(cloud=[], local=[answer("later", 0.9)], sources=[PERSONAL]),
+        mail("personal", "INBOX", email=WORK_EMAIL),
+    )
+    assert isinstance(kept.input, dict)
+    assert isinstance(kept.output, dict)
+    assert kept.input["source"] == {
+        "account": "personal",
+        "address": WORK_EMAIL,
+        "labels": ["INBOX"],
+    }
+    assert (kept.output["backend"], kept.output["cloud_send"]) == ("local", "not_listed")
+    for record in (sent, kept):
+        assert CONTEXT not in record.to_json()
+
+
+def test_a_source_whose_address_was_changed_after_it_was_built_is_logged_as_none() -> None:
+    content = mail("personal", "INBOX")
+    object.__setattr__(content.source, "address", f"{CONTEXT} <{EMAIL}>")
+    record = one_record(World(cloud=[], local=[answer("later", 0.9)], sources=[PERSONAL]), content)
+    assert isinstance(record.input, dict)
+    assert isinstance(record.output, dict)
+    assert record.input["source"] is None
+    assert record.output["cloud_send"] == "unknown_source"
+    assert CONTEXT not in record.to_json()
 
 
 @pytest.mark.parametrize(

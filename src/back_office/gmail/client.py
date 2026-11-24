@@ -1,11 +1,10 @@
 """A read-only Gmail API client. It exists only with a gmail.readonly access token."""
 
 import copy
-import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import TypeGuard
+from typing import TypeGuard, cast
 
 from back_office.decide.source import canonical_address, check_address, check_folder
 from back_office.gmail.errors import (
@@ -26,8 +25,6 @@ from back_office.gmail.policy import (
     require_readonly_scope,
 )
 from back_office.gmail.storage import ClientInfo, StoredToken, check_label, same_address
-
-_EMAIL = re.compile(r"[^@\s]{1,64}@[^@\s]{1,255}")
 
 
 @dataclass(frozen=True)
@@ -253,9 +250,11 @@ def read_profile(http: GoogleHttp, token: AccessToken) -> Profile:
     require_readonly_scope(token.scopes)
     data = _get(http, token, PROFILE_URL)
     email = data.get("emailAddress")
-    if not isinstance(email, str) or not _EMAIL.fullmatch(email):
-        raise GoogleApiError("Gmail's profile response had no valid email address.")
-    return Profile(email)
+    try:
+        canonical_address(email)
+    except ValueError:
+        raise GoogleApiError("Gmail's profile response had no valid email address.") from None
+    return Profile(cast(str, email))
 
 
 def _get(
@@ -298,10 +297,7 @@ def connect(
             "It was not used.",
             token.account,
         )
-    try:
-        address = canonical_address(profile.email)
-    except ValueError:
-        raise GoogleApiError("Gmail's profile response had no valid email address.") from None
+    address = canonical_address(profile.email)
     return GmailClient(http, access, token.account, address, _mint=_MAILBOX_MINT), profile
 
 
