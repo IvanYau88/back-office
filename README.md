@@ -702,6 +702,7 @@ src/back_office/
   tasks.py                  state/<id>/ records and the 100 word cap
   logs.py                   the one definition of a log record
   decide/                   decide(): option checks, threshold, escalation, the per-source switch
+  decide/local.py           the LocalDecider, the only backend a local or escalation slot accepts
   decide/source.py          config entries, mail sources, and the Content carrier
   decide/switch.py          the per-source switch and the only route to the cloud backend
   cli.py                    the back-office command
