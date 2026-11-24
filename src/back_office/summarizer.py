@@ -5,13 +5,17 @@ mail, headers and body, with no per-source switch in the way, so the model must 
 machine. That is enforced in code, not by convention:
 
 - `LocalSummarizer` takes exactly an `OllamaAdapter` (no subclass and no look-alike), which
-  is the only code that talks to the model (`adapter.py`). It connects only to the model
-  config's `base_url`, and `ModelConfig` refuses any URL that is not a loopback address.
+  is the only code that talks to the model (`adapter.py`), and only one that sends with its own
+  HTTP code to the model config's `base_url`, which `ModelConfig` holds to a loopback address.
+- It checks that again with `require_own_loopback_http` before every email, so an adapter whose
+  transport, config, or methods were changed after it was given is refused before any mail
+  text reaches it.
 - `TriageSetup` accepts exactly a `LocalSummarizer`, so no other object, such as one that calls
   a hosted model, can be put in its place.
 - A `LocalSummarizer` cannot be changed after it is made, so its adapter cannot be swapped.
-- No production code gives an `OllamaAdapter` a transport other than its own HTTP code: the
-  transport seam is for tests only (`tests/test_triage_summarizer.py` scans for this).
+- No production code gives an `OllamaAdapter` a transport other than its own HTTP code
+  (`tests/test_triage_summarizer.py` scans for this). Tests stand in for Ollama below the
+  adapter, at `http.client`, so the adapter's own HTTP code runs in them too.
 
 The mail goes to the model as delimited, untrusted data. The answer comes back as a
 `RawSummary`, unchecked: `triage.summary.check_summary` decides what of it to trust. Neither
@@ -20,7 +24,7 @@ the mail nor the answer is logged here.
 
 import secrets
 
-from back_office.adapter import OllamaAdapter
+from back_office.adapter import OllamaAdapter, require_own_loopback_http
 from back_office.decide.backends import read_model
 from back_office.subagent import parse_json_object, unfence
 from back_office.triage.summary import MAX_QUOTE_CHARS, MAX_QUOTES, RawSummary
@@ -53,7 +57,8 @@ def email_prompt(delimiter: str, message_text: str) -> str:
 class LocalSummarizer:
     """Summarizes one email with the model on this machine, through an `OllamaAdapter`.
 
-    It raises any `Exception` the adapter raises; the workflow then writes a summary from code.
+    It raises `ModelNotLocalError` for an adapter that could send elsewhere, and any other
+    `Exception` the adapter raises; the workflow then writes a summary from code.
     """
 
     __slots__ = ("_adapter", "_model")
@@ -62,11 +67,7 @@ class LocalSummarizer:
     _model: str
 
     def __init__(self, adapter: OllamaAdapter) -> None:
-        if type(adapter) is not OllamaAdapter:
-            raise TypeError(
-                "a LocalSummarizer needs exactly an OllamaAdapter, the model on this machine"
-            )
-        object.__setattr__(self, "_adapter", adapter)
+        object.__setattr__(self, "_adapter", require_own_loopback_http(adapter))
         object.__setattr__(self, "_model", read_model(adapter))
 
     def __setattr__(self, name: str, value: object) -> None:
@@ -86,12 +87,13 @@ class LocalSummarizer:
         """Ask the model for a summary and quotes of `message_text`. No tools are offered."""
         if type(message_text) is not str:
             raise TypeError("message_text must be a string")
+        adapter = require_own_loopback_http(self._adapter)
         delimiter = secrets.token_hex(8)
         messages = [
             {"role": "system", "content": system_prompt(delimiter)},
             {"role": "user", "content": email_prompt(delimiter, message_text)},
         ]
-        reply = self._adapter.chat(messages, ())
+        reply = adapter.chat(messages, ())
         answer = parse_json_object(unfence(reply.content))
         if answer is None:
             return RawSummary(None, None)

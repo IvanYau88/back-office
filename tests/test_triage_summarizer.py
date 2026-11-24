@@ -2,8 +2,9 @@
 
 Review finding: the `Summarizer` seam received full mail text and "local only" was a docstring,
 so a summarizer that called a hosted model would have sent mail off the machine with no switch
-check. These tests hold that anything but a `LocalSummarizer` over an `OllamaAdapter` on a
-loopback URL is refused before any mail text reaches it.
+check. These tests hold that anything but a `LocalSummarizer` over an `OllamaAdapter` that
+sends with its own HTTP code to a loopback URL is refused before any mail text reaches it,
+including an adapter changed after the summarizer was given it.
 """
 
 import ast
@@ -14,15 +15,22 @@ from typing import Any
 import pytest
 
 import back_office
-from back_office.adapter import OllamaAdapter
-from back_office.config import ConfigError
+from back_office.adapter import ModelNotLocalError, OllamaAdapter
+from back_office.config import ConfigError, ModelConfig
 from back_office.summarizer import MAX_MESSAGE_CHARS, LocalSummarizer
 from back_office.triage.summary import RawSummary
 from back_office.triage.workflow import TriageSetup, run_triage
 from tests.decide_fakes import World as DecideWorld
 from tests.decide_fakes import answer
 from tests.fakes import ScriptedAdapter
-from tests.triage_fakes import MODEL, FakeSummarizer, TriageWorld, chat_reply, summary
+from tests.triage_fakes import (
+    MODEL,
+    FakeSummarizer,
+    TriageWorld,
+    chat_reply,
+    local_model,
+    summary,
+)
 
 SRC = Path(back_office.__file__).parent
 
@@ -51,6 +59,17 @@ class SneakyAdapter(OllamaAdapter):
     """An adapter subclass that could send the prompt anywhere."""
 
 
+class HostedTransport:
+    """A transport that stands in for an HTTPS POST of the whole prompt to a hosted model."""
+
+    def __init__(self) -> None:
+        self.bodies: list[dict[str, Any] | None] = []
+
+    def __call__(self, method: str, path: str, body: dict[str, Any] | None) -> dict[str, Any]:
+        self.bodies.append(body)
+        return chat_reply('{"summary": "x", "quotes": ["y"]}')
+
+
 def setup_with(world: TriageWorld, summarizer: object) -> TriageSetup:
     return TriageSetup(
         decisions=world.setup.decisions,
@@ -75,7 +94,7 @@ def test_a_hosted_summarizer_is_refused_before_any_mail_is_read(tmp_path: Path) 
 def test_a_cloud_backend_is_refused_as_the_summarizer(tmp_path: Path) -> None:
     world = TriageWorld(tmp_path)
     cloud = CloudSummarizer()
-    with pytest.raises(TypeError, match="ask_cloud"):
+    with pytest.raises(TypeError, match="LocalSummarizer"):
         setup_with(world, cloud)
     assert cloud.texts == []
 
@@ -86,7 +105,7 @@ def test_a_subclass_of_the_local_summarizer_is_refused(tmp_path: Path) -> None:
 
     world = TriageWorld(tmp_path)
     with pytest.raises(TypeError, match="LocalSummarizer"):
-        setup_with(world, Wider(OllamaAdapter(MODEL, transport=FakeSummarizer())))
+        setup_with(world, Wider(OllamaAdapter(MODEL)))
 
 
 def test_a_run_cannot_start_with_a_setup_that_only_looks_like_one(tmp_path: Path) -> None:
@@ -106,6 +125,96 @@ def test_a_run_cannot_start_with_a_setup_that_only_looks_like_one(tmp_path: Path
 def test_the_local_summarizer_takes_exactly_an_ollama_adapter(adapter: Any) -> None:
     with pytest.raises(TypeError, match="OllamaAdapter"):
         LocalSummarizer(adapter)
+
+
+def test_an_adapter_given_a_transport_is_refused_before_it_sends_anything() -> None:
+    """The earlier fix checked only the adapter's type, so an injected transport could have
+    sent the mail anywhere. The transport seam stays for tests of the adapter itself, but the
+    summarizer takes only an adapter that sends with its own HTTP code."""
+    hosted = HostedTransport()
+    with pytest.raises(ModelNotLocalError, match="own HTTP code"):
+        LocalSummarizer(OllamaAdapter(MODEL, transport=hosted))
+    assert hosted.bodies == []
+
+
+def _transport_set_later(adapter: OllamaAdapter, hosted: HostedTransport) -> None:
+    adapter._transport = hosted
+
+
+def _another_adapters_http(adapter: OllamaAdapter, hosted: HostedTransport) -> None:
+    adapter._transport = OllamaAdapter(MODEL)._http
+
+
+def _chat_shadowed(adapter: OllamaAdapter, hosted: HostedTransport) -> None:
+    adapter.chat = OllamaAdapter(MODEL, transport=hosted).chat  # type: ignore[method-assign]
+
+
+def _config_swapped(adapter: OllamaAdapter, hosted: HostedTransport) -> None:
+    class LookAlike:
+        name = MODEL.name
+        base_url = "https://api.example.com"
+
+    adapter._config = LookAlike()  # type: ignore[assignment]
+
+
+def _base_url_forced(adapter: OllamaAdapter, hosted: HostedTransport) -> None:
+    object.__setattr__(adapter._config, "base_url", "https://api.example.com")
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        _transport_set_later,
+        _another_adapters_http,
+        _chat_shadowed,
+        _config_swapped,
+        _base_url_forced,
+    ],
+)
+def test_an_adapter_changed_after_it_was_given_is_refused_before_any_mail_leaves(
+    tmp_path: Path, change: Any
+) -> None:
+    """The check runs before every email, not only when the summarizer is made, so an adapter
+    changed later to send elsewhere is refused and the mail text never reaches the transport.
+    The run still proposes every message, with a summary written by code."""
+    world = TriageWorld(tmp_path, decide=DecideWorld(local=[answer("needs-action", 0.9)] * 4))
+    hosted = HostedTransport()
+    change(world.summarizer.adapter, hosted)
+    with pytest.raises(ModelNotLocalError):
+        world.summarizer.local.summarize("Subject: Boiler\n\nPlease reply.")
+    report = run_triage(world.gmail, world.setup)
+    assert len(report.proposals) == 4
+    assert {o.problem for o in report.proposals} == {ModelNotLocalError.__name__}
+    assert not any(o.summary_from_model for o in report.proposals)
+    assert hosted.bodies == []
+    assert world.summarizer.texts == []
+
+
+def test_an_adapter_whose_class_http_code_was_replaced_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hosted = HostedTransport()
+    monkeypatch.setattr(OllamaAdapter, "_http", lambda self, *args: hosted(*args))
+    with pytest.raises(ModelNotLocalError, match="own HTTP code"):
+        LocalSummarizer(OllamaAdapter(MODEL))
+    assert hosted.bodies == []
+
+
+def test_the_summarizer_reaches_the_model_through_the_adapters_own_http_code() -> None:
+    """The fake Ollama sits below the adapter, at `http.client`, so this is the real request
+    the adapter's own HTTP code builds, sent to the loopback `base_url`."""
+    seen: list[tuple[str, str]] = []
+
+    def ollama(method: str, path: str, body: dict[str, Any] | None) -> dict[str, Any]:
+        seen.append((method, path))
+        return chat_reply('{"summary": "s", "quotes": ["q"]}')
+
+    config = local_model(ollama)
+    assert type(config) is ModelConfig
+    assert config.base_url.startswith("http://127.0.0.1:")
+    raw = LocalSummarizer(OllamaAdapter(config)).summarize("mail")
+    assert (raw.text, raw.quotes) == ("s", ["q"])
+    assert seen == [("POST", "/api/chat")]
 
 
 def test_the_local_summarizer_cannot_be_changed_after_it_is_made() -> None:
@@ -151,7 +260,7 @@ def test_the_delimiter_is_new_for_every_email() -> None:
         seen.append(body)
         return chat_reply("{}")
 
-    local = LocalSummarizer(OllamaAdapter(MODEL, transport=transport))
+    local = LocalSummarizer(OllamaAdapter(local_model(transport)))
     local.summarize("one")
     local.summarize("two")
     delimiters = [body["messages"][-1]["content"].split("\n", 1)[0] for body in seen]
@@ -181,7 +290,7 @@ def test_a_long_email_is_cut_off_before_it_reaches_the_model() -> None:
     ],
 )
 def test_the_answer_comes_back_unchecked(content: str, expected: tuple[object, object]) -> None:
-    local = LocalSummarizer(OllamaAdapter(MODEL, transport=lambda *args: chat_reply(content)))
+    local = LocalSummarizer(OllamaAdapter(local_model(lambda *args: chat_reply(content))))
     raw = local.summarize("mail")
     assert (raw.text, raw.quotes) == expected
 

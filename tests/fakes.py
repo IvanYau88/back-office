@@ -1,5 +1,7 @@
 """Test doubles: a scripted model adapter and helpers to build config and replies."""
 
+import http.client
+import io
 import json
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -155,3 +157,69 @@ class FakeHost:
         target = name or self.model
         self.unloaded.append(target)
         self.resident = [m for m in self.resident if m.name != target]
+
+
+# ---- a fake Ollama below the adapter, at http.client --------------------------------------------
+
+type OllamaHandler = Callable[[str, str, dict[str, Any] | None], dict[str, Any]]
+"""Answers (method, path, JSON body or None) the way Ollama would, with a decoded JSON reply."""
+
+FAKE_OLLAMA_PORTS: dict[int, OllamaHandler] = {}
+"""Loopback ports a fake Ollama answers on in this test. `conftest.py` routes
+`http.client.HTTPConnection` to `127.0.0.1:<port>` here and clears this after each test."""
+
+_ports = iter(range(40_000, 60_000))
+_REAL_HTTP_CONNECTION = http.client.HTTPConnection
+
+
+def fake_ollama_port(handler: OllamaHandler) -> int:
+    """A loopback port no other fake uses, answered by `handler` for the rest of this test."""
+    port = next(_ports)
+    FAKE_OLLAMA_PORTS[port] = handler
+    return port
+
+
+class _FakeOllamaResponse:
+    def __init__(self, status: int, body: bytes) -> None:
+        self.status = status
+        self._body = io.BytesIO(body)
+
+    def read(self, amount: int | None = None) -> bytes:
+        return self._body.read(amount)
+
+
+class _FakeOllamaConnection:
+    """Just the part of `HTTPConnection` that `OllamaAdapter._http` uses. Opens no socket."""
+
+    sock = None
+
+    def __init__(self, handler: OllamaHandler) -> None:
+        self._handler = handler
+        self._response: _FakeOllamaResponse | None = None
+
+    def connect(self) -> None:
+        pass
+
+    def request(
+        self, method: str, path: str, body: bytes | None = None, headers: object = None
+    ) -> None:
+        decoded = None if body is None else json.loads(body)
+        answer = self._handler(method, path, decoded)
+        self._response = _FakeOllamaResponse(200, json.dumps(answer).encode("utf-8"))
+
+    def getresponse(self) -> _FakeOllamaResponse:
+        assert self._response is not None
+        return self._response
+
+    def close(self) -> None:
+        pass
+
+
+def http_connection(host: str, port: int | None = None, **kwargs: Any) -> Any:
+    """Stands in for `http.client.HTTPConnection`: a registered loopback port gets its fake
+    Ollama, and anything else gets the real class, so integration and browser tests still
+    reach real servers."""
+    handler = FAKE_OLLAMA_PORTS.get(port or 80)
+    if host == "127.0.0.1" and handler is not None:
+        return _FakeOllamaConnection(handler)
+    return _REAL_HTTP_CONNECTION(host, port, **kwargs)
