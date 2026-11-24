@@ -4,6 +4,12 @@
 `OllamaAdapter` implements it over Ollama's HTTP API using the standard library.
 It also answers the few questions the eval needs about the Ollama host: what a model is,
 what is loaded and how much of it sits on the GPU, and how to unload a model.
+
+`LocalModel` is the model for text that must stay on this machine, such as a whole email.
+It has no transport seam: it always sends with this module's own HTTP code, to the one
+`LoopbackAddress` it checked when it was made, and it cannot be changed afterwards. Code that
+needs a model on this machine accepts exactly a `LocalModel`, which can exist only after that
+check, instead of inspecting what some other object looks like.
 """
 
 import http.client
@@ -12,9 +18,8 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
-from urllib.parse import urlsplit
 
-from back_office.config import ConfigError, ModelConfig, check_loopback_url
+from back_office.config import ConfigError, LoopbackAddress, ModelConfig, loopback_address
 
 type Message = dict[str, Any]
 
@@ -36,8 +41,7 @@ class MalformedResponseError(AdapterError):
 
 
 class ModelNotLocalError(TypeError):
-    """An adapter could send a request somewhere other than Ollama on this machine, so it was
-    refused before anything was sent. See `require_own_loopback_http`."""
+    """A model that is not a `LocalModel` on this machine was refused before anything was sent."""
 
 
 _CONTEXT_OVERFLOW_MARKER = "exceeds the available context size"
@@ -138,33 +142,10 @@ class OllamaAdapter:
         return self._config.name
 
     def chat(self, messages: Sequence[Message], tools: Sequence[ToolSpec]) -> ChatResult:
-        body: dict[str, Any] = {
-            "model": self._config.name,
-            "messages": list(messages),
-            "stream": False,
-            "think": self._config.think,
-            "truncate": False,
-            "options": {
-                "num_ctx": self._config.num_ctx,
-                "temperature": self._config.temperature,
-            },
-        }
-        if tools:
-            body["tools"] = [
-                {
-                    "type": "function",
-                    "function": {
-                        "name": t.name,
-                        "description": t.description,
-                        "parameters": dict(t.parameters),
-                    },
-                }
-                for t in tools
-            ]
         started = time.perf_counter()
-        response = self._transport("POST", "/api/chat", body)
+        response = self._transport("POST", "/api/chat", _chat_body(self._config, messages, tools))
         duration_ms = (time.perf_counter() - started) * 1000
-        return self._parse(response, duration_ms)
+        return _parse_chat(response, duration_ms, self._config.name)
 
     # --- host queries used by the eval ---------------------------------------------------
 
@@ -219,99 +200,167 @@ class OllamaAdapter:
             raise AdapterError(f"Ollama returned an error: {response['error']}")
         return response
 
-    def _parse(self, response: dict[str, Any], duration_ms: float) -> ChatResult:
-        if "error" in response:
-            error = str(response["error"])
-            if _CONTEXT_OVERFLOW_MARKER in error:
-                raise ContextOverflowError(f"Ollama refused the prompt: {error}")
-            if is_tool_call_parse_error(error):
-                raise MalformedResponseError(f"Ollama could not parse the model output: {error}")
-            raise AdapterError(f"Ollama returned an error: {error}")
-        message = response.get("message")
-        if not isinstance(message, dict):
-            raise AdapterError("Ollama response has no message")
-        calls: list[ToolCall] = []
-        for raw in message.get("tool_calls") or []:
-            function = raw.get("function") if isinstance(raw, dict) else None
-            if not isinstance(function, dict) or not isinstance(function.get("name"), str):
-                raise MalformedResponseError(f"malformed tool call from Ollama: {raw!r}")
-            calls.append(ToolCall(name=function["name"], arguments=function.get("arguments", {})))
-        return ChatResult(
-            content=message.get("content") or "",
-            tool_calls=tuple(calls),
-            thinking=message.get("thinking") or "",
-            prompt_tokens=int(response.get("prompt_eval_count") or 0),
-            completion_tokens=int(response.get("eval_count") or 0),
-            duration_ms=duration_ms,
-            model=self._config.name,
-        )
-
     def _http(self, method: str, path: str, body: dict[str, Any] | None) -> dict[str, Any]:
-        parts = urlsplit(self._config.base_url)
-        host = parts.hostname or ""
-        connection = http.client.HTTPConnection(
-            host, parts.port or 80, timeout=self._config.connect_timeout_s
-        )
-        try:
-            try:
-                connection.connect()
-                if connection.sock is not None:
-                    connection.sock.settimeout(self._config.request_timeout_s)
-                payload = None if body is None else json.dumps(body).encode("utf-8")
-                headers = {} if body is None else {"Content-Type": "application/json"}
-                connection.request(method, path, body=payload, headers=headers)
-                response = connection.getresponse()
-                data = response.read()
-            except TimeoutError as exc:
-                raise AdapterTimeoutError(f"timed out talking to Ollama at {parts.netloc}") from exc
-            except OSError as exc:
-                raise AdapterError(f"cannot reach Ollama at {parts.netloc}: {exc}") from exc
-            except http.client.HTTPException as exc:
-                raise AdapterError(f"HTTP error talking to Ollama: {exc}") from exc
-        finally:
-            connection.close()
-        try:
-            decoded = json.loads(data)
-        except json.JSONDecodeError as exc:
-            raise AdapterError(f"Ollama returned non-JSON (status {response.status})") from exc
-        if not isinstance(decoded, dict):
-            raise AdapterError("Ollama returned an unexpected JSON shape")
-        if response.status != 200 and "error" not in decoded:
-            raise AdapterError(f"Ollama returned HTTP {response.status}")
-        return decoded
+        return _send(loopback_address(self._config.base_url), self._config, method, path, body)
 
 
-_OWN_HTTP = OllamaAdapter._http
+class LocalModel:
+    """A model on this machine, for text that must not leave it, such as a whole email.
 
-
-def require_own_loopback_http(adapter: object) -> OllamaAdapter:
-    """Return `adapter` if every request it sends goes through its own HTTP code to its loopback
-    `base_url`, and raise `ModelNotLocalError` otherwise.
-
-    The transport seam lets tests stand in for Ollama, and nothing stops code from setting an
-    adapter's transport, config, or a method on it after it is made. Code that hands a model
-    text that must stay on this machine calls this before every request, not only when it is
-    given the adapter, so a change made later is refused too. The adapter must be exactly an
-    `OllamaAdapter` holding only its config and transport, the config exactly a `ModelConfig`
-    whose `base_url` is still loopback, and the transport this adapter's own `_http`.
+    Its own construction checks everything, so one cannot exist unchecked: `config` must be
+    exactly a `ModelConfig`, and its `base_url` must be an http loopback URL, which becomes the
+    one `LoopbackAddress` this model ever connects to. It has no transport parameter or
+    attribute, it always sends with this module's HTTP code, and it cannot be changed.
     """
-    if type(adapter) is not OllamaAdapter:
-        raise ModelNotLocalError("the model must be exactly an OllamaAdapter, on this machine")
-    state = vars(adapter)
-    if set(state) != {"_config", "_transport"}:
-        raise ModelNotLocalError("the OllamaAdapter was changed after it was made")
-    config = state["_config"]
-    if type(config) is not ModelConfig:
-        raise ModelNotLocalError("the OllamaAdapter's config must be exactly a ModelConfig")
+
+    __slots__ = ("_address", "_config")
+
+    _address: LoopbackAddress
+    _config: ModelConfig
+
+    def __init__(self, config: ModelConfig) -> None:
+        if type(config) is not ModelConfig:
+            raise ModelNotLocalError("a LocalModel needs exactly a ModelConfig")
+        try:
+            address = loopback_address(config.base_url)
+        except ConfigError:
+            raise ModelNotLocalError("a LocalModel's base_url must be on this machine") from None
+        object.__setattr__(self, "_config", config)
+        object.__setattr__(self, "_address", address)
+
+    def __setattr__(self, name: str, value: object) -> None:
+        raise AttributeError("a LocalModel cannot be changed")
+
+    def __delattr__(self, name: str) -> None:
+        raise AttributeError("a LocalModel cannot be changed")
+
+    def __reduce__(self) -> str | tuple[Any, ...]:
+        raise TypeError("a LocalModel cannot be copied")
+
+    def __repr__(self) -> str:
+        return f"LocalModel(model={self._config.name!r}, address={self._address!r})"
+
+    @property
+    def model(self) -> str:
+        return self._config.name
+
+    @property
+    def address(self) -> LoopbackAddress:
+        """The address every request goes to, checked when this model was made."""
+        return self._address
+
+    def chat(self, messages: Sequence[Message]) -> ChatResult:
+        """One chat request with no tools, sent to `address` with this module's HTTP code."""
+        started = time.perf_counter()
+        body = _chat_body(self._config, messages, ())
+        response = _send(self._address, self._config, "POST", "/api/chat", body)
+        return _parse_chat(response, (time.perf_counter() - started) * 1000, self._config.name)
+
+
+def _chat_body(
+    config: ModelConfig, messages: Sequence[Message], tools: Sequence[ToolSpec]
+) -> dict[str, Any]:
+    body: dict[str, Any] = {
+        "model": config.name,
+        "messages": list(messages),
+        "stream": False,
+        "think": config.think,
+        "truncate": False,
+        "options": {
+            "num_ctx": config.num_ctx,
+            "temperature": config.temperature,
+        },
+    }
+    if tools:
+        body["tools"] = [
+            {
+                "type": "function",
+                "function": {
+                    "name": t.name,
+                    "description": t.description,
+                    "parameters": dict(t.parameters),
+                },
+            }
+            for t in tools
+        ]
+    return body
+
+
+def _parse_chat(response: dict[str, Any], duration_ms: float, model: str) -> ChatResult:
+    if "error" in response:
+        error = str(response["error"])
+        if _CONTEXT_OVERFLOW_MARKER in error:
+            raise ContextOverflowError(f"Ollama refused the prompt: {error}")
+        if is_tool_call_parse_error(error):
+            raise MalformedResponseError(f"Ollama could not parse the model output: {error}")
+        raise AdapterError(f"Ollama returned an error: {error}")
+    message = response.get("message")
+    if not isinstance(message, dict):
+        raise AdapterError("Ollama response has no message")
+    calls: list[ToolCall] = []
+    for raw in message.get("tool_calls") or []:
+        function = raw.get("function") if isinstance(raw, dict) else None
+        if not isinstance(function, dict) or not isinstance(function.get("name"), str):
+            raise MalformedResponseError(f"malformed tool call from Ollama: {raw!r}")
+        calls.append(ToolCall(name=function["name"], arguments=function.get("arguments", {})))
+    return ChatResult(
+        content=message.get("content") or "",
+        tool_calls=tuple(calls),
+        thinking=message.get("thinking") or "",
+        prompt_tokens=int(response.get("prompt_eval_count") or 0),
+        completion_tokens=int(response.get("eval_count") or 0),
+        duration_ms=duration_ms,
+        model=model,
+    )
+
+
+def _send(
+    address: LoopbackAddress,
+    config: ModelConfig,
+    method: str,
+    path: str,
+    body: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Send one request to exactly `address`, the checked one, and decode the JSON answer.
+
+    `http.client` follows no redirect and reads no proxy setting, so the request goes to this
+    address and nowhere else, and a redirect comes back as a failed answer.
+    """
+    where = (
+        f"[{address.host}]:{address.port}"
+        if ":" in address.host
+        else f"{address.host}:{address.port}"
+    )
+    connection = http.client.HTTPConnection(
+        address.host, address.port, timeout=config.connect_timeout_s
+    )
     try:
-        check_loopback_url(config.base_url)
-    except ConfigError:
-        raise ModelNotLocalError("the OllamaAdapter's base_url is not on this machine") from None
-    transport = state["_transport"]
-    own = getattr(transport, "__self__", None) is adapter
-    if not own or getattr(transport, "__func__", None) is not _OWN_HTTP:
-        raise ModelNotLocalError("the OllamaAdapter must send with its own HTTP code")
-    return adapter
+        try:
+            connection.connect()
+            if connection.sock is not None:
+                connection.sock.settimeout(config.request_timeout_s)
+            payload = None if body is None else json.dumps(body).encode("utf-8")
+            headers = {} if body is None else {"Content-Type": "application/json"}
+            connection.request(method, path, body=payload, headers=headers)
+            response = connection.getresponse()
+            data = response.read()
+        except TimeoutError as exc:
+            raise AdapterTimeoutError(f"timed out talking to Ollama at {where}") from exc
+        except OSError as exc:
+            raise AdapterError(f"cannot reach Ollama at {where}: {exc}") from exc
+        except http.client.HTTPException as exc:
+            raise AdapterError(f"HTTP error talking to Ollama: {exc}") from exc
+    finally:
+        connection.close()
+    try:
+        decoded = json.loads(data)
+    except json.JSONDecodeError as exc:
+        raise AdapterError(f"Ollama returned non-JSON (status {response.status})") from exc
+    if not isinstance(decoded, dict):
+        raise AdapterError("Ollama returned an unexpected JSON shape")
+    if response.status != 200 and "error" not in decoded:
+        raise AdapterError(f"Ollama returned HTTP {response.status}")
+    return decoded
 
 
 def _license_headline(text: str, max_chars: int = 60) -> str:

@@ -25,7 +25,7 @@ from back_office.gmail.policy import (
     message_url,
     require_readonly_scope,
 )
-from back_office.gmail.storage import ClientInfo, StoredToken, check_label
+from back_office.gmail.storage import ClientInfo, StoredToken, check_label, same_address
 
 _EMAIL = re.compile(r"[^@\s]{1,64}@[^@\s]{1,255}")
 
@@ -255,7 +255,13 @@ def connect(
     sign-in, so a token can never be used for the wrong mailbox without an error. Only then is
     the client built, with the label bound to it: this is the one place a `GmailClient` and
     its `account` are made, so no caller can pair a mailbox with another account's label.
+
+    The label is bound only because the token proves the address the captain signed that label
+    in as. The token must be a `StoredToken` from the secrets store, the only place one is
+    made, so a label cannot be put on another account's sign-in on the way here.
     """
+    if type(token) is not StoredToken:
+        raise TypeError("connect needs a StoredToken from the secrets store")
     try:
         access = refresh_access_token(http, client, token.refresh_token)
         profile = read_profile(http, access)
@@ -299,10 +305,6 @@ def _ref(item: object) -> MessageRef:
     if not isinstance(thread_id, str):
         raise GoogleApiError("Gmail returned a message with no thread id.")
     return MessageRef(message_id, thread_id)
-
-
-def same_address(a: str, b: str) -> bool:
-    return a.strip().casefold() == b.strip().casefold()
 
 
 def _api_message(response: JsonResponse) -> str:

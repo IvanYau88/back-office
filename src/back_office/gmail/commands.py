@@ -14,7 +14,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, TextIO
 
 from back_office.config import GmailAppMode, GmailConfig
-from back_office.gmail.client import Label, LabelType, connect, read_profile, same_address
+from back_office.gmail.client import Label, LabelType, connect, read_profile
 from back_office.gmail.errors import (
     LOGIN_COMMAND,
     GmailAuthError,
@@ -24,7 +24,13 @@ from back_office.gmail.errors import (
 from back_office.gmail.http import GoogleHttp, Transport, https_transport
 from back_office.gmail.oauth import AccessToken, LoopbackReceiver, Pkce, consent_url, exchange_code
 from back_office.gmail.policy import GMAIL_READONLY_SCOPE
-from back_office.gmail.storage import ClientInfo, SecretsStore, StoredToken, check_label
+from back_office.gmail.storage import (
+    ClientInfo,
+    SecretsStore,
+    StoredToken,
+    check_label,
+    same_address,
+)
 from back_office.logs import LogRecord, StepLogger, StepStatus, StepType, now_iso
 from back_office.tasks import new_task_id
 
@@ -100,8 +106,7 @@ def login(config: GmailConfig, account: str, env: Env) -> int:
                 f"{email} is already signed in as account '{duplicate}'. Nothing was saved. "
                 f"Use `{LOGIN_COMMAND} --account {duplicate}` to renew that sign-in."
             )
-        token = StoredToken(account, email, grant.refresh_token, grant.scopes, env.clock())
-        store.save_token(token)
+        token = store.record_sign_in(account, email, grant.refresh_token, grant.scopes, env.clock())
         run.say(f"Signed in account '{account}' as {email}.")
         run.say(f"Sign-in saved to {store.token_path(account)} (owner-only, mode 0600).")
         for line in _lifetime_lines(config.app_mode, token, token.issued_at):

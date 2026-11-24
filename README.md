@@ -239,6 +239,8 @@ WSL 2 forwards localhost ports to Windows by default; if the browser cannot reac
 
 The address that a token opens is checked through the read-only profile endpoint and saved beside its label.
 Signing in again with the same label must use the same address, and one address cannot be signed in under two labels.
+The secrets store enforces both rules in code (`SecretsStore.record_sign_in`), and it is the only code that can make a sign-in value, so no code can put a label on another account's sign-in.
+Every time a mailbox is opened, the token must prove it still opens the address saved with its label, so mail is attributed to a label (which the cloud switch is keyed on) only through what the token proves.
 To point a label at a different mailbox, delete that label's token file first.
 Signing in one account never touches another account's token.
 
@@ -623,9 +625,9 @@ any state --sign-in problem or failed write--> FAILED
 - CLASSIFY calls `decide()` once per message, with the eval's category labels (`LABELS` in `evals/cases.py`) plus `other`.
   The mail is `Content` built by `gmail/content.py`, so its source is the account and the API's label ids.
 - SUMMARIZE runs only for `needs-action`, `suspicious`, `other`, and for a message no backend could sort.
-  The summarizer reads the whole message, so `TriageSetup` accepts only a `LocalSummarizer` (`src/back_office/summarizer.py`), which takes exactly an `OllamaAdapter`.
-  Every `ModelConfig` refuses a `base_url` that is not a loopback address.
-  Before every message, the summarizer checks that the adapter still sends with its own HTTP code to that address, so an adapter given another transport is refused before any mail text reaches it: when the summarizer is made, which fails, or later, when the message gets a summary written by code.
+  The summarizer reads the whole message, so `TriageSetup` accepts only a `LocalSummarizer` (`src/back_office/summarizer.py`), which takes exactly a `LocalModel` (`src/back_office/adapter.py`).
+  A `LocalModel` checks its config when it is made, turns `base_url` into one literal loopback address (`localhost` becomes `127.0.0.1`), and connects only to that address, with the standard library's HTTP client, which follows no redirect and reads no proxy setting.
+  It has no transport to swap and cannot be changed, and the summarizer and the workflow check the exact types again before mail text is handed over.
   Its answer must have quotes that appear verbatim in the message.
   If it fails or its quotes do not check out, a summary written by code (sender and subject, with the Subject header as evidence) stands in.
 - PROPOSE writes one `needs_you` task per such message, so it shows in "Needs you".

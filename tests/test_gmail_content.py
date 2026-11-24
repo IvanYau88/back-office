@@ -128,3 +128,24 @@ def test_a_message_with_too_many_parts_is_refused() -> None:
     resource = message(payload={"mimeType": "multipart/mixed", "parts": [part] * MAX_PARTS})
     with pytest.raises(GoogleApiError, match="too many parts"):
         message_content(fetched("work", resource))
+
+
+def test_a_thread_is_read_once_so_its_text_and_its_account_are_the_same_messages() -> None:
+    """Opus review gap D: `thread_content` used to walk its argument twice, once for the text and
+    once for the account. A list that yields work mail the first time and personal mail the
+    second time made `Content` holding work text but sourced as `personal`."""
+    work = fetched("work", message(snippet="WORK-CANARY"))
+    personal = fetched("personal", message(snippet="personal note"))
+
+    class Shifty(list[Any]):
+        def __init__(self) -> None:
+            super().__init__([work])
+            self.passes = 0
+
+        def __iter__(self) -> Any:
+            self.passes += 1
+            return iter([work] if self.passes == 1 else [personal])
+
+    content = thread_content(Shifty())
+    assert "WORK-CANARY" in content.text
+    assert content.source == MailSource("work", frozenset({"INBOX"}))

@@ -4,6 +4,17 @@ Each mailbox is addressed by a short label the captain picks, such as `personal`
 `gmail-token-<label>.json` and records the address it was verified to open. Before anything is
 read or written, `SecretsStore.check` refuses to go on when the directory is tracked by git, is
 not gitignored, or is readable by anyone but the owner.
+
+A label is what the cloud switch is keyed on, so a label must never be paired with another
+mailbox's sign-in. Google proves only which address a token opens, so the pairing of a label
+with an address is the captain's, made at sign-in, and this module is its only keeper:
+
+- A `StoredToken` can be made only here, by `SecretsStore.record_sign_in` or by reading a token
+  file back, so no caller can build one, or copy one with `dataclasses.replace`, under another
+  label.
+- `record_sign_in` keeps the pairing one to one: a label keeps the address it was first signed
+  in as, and an address signed in under one label is refused under any other.
+- `connect` then proves, every time, that the token opens the address recorded with its label.
 """
 
 import json
@@ -13,13 +24,14 @@ import shutil
 import stat
 import subprocess
 import tempfile
-from dataclasses import dataclass
+from dataclasses import InitVar, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, TypeGuard
+from typing import Any, Final, TypeGuard
 
 from back_office.gmail.errors import (
     AccountLabelError,
+    AccountMismatchError,
     ClientFileError,
     InsecureStorageError,
     SignInRequiredError,
@@ -57,17 +69,35 @@ class ClientInfo:
     client_secret: Secret
 
 
+def same_address(a: str, b: str) -> bool:
+    return a.strip().casefold() == b.strip().casefold()
+
+
+_TOKEN_MINT: Final = object()
+
+
 @dataclass(frozen=True)
 class StoredToken:
-    """One account's sign-in. Construction fails unless the scope is exactly read-only."""
+    """One account's sign-in. Construction fails unless the scope is exactly read-only.
+
+    Only this module can make one (`SecretsStore.record_sign_in`, or reading a token file), so
+    a label and an address are paired only as the captain signed them in. `dataclasses.replace`
+    is refused too, because it would need the mint.
+    """
 
     account: str  # the captain's label
     email: str  # the address the Gmail profile endpoint returned at sign-in
     refresh_token: Secret
     scopes: frozenset[str]
     issued_at: datetime  # when the captain signed in, UTC
+    _mint: InitVar[object]
 
-    def __post_init__(self) -> None:
+    def __post_init__(self, _mint: object) -> None:
+        if _mint is not _TOKEN_MINT:
+            raise TypeError(
+                "only the secrets store makes a StoredToken, so a label is never paired with "
+                "another account's sign-in"
+            )
         check_label(self.account)
         require_readonly_scope(self.scopes)
         if not self.email or not self.email.strip():
@@ -159,7 +189,45 @@ class SecretsStore:
             exc.account = account
             raise
 
-    def save_token(self, token: StoredToken) -> None:
+    def record_sign_in(
+        self,
+        account: str,
+        email: str,
+        refresh_token: Secret,
+        scopes: frozenset[str],
+        issued_at: datetime,
+    ) -> StoredToken:
+        """Save a new sign-in for `account` and return it. Only that account's file is written.
+
+        `email` must be the address Gmail's profile endpoint returned for this very sign-in. A
+        label keeps the address it was signed in as, and an address recorded under another
+        label is refused here, so no code can save one mailbox's sign-in under another label.
+        """
+        token = StoredToken(account, email, refresh_token, scopes, issued_at, _mint=_TOKEN_MINT)
+        try:
+            previous = self.load_token(account).email
+        except SignInRequiredError:
+            previous = None  # missing or corrupt: a fresh sign-in replaces it
+        if previous is not None and not same_address(previous, email):
+            raise AccountMismatchError(
+                f"Account '{account}' is {previous}, not {email}. Nothing was saved.", account
+            )
+        for label in self.accounts():
+            if label == account:
+                continue
+            try:
+                other = self.load_token(label).email
+            except SignInRequiredError:
+                continue  # an unreadable token cannot be compared; status reports it
+            if same_address(other, email):
+                raise AccountMismatchError(
+                    f"{email} is already signed in as account '{label}'. Nothing was saved.",
+                    account,
+                )
+        self._save(token)
+        return token
+
+    def _save(self, token: StoredToken) -> None:
         """Write one account's token atomically, mode 0600. No other file is touched."""
         target = self.token_path(token.account)
         try:
@@ -209,7 +277,9 @@ def _parse_token(path: Path, account: str) -> StoredToken:
         raise corrupt from None
     if issued.tzinfo is None:
         raise corrupt
-    return StoredToken(account, email, Secret(refresh_token), frozenset(scope.split()), issued)
+    return StoredToken(
+        account, email, Secret(refresh_token), frozenset(scope.split()), issued, _mint=_TOKEN_MINT
+    )
 
 
 def _text(value: object) -> TypeGuard[str]:

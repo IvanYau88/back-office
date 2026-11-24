@@ -6,7 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from back_office.adapter import OllamaAdapter
+from back_office.adapter import LocalModel
 from back_office.config import ModelConfig
 from back_office.logs import JsonlLogger, LogRecord, MemoryLogger
 from back_office.summarizer import LocalSummarizer
@@ -49,15 +49,15 @@ MODEL = ModelConfig(
 )
 
 
-def local_model(handler: OllamaHandler) -> ModelConfig:
+def fake_ollama_config(handler: OllamaHandler) -> ModelConfig:
     """A model config whose loopback `base_url` is answered by `handler` (`tests/fakes.py`)."""
     return replace(MODEL, base_url=f"http://127.0.0.1:{fake_ollama_port(handler)}")
 
 
 class FakeSummarizer:
     """A scripted local model behind a real `LocalSummarizer` (`local`), the only summarizer
-    `TriageSetup` takes. It stands in for Ollama below the adapter, at `http.client`, so the
-    adapter's own HTTP code runs, and no socket is opened.
+    `TriageSetup` takes, over a real `LocalModel` (`connection`). It stands in for Ollama below
+    the model, at `http.client`, so the model's own HTTP code runs, and no socket is opened.
 
     Each scripted reply is a `RawSummary`, which the model writes back as the JSON object the
     summarizer asks for, or an exception the transport raises. It records the email text each
@@ -69,8 +69,8 @@ class FakeSummarizer:
     def __init__(self, replies: Sequence[RawSummary | Exception] = ()) -> None:
         self._replies = list(replies)
         self.texts: list[str] = []
-        self.adapter = OllamaAdapter(local_model(self))
-        self.local = LocalSummarizer(self.adapter)
+        self.connection = LocalModel(fake_ollama_config(self))
+        self.local = LocalSummarizer(self.connection)
 
     def script(self, *replies: RawSummary | Exception) -> None:
         self._replies.extend(replies)

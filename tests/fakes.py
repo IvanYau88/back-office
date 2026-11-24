@@ -189,7 +189,7 @@ class _FakeOllamaResponse:
 
 
 class _FakeOllamaConnection:
-    """Just the part of `HTTPConnection` that `OllamaAdapter._http` uses. Opens no socket."""
+    """Just the part of `HTTPConnection` that `adapter.py` `_send` uses. Opens no socket."""
 
     sock = None
 

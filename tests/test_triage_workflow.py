@@ -4,6 +4,7 @@ import ast
 import inspect
 import json
 import re
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
@@ -15,15 +16,21 @@ from back_office.decide.backends import BackendError
 from back_office.decide.source import MailSource, Source
 from back_office.decide.switch import SendReason
 from back_office.evals.cases import EmailCase, Suite, load_suite
-from back_office.gmail.client import MAX_UNREAD
+from back_office.gmail.client import MAX_UNREAD, connect
 from back_office.gmail.errors import GoogleApiError
+from back_office.gmail.http import GoogleHttp
+from back_office.gmail.secret import Secret
+from back_office.gmail.storage import ClientInfo, SecretsStore, StoredToken
 from back_office.logs import LogRecord, StepStatus, StepType
 from back_office.tasks import TaskStatus, parse_result
 from back_office.triage.proposal import NOTHING_DONE, ProposedAction
 from back_office.triage.workflow import CATEGORIES, OTHER, QUESTION, State, run_triage
 from tests.decide_fakes import World as DecideWorld
 from tests.decide_fakes import answer
+from tests.fakes import make_gmail_config
 from tests.gmail_fakes import (
+    CLIENT_ID,
+    CLIENT_SECRET,
     WORK_EMAIL,
     WORK_REFRESH_TOKEN,
     FakeGoogle,
@@ -31,6 +38,7 @@ from tests.gmail_fakes import (
     open_mailbox,
     two_accounts,
     unread_ok,
+    write_token,
 )
 from tests.triage_fakes import LANDLORD_BODY, FakeSummarizer, TriageWorld, summary
 
@@ -431,6 +439,42 @@ def test_work_mail_is_never_sent_as_personal_whatever_client_the_caller_holds(
     decisions = [r for r in decide.logger.records if r.step_type is StepType.DECISION]
     assert {r.output["cloud_send"] for r in decisions} == {SendReason.NOT_LISTED.value}
     assert report.account == "work"
+
+
+def test_a_work_sign_in_relabelled_as_personal_never_sends_work_mail_to_the_cloud(
+    tmp_path: Path,
+) -> None:
+    """Opus review gap A: `connect` proved the token opens the mailbox at `token.email`, then
+    bound `token.account`, and nothing tied the two together but where the token came from. A
+    work sign-in relabelled `personal` (with `dataclasses.replace`, or built by hand) opened the
+    work mailbox as `personal`, and with the cloud on for `personal` only, work mail went to the
+    cloud backend. A label alone must never be enough to make mail `personal`."""
+    decide = DecideWorld(
+        local=[answer(NEWS, 0.9)] * 4, cloud=[answer(NEWS, 0.9)] * 4, sources=[Source(ACCOUNT)]
+    )
+    world = TriageWorld(tmp_path, decide=decide)
+    google = two_accounts(world.google)
+    config = make_gmail_config(tmp_path)
+    write_token(config, account="work", email=WORK_EMAIL, refresh_token=WORK_REFRESH_TOKEN)
+    work = SecretsStore(config.secrets_dir).load_token("work")
+    http = GoogleHttp(google, lambda *args: None)
+    client = ClientInfo(CLIENT_ID, Secret(CLIENT_SECRET))
+    forgeries = [
+        lambda: replace(work, account=ACCOUNT),  # type: ignore[call-arg]
+        lambda: StoredToken(  # type: ignore[call-arg]
+            ACCOUNT, work.email, work.refresh_token, work.scopes, work.issued_at
+        ),
+    ]
+
+    def triage_as_personal(forge: Callable[[], StoredToken]) -> None:
+        gmail, _ = connect(http, client, forge())
+        run_triage(gmail, world.setup)
+
+    for forge in forgeries:
+        with pytest.raises((TypeError, ValueError)):
+            triage_as_personal(forge)
+    assert decide.cloud is not None
+    assert decide.cloud.requests == []
 
 
 def test_run_triage_takes_no_account_label_and_refuses_a_client_connect_did_not_open(

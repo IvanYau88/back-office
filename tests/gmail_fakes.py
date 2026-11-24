@@ -4,6 +4,7 @@ import base64
 import http.client
 import io
 import json
+import tempfile
 import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -23,7 +24,7 @@ from back_office.gmail.policy import (
     TOKEN_URL,
 )
 from back_office.gmail.secret import Secret
-from back_office.gmail.storage import ClientInfo, StoredToken
+from back_office.gmail.storage import ClientInfo, SecretsStore, StoredToken
 
 # Distinctive values, so a leak anywhere is easy to find.
 CLIENT_ID = "1234-test.apps.googleusercontent.com"
@@ -279,6 +280,23 @@ def two_accounts(google: FakeGoogle) -> FakeGoogle:
     return google
 
 
+def signed_in(
+    account: str = ACCOUNT,
+    email: str = EMAIL,
+    refresh_token: str = REFRESH_TOKEN,
+    *,
+    scopes: frozenset[str] = frozenset({GMAIL_READONLY_SCOPE}),
+    issued_at: datetime = NOW,
+) -> StoredToken:
+    """A sign-in for `account`, made the only way one can be: recorded by a secrets store, here
+    a throwaway one. It records only what it is told, so `email` need not be the address the
+    refresh token opens: `connect` is what proves that."""
+    with tempfile.TemporaryDirectory() as directory:
+        return SecretsStore(Path(directory)).record_sign_in(
+            account, email, Secret(refresh_token), scopes, issued_at
+        )
+
+
 def open_mailbox(
     google: FakeGoogle,
     account: str = ACCOUNT,
@@ -289,9 +307,7 @@ def open_mailbox(
     """A client for `account`, opened the only way one can be: by `connect`, which refreshes
     the token and proves the mailbox's address. The two sign-in requests are then forgotten,
     so a test sees only the requests the code under test sends."""
-    token = StoredToken(
-        account, email, Secret(refresh_token), frozenset({GMAIL_READONLY_SCOPE}), NOW
-    )
+    token = signed_in(account, email, refresh_token)
     client = ClientInfo(CLIENT_ID, Secret(CLIENT_SECRET))
     gmail, _ = connect(GoogleHttp(google, lambda *args: None), client, token)
     google.requests.clear()

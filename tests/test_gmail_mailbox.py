@@ -22,17 +22,17 @@ from back_office.gmail.http import GoogleHttp
 from back_office.gmail.oauth import AccessToken
 from back_office.gmail.policy import GMAIL_READONLY_SCOPE
 from back_office.gmail.secret import Secret
-from back_office.gmail.storage import ClientInfo, StoredToken
+from back_office.gmail.storage import ClientInfo
 from tests.gmail_fakes import (
     CLIENT_ID,
     CLIENT_SECRET,
     EMAIL,
-    NOW,
     WORK_EMAIL,
     WORK_REFRESH_TOKEN,
     FakeGoogle,
     message_resource,
     open_mailbox,
+    signed_in,
     two_accounts,
 )
 
@@ -69,7 +69,7 @@ def test_connect_binds_the_label_it_proved_and_every_fetch_carries_it() -> None:
 def test_a_token_for_another_mailbox_never_becomes_a_client_for_this_label() -> None:
     # The `personal` label, but the refresh token is the one that opens the work mailbox.
     google = two_accounts(FakeGoogle())
-    token = StoredToken("personal", EMAIL, Secret(WORK_REFRESH_TOKEN), SCOPES, NOW)
+    token = signed_in("personal", EMAIL, WORK_REFRESH_TOKEN)
     client = ClientInfo(CLIENT_ID, Secret(CLIENT_SECRET))
     with pytest.raises(AccountMismatchError):
         connect(GoogleHttp(google, lambda *args: None), client, token)

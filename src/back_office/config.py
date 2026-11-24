@@ -4,12 +4,14 @@ import tomllib
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlsplit
 
 from back_office.decide.source import Source, check_entries
 
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+# What each accepted host name connects to: a literal address, so no name lookup happens later.
+_LOOPBACK_LITERALS = {"127.0.0.1": "127.0.0.1", "localhost": "127.0.0.1", "::1": "::1"}
 
 
 class ConfigError(Exception):
@@ -329,19 +331,49 @@ def _path(section: dict[str, Any], key: str, where: str, base_dir: Path) -> Path
     return path if path.is_absolute() else (base_dir / path).resolve()
 
 
-def check_loopback_url(url: object) -> str:
-    """Nothing leaves this machine, so the model endpoint must be a loopback address."""
-    if not isinstance(url, str):
+@dataclass(frozen=True)
+class LoopbackAddress:
+    """Where a request to the model connects: a literal loopback address and a port.
+
+    It is the value `loopback_address` checked, and the code that connects uses exactly its
+    `host` and `port`, so what was checked is what is connected to. Both are plain `str` and
+    `int`, never a subclass that could answer differently the next time it is read.
+    """
+
+    host: str
+    port: int
+
+    def __post_init__(self) -> None:
+        if type(self.host) is not str or self.host not in _LOOPBACK_LITERALS.values():
+            raise ConfigError("a model address must be a literal loopback address")
+        if type(self.port) is not int or not 0 < self.port < 65_536:
+            raise ConfigError("a model address must have a port from 1 to 65535")
+
+
+def loopback_address(url: object) -> LoopbackAddress:
+    """The one address `url` may connect to, or `ConfigError` if it is not an http loopback URL.
+
+    Nothing leaves this machine, so the model endpoint must be a loopback address. `url` must
+    be exactly a `str`: a subclass could say one thing to this check and another to the code
+    that connects. It is parsed once, here, and `localhost` becomes `127.0.0.1`.
+    """
+    if type(url) is not str:
         raise ConfigError(f"[model] base_url must be an http loopback URL, got {url!r}")
     try:
         parts = urlsplit(url)
-        _ = parts.port
-        valid = parts.scheme == "http" and parts.hostname in LOOPBACK_HOSTS
+        port = parts.port
+        host = _LOOPBACK_LITERALS.get(parts.hostname or "") if parts.scheme == "http" else None
     except ValueError:
-        valid = False
-    if not valid:
+        host = port = None
+    if host is None:
         raise ConfigError(
             f"[model] base_url must be an http loopback URL (127.0.0.1, localhost or ::1) "
             f"with a valid port, got {url!r}"
         )
-    return url.rstrip("/")
+    return LoopbackAddress(host, 80 if port is None else int(port))
+
+
+def check_loopback_url(url: object) -> str:
+    """`url` without a trailing slash, if it is an http loopback URL (`loopback_address`)."""
+    loopback_address(url)
+    return cast(str, url).rstrip("/")

@@ -36,14 +36,16 @@ def thread_content(messages: Sequence[FetchedMessage]) -> Content:
     """Content for one thread, from its messages (format `full`) as fetched, oldest first.
 
     Every message must come from the same mailbox, which is the source's account. The source
-    holds every label id of every message, so each one must be switched on.
+    holds every label id of every message, so each one must be switched on. `messages` is read
+    exactly once, so the text and the account always come from the same messages.
     """
     if isinstance(messages, FetchedMessage | str | Mapping) or not isinstance(messages, Sequence):
         raise TypeError("thread content is built from a sequence of fetched messages")
-    resources = [_resource(message) for message in messages]
+    thread = tuple(messages)
+    resources = [_resource(message) for message in thread]
     if not resources:
         raise ValueError("a thread has at least one message")
-    accounts = {message.account for message in messages}
+    accounts = {message.account for message in thread}
     if len(accounts) != 1:
         raise ValueError("a thread's messages must all come from one mailbox")
     labels: set[str] = set()

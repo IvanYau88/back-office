@@ -33,8 +33,9 @@ This file is the project's committed home for project-intrinsic agent knowledge:
   See [Decisions](README.md#decisions).
 - Triage (`triage/`, `tools/gmail_tools.py`): read-only and records only.
   Mail enters `decide()` only as `Content` from `gmail/content.py`, built from a `FetchedMessage`; the account comes from the `GmailClient`, which only `connect()` builds, so never pass an account label next to a client.
-  `TriageSetup` takes exactly a `LocalSummarizer` (`summarizer.py`), which calls `adapter.py` `require_own_loopback_http` before every email, so an adapter with an injected or later-assigned transport is refused (`tests/test_triage_summarizer.py`).
-  Tests fake Ollama for it below the adapter, at `http.client`, with `tests/fakes.py` `fake_ollama_port`.
+  `TriageSetup` takes exactly a `LocalSummarizer` (`summarizer.py`) over exactly an `adapter.py` `LocalModel`, which validates its own construction and connects only to the `LoopbackAddress` it checked; never accept a model by what it looks like (`tests/test_triage_summarizer.py`).
+  Tests fake Ollama for it below the model, at `http.client`, with `tests/fakes.py` `fake_ollama_port`.
+  Only `gmail/storage.py` makes a `StoredToken` (`SecretsStore.record_sign_in` or a token file), so a label is never put on another account's sign-in.
   Mail text is never logged by triage code; `tests/test_triage_workflow.py` scans the code for write calls and checks this.
   Each proposal also writes one TERMINAL step record, because the admin page needs a request id in the task's log to record Allow or Deny.
   Category labels come from `LABELS` in `evals/cases.py`, so keep one list.

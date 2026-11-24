@@ -12,6 +12,7 @@ import pytest
 from back_office.config import GmailConfig
 from back_office.gmail.errors import (
     AccountLabelError,
+    AccountMismatchError,
     ClientFileError,
     InsecureStorageError,
     ScopeError,
@@ -29,18 +30,28 @@ from tests.gmail_fakes import (
     CLIENT_SECRET,
     EMAIL,
     REFRESH_TOKEN,
+    WORK_EMAIL,
+    WORK_REFRESH_TOKEN,
     token_path,
     write_client,
     write_token,
 )
 
-TOKEN = StoredToken(
-    ACCOUNT,
-    EMAIL,
-    Secret(REFRESH_TOKEN),
-    frozenset({GMAIL_READONLY_SCOPE}),
-    datetime(2026, 11, 20, tzinfo=UTC),
-)
+SCOPES = frozenset({GMAIL_READONLY_SCOPE})
+ISSUED = datetime(2026, 11, 20, tzinfo=UTC)
+
+
+def sign_in(store: SecretsStore, **changes: object) -> StoredToken:
+    """Record the captain's `personal` sign-in, with any field changed."""
+    fields: dict[str, object] = {
+        "account": ACCOUNT,
+        "email": EMAIL,
+        "refresh_token": Secret(REFRESH_TOKEN),
+        "scopes": SCOPES,
+        "issued_at": ISSUED,
+    }
+    fields.update(changes)
+    return store.record_sign_in(**fields)  # type: ignore[arg-type]
 
 
 def store_for(gmail: GmailConfig) -> SecretsStore:
@@ -131,26 +142,26 @@ def test_the_repo_gitignore_covers_the_shipped_secrets_dir() -> None:
         assert result.returncode == 0, name
 
 
-def test_save_token_writes_mode_0600_atomically(gmail: GmailConfig) -> None:
+def test_record_sign_in_writes_mode_0600_atomically(gmail: GmailConfig) -> None:
     store = store_for(gmail)
     store.check()
     old = os.umask(0o000)
     try:
-        store.save_token(TOKEN)
+        token = sign_in(store)
     finally:
         os.umask(old)
     assert stat.S_IMODE(token_path(gmail).stat().st_mode) == 0o600
-    assert store.load_token(ACCOUNT) == TOKEN
+    assert store.load_token(ACCOUNT) == token
     assert store.accounts() == [ACCOUNT]
     assert sorted(p.name for p in gmail.secrets_dir.iterdir()) == ["gmail-token-personal.json"]
 
 
-def test_save_token_replaces_and_leaves_no_temp_file_on_failure(
+def test_record_sign_in_replaces_and_leaves_no_temp_file_on_failure(
     gmail: GmailConfig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     store = store_for(gmail)
     store.check()
-    store.save_token(TOKEN)
+    sign_in(store)
     before = token_path(gmail).read_text()
 
     def boom(*args: object) -> None:
@@ -158,7 +169,7 @@ def test_save_token_replaces_and_leaves_no_temp_file_on_failure(
 
     monkeypatch.setattr(os, "replace", boom)
     with pytest.raises(StorageError, match="Could not save the sign-in"):
-        store.save_token(TOKEN)
+        sign_in(store)
     assert token_path(gmail).read_text() == before
     assert sorted(p.name for p in gmail.secrets_dir.iterdir()) == ["gmail-token-personal.json"]
 
@@ -231,15 +242,60 @@ def test_load_client_rejects_bad_files(gmail: GmailConfig, content: str, match: 
         store_for(gmail).load_client()
 
 
-def test_stored_token_requires_the_readonly_scope() -> None:
+def test_stored_token_requires_the_readonly_scope(gmail: GmailConfig) -> None:
+    store = store_for(gmail)
+    store.check()
     with pytest.raises(ScopeError):
-        replace(TOKEN, scopes=frozenset({"https://mail.google.com/"}))
+        sign_in(store, scopes=frozenset({"https://mail.google.com/"}))
     with pytest.raises(ValueError, match="timezone"):
-        replace(TOKEN, issued_at=datetime(2026, 11, 20))
+        sign_in(store, issued_at=datetime(2026, 11, 20))
     with pytest.raises(AccountLabelError):
-        replace(TOKEN, account="../x")
+        sign_in(store, account="../x")
     with pytest.raises(ValueError, match="email"):
-        replace(TOKEN, email=" ")
+        sign_in(store, email=" ")
+    assert store.accounts() == []  # nothing invalid was saved
+
+
+# ---- a label is paired with an address only as the captain signed it in ---------------------
+
+
+def test_a_stored_token_cannot_be_made_or_relabelled_outside_the_store(gmail: GmailConfig) -> None:
+    """Opus review gap A, its cause: a `StoredToken` was a public dataclass, so any caller could
+    pair a label with another account's sign-in, and `connect` bound whatever label it had."""
+    store = store_for(gmail)
+    store.check()
+    token = sign_in(store)
+    with pytest.raises(TypeError, match="_mint"):
+        StoredToken("work", EMAIL, Secret(REFRESH_TOKEN), SCOPES, ISSUED)  # type: ignore[call-arg]
+    for mint in (None, object(), "mint"):
+        with pytest.raises(TypeError, match="secrets store"):
+            StoredToken("work", EMAIL, Secret(REFRESH_TOKEN), SCOPES, ISSUED, _mint=mint)
+    with pytest.raises(TypeError, match="_mint"):
+        replace(token, account="work")  # type: ignore[call-arg]
+    with pytest.raises(AttributeError):
+        token.account = "work"  # type: ignore[misc]
+
+
+def test_an_address_signed_in_under_one_label_is_refused_under_another(gmail: GmailConfig) -> None:
+    store = store_for(gmail)
+    store.check()
+    sign_in(store, account="work", email=WORK_EMAIL, refresh_token=Secret(WORK_REFRESH_TOKEN))
+    before = sorted(p.read_text() for p in gmail.secrets_dir.iterdir())
+    with pytest.raises(AccountMismatchError, match="already signed in as account 'work'"):
+        sign_in(store, email=f" {WORK_EMAIL.upper()} ", refresh_token=Secret(WORK_REFRESH_TOKEN))
+    assert store.accounts() == ["work"]
+    assert sorted(p.read_text() for p in gmail.secrets_dir.iterdir()) == before
+
+
+def test_a_label_keeps_the_address_it_was_signed_in_as(gmail: GmailConfig) -> None:
+    store = store_for(gmail)
+    store.check()
+    first = sign_in(store)
+    with pytest.raises(AccountMismatchError, match=f"is {EMAIL}, not {WORK_EMAIL}"):
+        sign_in(store, email=WORK_EMAIL, refresh_token=Secret(WORK_REFRESH_TOKEN))
+    assert store.load_token(ACCOUNT) == first
+    renewed = sign_in(store, issued_at=datetime(2026, 11, 21, tzinfo=UTC))  # a renewal is fine
+    assert store.load_token(ACCOUNT) == renewed
 
 
 def test_accounts_lists_only_valid_token_files(gmail: GmailConfig) -> None:

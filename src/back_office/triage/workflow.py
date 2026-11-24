@@ -52,6 +52,7 @@ CATEGORIES: tuple[str, ...] = (*LABELS, OTHER)
 """The eval's category labels, read from `evals/cases.py`, plus "other"."""
 
 DEFAULT_MAX_MESSAGES = 25
+SUMMARIZER_NOT_LOCAL = "summarizer_not_local"  # a forced setup's summarizer was refused
 FALLBACK_WORDS = 40
 
 QUESTION = (
@@ -112,7 +113,7 @@ class TriageReport:
     account: str
     outcomes: tuple[MessageOutcome, ...]
     more_unread: bool = False  # unread mail beyond `max_messages` was not looked at
-    error: str | None = None  # the class name that ended a FAILED run
+    error: str | None = None  # the class name or fixed code that ended a FAILED run
 
     @property
     def proposals(self) -> tuple[MessageOutcome, ...]:
@@ -214,6 +215,11 @@ def _classify(run: _Run) -> State:
 
 
 def _summarize(run: _Run) -> State:
+    if type(run.setup.summarizer) is not LocalSummarizer:
+        # `TriageSetup` checked this, but a frozen dataclass can still be forced. Mail text goes
+        # to no summarizer but the local one, so the run stops before any is given to it.
+        run.error = SUMMARIZER_NOT_LOCAL
+        return State.FAILED
     for item in run.items:
         if item.action is None:
             continue
