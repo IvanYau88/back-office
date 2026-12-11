@@ -3,21 +3,21 @@ from typing import Any
 
 import pytest
 
-from back_office.adapter import (
+from hugo.adapter import (
     AdapterError,
     AdapterTimeoutError,
     ContextOverflowError,
     MalformedResponseError,
 )
-from back_office.evals.cases import Suite, SuiteCases, parse_suite
-from back_office.evals.suites import (
+from hugo.evals.cases import Suite, SuiteCases, parse_suite
+from hugo.evals.suites import (
     ErrorKind,
     Outcome,
     case_hash,
     prepare,
     run_attempt,
 )
-from back_office.subagent import unfence
+from hugo.subagent import unfence
 from tests.fakes import ScriptedAdapter, reply
 
 TOOL_SUITE = parse_suite(

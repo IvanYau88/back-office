@@ -6,12 +6,12 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from back_office.adapter import LocalModel
-from back_office.logs import JsonlLogger, LogRecord, MemoryLogger
-from back_office.summarizer import LocalSummarizer
-from back_office.tasks import TaskStore
-from back_office.triage.summary import RawSummary
-from back_office.triage.workflow import TriageSetup
+from hugo.adapter import LocalModel
+from hugo.logs import JsonlLogger, LogRecord, MemoryLogger
+from hugo.summarizer import LocalSummarizer
+from hugo.tasks import TaskStore
+from hugo.triage.summary import RawSummary
+from hugo.triage.workflow import TriageSetup
 from tests.admin_world import World as AdminWorld
 from tests.admin_world import make_world
 from tests.decide_fakes import UNSCRIPTED_CALLS

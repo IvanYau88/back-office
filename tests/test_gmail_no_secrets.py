@@ -14,15 +14,15 @@ from pathlib import Path
 
 import pytest
 
-from back_office.config import GmailConfig
-from back_office.gmail import commands
-from back_office.gmail.commands import Env
-from back_office.gmail.errors import GmailAuthError
-from back_office.gmail.http import GoogleHttp, https_transport
-from back_office.gmail.oauth import Pkce, exchange_code, refresh_access_token
-from back_office.gmail.secret import Secret
-from back_office.gmail.storage import ClientInfo
-from back_office.logs import JsonlLogger
+from hugo.config import GmailConfig
+from hugo.gmail import commands
+from hugo.gmail.commands import Env
+from hugo.gmail.errors import GmailAuthError
+from hugo.gmail.http import GoogleHttp, https_transport
+from hugo.gmail.oauth import Pkce, exchange_code, refresh_access_token
+from hugo.gmail.secret import Secret
+from hugo.gmail.storage import ClientInfo
+from hugo.logs import JsonlLogger
 from tests.fakes import make_gmail_config
 from tests.gmail_fakes import (
     ACCESS_TOKEN,

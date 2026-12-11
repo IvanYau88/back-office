@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from back_office.admin.decisions import (
+from hugo.admin.decisions import (
     AlreadyDecidedError,
     Choice,
     Decision,
@@ -62,7 +62,7 @@ def test_the_file_is_only_ever_opened_for_appending(
         flags_seen.append(flags)
         return real_open(path, flags, mode)
 
-    monkeypatch.setattr("back_office.admin.decisions.os.open", spy)
+    monkeypatch.setattr("hugo.admin.decisions.os.open", spy)
     store = DecisionStore(tmp_path / "decisions.jsonl")
     store.record("a", "a", Choice.APPROVE)
     store.record("b", "b", Choice.REJECT)

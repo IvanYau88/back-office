@@ -3,7 +3,7 @@ from typing import Any
 
 import pytest
 
-from back_office.adapter import (
+from hugo.adapter import (
     AdapterError,
     AdapterTimeoutError,
     ContextOverflowError,

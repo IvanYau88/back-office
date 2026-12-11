@@ -19,11 +19,11 @@ from typing import Any
 
 import pytest
 
-import back_office
-from back_office.adapter import LocalModel, ModelNotLocalError, OllamaAdapter
-from back_office.config import CloudConfig, DecisionConfig
-from back_office.decide.backends import DecisionRequest, RawAnswer
-from back_office.decide.core import (
+import hugo
+from hugo.adapter import LocalModel, ModelNotLocalError, OllamaAdapter
+from hugo.config import CloudConfig, DecisionConfig
+from hugo.decide.backends import DecisionRequest, RawAnswer
+from hugo.decide.core import (
     BackendSlot,
     CloudSlotError,
     Decided,
@@ -31,10 +31,10 @@ from back_office.decide.core import (
     NeedsCaptain,
     decide,
 )
-from back_office.decide.local import DeciderNotLocalError, LocalDecider
-from back_office.decide.switch import CloudAnswered, SendReason
-from back_office.logs import MemoryLogger
-from back_office.triage.workflow import (
+from hugo.decide.local import DeciderNotLocalError, LocalDecider
+from hugo.decide.switch import CloudAnswered, SendReason
+from hugo.logs import MemoryLogger
+from hugo.triage.workflow import (
     CLOUD_SLOT_NOT_A_GATE,
     DECIDER_NOT_LOCAL,
     State,
@@ -44,7 +44,7 @@ from tests.decide_fakes import OPTIONS, SCOPE, FakeBackend, World, answer, entry
 from tests.fakes import MODEL, ScriptedAdapter, chat_reply, fake_ollama_config
 from tests.triage_fakes import LANDLORD_BODY, TriageWorld
 
-SRC = Path(back_office.__file__).parent
+SRC = Path(hugo.__file__).parent
 SLOTS = ["local", "escalation"]
 LANDLORD_CANARY = "Please reply by Thursday 12 March"
 assert LANDLORD_CANARY in LANDLORD_BODY
@@ -455,5 +455,5 @@ def test_the_local_decider_reaches_a_model_only_through_the_adapter() -> None:
         if isinstance(node, ast.ImportFrom):
             imported.add(str(node.module))
     assert {name.split(".")[0] for name in imported} & NETWORK_MODULES == set()
-    assert not any(name.startswith("back_office.gmail") for name in imported)
-    assert "back_office.adapter" in imported
+    assert not any(name.startswith("hugo.gmail") for name in imported)
+    assert "hugo.adapter" in imported

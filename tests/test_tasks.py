@@ -3,8 +3,8 @@ from pathlib import Path
 
 import pytest
 
-from back_office.brief import Brief
-from back_office.tasks import (
+from hugo.brief import Brief
+from hugo.tasks import (
     MAX_SUMMARY_WORDS,
     MAX_TITLE_CHARS,
     BriefAuthor,
@@ -39,7 +39,7 @@ def test_task_ids_are_unique() -> None:
 
 def test_store_never_reuses_a_taken_id(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     ids = iter(["same", "same", "other"])
-    monkeypatch.setattr("back_office.tasks.new_task_id", lambda: next(ids))
+    monkeypatch.setattr("hugo.tasks.new_task_id", lambda: next(ids))
     store = TaskStore(tmp_path)
     assert store.create("m").id == "same"
     assert store.create("m").id == "other"

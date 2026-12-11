@@ -4,21 +4,21 @@ from typing import Any
 
 import pytest
 
-from back_office.brief import Brief
-from back_office.config import AppConfig
-from back_office.gmail.client import GmailClient
-from back_office.gmail.errors import TokenMissingError
-from back_office.logs import MemoryLogger
-from back_office.runner import build_registry
-from back_office.subagent import Evidence, State, Subagent, data_content
-from back_office.tools.gmail_tools import (
+from hugo.brief import Brief
+from hugo.config import AppConfig
+from hugo.gmail.client import GmailClient
+from hugo.gmail.errors import TokenMissingError
+from hugo.logs import MemoryLogger
+from hugo.runner import build_registry
+from hugo.subagent import Evidence, State, Subagent, data_content
+from hugo.tools.gmail_tools import (
     LIST_NAME,
     MAX_MESSAGE_CHARS,
     READ_NAME,
     make_gmail_list_unread,
     make_gmail_read_message,
 )
-from back_office.tools.registry import ToolError, ToolRegistry
+from hugo.tools.registry import ToolError, ToolRegistry
 from tests.fakes import DEFAULT_LIMITS, ScriptedAdapter, final_answer, reply
 from tests.gmail_fakes import (
     WORK_EMAIL,

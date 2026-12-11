@@ -4,10 +4,10 @@ from typing import Any
 
 import pytest
 
-from back_office.cli import EXIT_OK, EXIT_USAGE, main
-from back_office.evals.report import pick_failures, render
-from back_office.evals.results import AttemptRecord, ModelRecord, Record, ResultsWriter
-from back_office.evals.suites import ErrorKind, Outcome
+from hugo.cli import EXIT_OK, EXIT_USAGE, main
+from hugo.evals.report import pick_failures, render
+from hugo.evals.results import AttemptRecord, ModelRecord, Record, ResultsWriter
+from hugo.evals.suites import ErrorKind, Outcome
 
 SETTINGS = {"num_ctx": 8192, "temperature": 0.6, "think": True}
 

@@ -3,12 +3,12 @@
 import json
 from pathlib import Path
 
-from back_office.brief import Brief
-from back_office.config import AppConfig, Limits
-from back_office.logs import MemoryLogger, StepStatus, StepType
-from back_office.runner import build_registry
-from back_office.subagent import Subagent
-from back_office.tools.registry import Tool, ToolOutput
+from hugo.brief import Brief
+from hugo.config import AppConfig, Limits
+from hugo.logs import MemoryLogger, StepStatus, StepType
+from hugo.runner import build_registry
+from hugo.subagent import Subagent
+from hugo.tools.registry import Tool, ToolOutput
 from tests.fakes import ScriptedAdapter, final_answer, reply
 
 INJECTION = """Quarterly notes: revenue is flat.

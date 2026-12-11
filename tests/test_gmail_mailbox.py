@@ -15,14 +15,14 @@ from typing import Any
 
 import pytest
 
-from back_office.gmail.client import FetchedMessage, GmailClient, connect
-from back_office.gmail.content import message_content, message_headers, thread_content
-from back_office.gmail.errors import AccountMismatchError, GmailAuthError
-from back_office.gmail.http import GoogleHttp
-from back_office.gmail.oauth import AccessToken
-from back_office.gmail.policy import GMAIL_READONLY_SCOPE
-from back_office.gmail.secret import Secret
-from back_office.gmail.storage import ClientInfo
+from hugo.gmail.client import FetchedMessage, GmailClient, connect
+from hugo.gmail.content import message_content, message_headers, thread_content
+from hugo.gmail.errors import AccountMismatchError, GmailAuthError
+from hugo.gmail.http import GoogleHttp
+from hugo.gmail.oauth import AccessToken
+from hugo.gmail.policy import GMAIL_READONLY_SCOPE
+from hugo.gmail.secret import Secret
+from hugo.gmail.storage import ClientInfo
 from tests.decide_fakes import mail_source
 from tests.gmail_fakes import (
     CLIENT_ID,

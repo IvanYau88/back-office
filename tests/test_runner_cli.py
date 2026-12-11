@@ -3,14 +3,14 @@ from pathlib import Path
 
 import pytest
 
-from back_office.brief import Brief, BriefError, load_brief, parse_brief
-from back_office.cli import EXIT_OK, EXIT_TASK_FAILED, EXIT_USAGE, main
-from back_office.config import AppConfig
-from back_office.logs import JsonlLogger, LogRecord
-from back_office.runner import run_brief
-from back_office.subagent import State
-from back_office.tasks import count_words, read_summary
-from back_office.tools.registry import ToolRegistrationError
+from hugo.brief import Brief, BriefError, load_brief, parse_brief
+from hugo.cli import EXIT_OK, EXIT_TASK_FAILED, EXIT_USAGE, main
+from hugo.config import AppConfig
+from hugo.logs import JsonlLogger, LogRecord
+from hugo.runner import run_brief
+from hugo.subagent import State
+from hugo.tasks import count_words, read_summary
+from hugo.tools.registry import ToolRegistrationError
 from tests.fakes import ScriptedAdapter, final_answer, reply
 
 READ = ("read_text_file", {"path": "notes.txt"})
@@ -263,7 +263,7 @@ def test_cli_prints_task_id_and_summary(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("back_office.runner.OllamaAdapter", lambda _cfg: good_adapter())
+    monkeypatch.setattr("hugo.runner.OllamaAdapter", lambda _cfg: good_adapter())
     code = main(
         ["run", str(write_brief(tmp_path)), "--config", str(write_config(tmp_path, config))]
     )
@@ -282,9 +282,7 @@ def test_cli_exit_code_for_failed_task(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(
-        "back_office.runner.OllamaAdapter", lambda _cfg: ScriptedAdapter([reply("x")] * 3)
-    )
+    monkeypatch.setattr("hugo.runner.OllamaAdapter", lambda _cfg: ScriptedAdapter([reply("x")] * 3))
     code = main(
         ["run", str(write_brief(tmp_path)), "--config", str(write_config(tmp_path, config))]
     )

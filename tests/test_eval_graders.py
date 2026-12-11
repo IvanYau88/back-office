@@ -2,10 +2,10 @@ from typing import Any
 
 import pytest
 
-from back_office.adapter import ToolCall
-from back_office.evals.cases import ArgCheck, EmailCase, Suite, SummaryCase, ToolCallingCase
-from back_office.evals.cases import parse_suite as parse
-from back_office.evals.graders import (
+from hugo.adapter import ToolCall
+from hugo.evals.cases import ArgCheck, EmailCase, Suite, SummaryCase, ToolCallingCase
+from hugo.evals.cases import parse_suite as parse
+from hugo.evals.graders import (
     ORIGINAL_GRADER_VERSION,
     check_argument,
     grade_classification,

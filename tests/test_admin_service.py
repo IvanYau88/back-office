@@ -5,17 +5,17 @@ from pathlib import Path
 
 import pytest
 
-from back_office.admin.decisions import Choice
-from back_office.admin.server import dumps_json
-from back_office.admin.service import (
+from hugo.admin.decisions import Choice
+from hugo.admin.server import dumps_json
+from hugo.admin.service import (
     CARDS_PER_COLUMN,
     COLUMNS,
     LOG_ROWS,
     DecisionRefusedError,
     NotFoundError,
 )
-from back_office.logs import StepType
-from back_office.tasks import TaskStatus
+from hugo.logs import StepType
+from hugo.tasks import TaskStatus
 from tests.admin_world import World, make_world
 
 

@@ -4,11 +4,11 @@ import pickle
 
 import pytest
 
-from back_office.gmail.client import GmailClient, read_profile
-from back_office.gmail.errors import NetworkPolicyError, ScopeError
-from back_office.gmail.http import GoogleHttp
-from back_office.gmail.oauth import AccessToken
-from back_office.gmail.policy import (
+from hugo.gmail.client import GmailClient, read_profile
+from hugo.gmail.errors import NetworkPolicyError, ScopeError
+from hugo.gmail.http import GoogleHttp
+from hugo.gmail.oauth import AccessToken
+from hugo.gmail.policy import (
     ALLOWED_HOSTS,
     AUTH_URL,
     GMAIL_READONLY_SCOPE,
@@ -21,7 +21,7 @@ from back_office.gmail.policy import (
     message_url,
     require_readonly_scope,
 )
-from back_office.gmail.secret import REDACTED, Secret
+from hugo.gmail.secret import REDACTED, Secret
 from tests.gmail_fakes import FakeGoogle
 
 

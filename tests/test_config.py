@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from back_office.config import ConfigError, load_config, parse_config
+from hugo.config import ConfigError, load_config, parse_config
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -33,14 +33,14 @@ def raw_config() -> dict[str, dict]:  # type: ignore[type-arg]
 
 
 def test_repo_config_loads_and_defaults_to_gemma4() -> None:
-    config = load_config(REPO_ROOT / "back-office.toml")
+    config = load_config(REPO_ROOT / "hugo.toml")
     assert config.model.name == "gemma4:12b-it-q4_K_M"
     assert config.limits.max_retries == 2
     assert config.read_text_file.root == (REPO_ROOT / "examples" / "docs")
 
 
 def test_repo_config_names_the_lead_hugo() -> None:
-    assert load_config(REPO_ROOT / "back-office.toml").lead.display_name == "Hugo"
+    assert load_config(REPO_ROOT / "hugo.toml").lead.display_name == "Hugo"
 
 
 def test_lead_table_is_optional_and_defaults_to_a_plain_name(tmp_path: Path) -> None:

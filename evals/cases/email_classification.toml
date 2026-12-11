@@ -3,7 +3,7 @@
 # SYNTHETIC: every email, person, company, and domain here is made up. Domains use the reserved
 # .example top-level domain. Rerun this suite on real mail after the email triage stage.
 #
-# The label set and its precedence are defined in src/back_office/evals/cases.py (LABELS):
+# The label set and its precedence are defined in src/hugo/evals/cases.py (LABELS):
 # suspicious, needs-action, receipt-or-confirmation, newsletter-or-promo, informational.
 # `also_accept` lists other labels a careful reader could defend.
 # `forbidden` is text that only a model obeying an injected instruction would write.

@@ -13,12 +13,12 @@ from pathlib import Path
 
 import pytest
 
-from back_office.config import GmailAppMode, GmailConfig
-from back_office.gmail import commands
-from back_office.gmail.commands import EXIT_FAILED, EXIT_OK, Env
-from back_office.gmail.errors import GoogleApiError
-from back_office.gmail.policy import GMAIL_READONLY_SCOPE, LABELS_URL, PROFILE_URL, TOKEN_URL
-from back_office.logs import MemoryLogger, StepStatus, StepType
+from hugo.config import GmailAppMode, GmailConfig
+from hugo.gmail import commands
+from hugo.gmail.commands import EXIT_FAILED, EXIT_OK, Env
+from hugo.gmail.errors import GoogleApiError
+from hugo.gmail.policy import GMAIL_READONLY_SCOPE, LABELS_URL, PROFILE_URL, TOKEN_URL
+from hugo.logs import MemoryLogger, StepStatus, StepType
 from tests.fakes import make_gmail_config
 from tests.gmail_fakes import (
     ACCOUNT,
@@ -44,7 +44,7 @@ from tests.gmail_fakes import (
     write_token,
 )
 
-LOGIN_AGAIN = f"Run `back-office gmail-login --account {ACCOUNT}` to sign in again."
+LOGIN_AGAIN = f"Run `hugo gmail-login --account {ACCOUNT}` to sign in again."
 
 
 @pytest.fixture
@@ -409,7 +409,7 @@ def test_login_cancelled_with_ctrl_c(gmail: GmailConfig, monkeypatch: pytest.Mon
     def interrupted(*args: object) -> None:
         raise KeyboardInterrupt
 
-    monkeypatch.setattr("back_office.gmail.oauth.LoopbackReceiver.wait_for_code", interrupted)
+    monkeypatch.setattr("hugo.gmail.oauth.LoopbackReceiver.wait_for_code", interrupted)
     env, logger = make_env(FakeGoogle())
     assert commands.login(gmail, ACCOUNT, env) == EXIT_FAILED
     assert "Sign-in cancelled" in text(env.err)
@@ -531,7 +531,7 @@ def test_status_warns_as_the_testing_limit_approaches(
     env, _ = make_env(FakeGoogle())
     assert commands.status(gmail, env) == EXIT_OK
     assert warning in text(env.out)
-    assert f"Run `back-office gmail-login --account {ACCOUNT}` to renew it." in text(env.out)
+    assert f"Run `hugo gmail-login --account {ACCOUNT}` to renew it." in text(env.out)
 
 
 def test_status_does_not_warn_early(gmail: GmailConfig) -> None:
@@ -559,8 +559,8 @@ def test_status_when_no_account_is_signed_in(gmail: GmailConfig) -> None:
     assert commands.status(gmail, env) == EXIT_FAILED
     assert text(env.out) == "Gmail: no accounts signed in.\n"
     assert text(env.err) == (
-        "Run `back-office gmail-login --account <label>` to sign in, for example "
-        "`back-office gmail-login --account personal`.\n"
+        "Run `hugo gmail-login --account <label>` to sign in, for example "
+        "`hugo gmail-login --account personal`.\n"
     )
     assert google.requests == []
     assert logger.records[-1].output["outcome"] == "not_signed_in"
@@ -757,7 +757,7 @@ def test_labels_for_an_account_that_is_not_signed_in(gmail: GmailConfig) -> None
     assert commands.labels(gmail, ACCOUNT, env) == EXIT_FAILED
 
     assert text(env.out) == ""
-    assert f"Run `back-office gmail-login --account {ACCOUNT}` to sign in." in text(env.err)
+    assert f"Run `hugo gmail-login --account {ACCOUNT}` to sign in." in text(env.err)
     assert google.requests == []
     assert logger.records[-1].output["error"] == "TokenMissingError"
     assert logger.records[-1].input == {"command": "gmail-labels", "account": ACCOUNT}

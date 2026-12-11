@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 
-from back_office.evals.cases import (
+from hugo.evals.cases import (
     LABELS,
     CaseError,
     EmailCase,

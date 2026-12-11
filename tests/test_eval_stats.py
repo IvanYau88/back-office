@@ -1,6 +1,6 @@
 import pytest
 
-from back_office.evals.stats import (
+from hugo.evals.stats import (
     paired_bootstrap,
     pass_hat_k,
     percentile,

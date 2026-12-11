@@ -3,9 +3,9 @@ from pathlib import Path
 
 import pytest
 
-from back_office.config import ConfigError, ReadTextFileConfig
-from back_office.tools.read_text_file import make_read_text_file
-from back_office.tools.registry import Tool, ToolError
+from hugo.config import ConfigError, ReadTextFileConfig
+from hugo.tools.read_text_file import make_read_text_file
+from hugo.tools.registry import Tool, ToolError
 
 
 @pytest.fixture

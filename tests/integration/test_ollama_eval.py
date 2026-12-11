@@ -2,7 +2,7 @@
 
 Skipped automatically when Ollama is unreachable or the configured model is not installed.
 Run it alone with:  uv run pytest -m integration -s
-It loads the model from back-office.toml, so do not run it during a full eval run.
+It loads the model from hugo.toml, so do not run it during a full eval run.
 """
 
 import json
@@ -12,11 +12,11 @@ from pathlib import Path
 
 import pytest
 
-from back_office.config import load_config
-from back_office.evals.cases import SuiteCases, load_all
-from back_office.evals.results import AttemptRecord, ModelRecord, read_results
-from back_office.evals.runner import run_eval
-from back_office.evals.suites import ErrorKind
+from hugo.config import load_config
+from hugo.evals.cases import SuiteCases, load_all
+from hugo.evals.results import AttemptRecord, ModelRecord, read_results
+from hugo.evals.runner import run_eval
+from hugo.evals.suites import ErrorKind
 
 pytestmark = pytest.mark.integration
 
@@ -33,7 +33,7 @@ def installed_models(base_url: str) -> list[str] | None:
 
 
 def test_one_case_per_suite_runs_end_to_end(tmp_path: Path) -> None:
-    config = load_config(REPO_ROOT / "back-office.toml")
+    config = load_config(REPO_ROOT / "hugo.toml")
     models = installed_models(config.model.base_url)
     if models is None:
         pytest.skip(f"Ollama is not reachable at {config.model.base_url}")

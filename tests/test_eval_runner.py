@@ -5,11 +5,11 @@ from typing import Any
 
 import pytest
 
-from back_office.adapter import AdapterError, ChatResult, LoadedModel, Message
-from back_office.config import ConfigError, ModelConfig
-from back_office.evals.cases import Suite, SuiteCases, parse_suite
-from back_office.evals.graders import GRADER_VERSION
-from back_office.evals.results import (
+from hugo.adapter import AdapterError, ChatResult, LoadedModel, Message
+from hugo.config import ConfigError, ModelConfig
+from hugo.evals.cases import Suite, SuiteCases, parse_suite
+from hugo.evals.graders import GRADER_VERSION
+from hugo.evals.results import (
     AttemptRecord,
     ModelRecord,
     ResultsError,
@@ -18,8 +18,8 @@ from back_office.evals.results import (
     read_results,
     to_json,
 )
-from back_office.evals.runner import RunAbortedError, load_candidates, run_eval
-from back_office.evals.suites import ErrorKind, Outcome
+from hugo.evals.runner import RunAbortedError, load_candidates, run_eval
+from hugo.evals.suites import ErrorKind, Outcome
 from tests.fakes import FakeHost, make_config, reply
 
 REPO_ROOT = Path(__file__).resolve().parent.parent

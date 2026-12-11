@@ -2,7 +2,7 @@ from typing import Any
 
 import pytest
 
-from back_office.tools.registry import (
+from hugo.tools.registry import (
     Tool,
     ToolOutput,
     ToolRegistrationError,

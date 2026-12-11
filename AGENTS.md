@@ -42,7 +42,7 @@ This file is the project's committed home for project-intrinsic agent knowledge:
   Mail text is never logged by triage code; `tests/test_triage_workflow.py` scans the code for write calls and checks this.
   Each proposal also writes one TERMINAL step record, because the admin page needs a request id in the task's log to record Allow or Deny.
   Category labels come from `LABELS` in `evals/cases.py`, so keep one list.
-- Model evals live in `src/back_office/evals/`, with cases in `evals/cases/` and committed reports and results in `docs/evals/`; README "Model evals" covers running and reading them.
+- Model evals live in `src/hugo/evals/`, with cases in `evals/cases/` and committed reports and results in `docs/evals/`; README "Model evals" covers running and reading them.
   The done check's one-code-fence rule is `unfence` in `subagent.py`, and the eval harness reuses it, so keep one copy.
   The report's fence counts come from `check_fence` next to it, which calls the same parser.
   The real loop retries an Ollama tool-call parse error (`MalformedResponseError`) within `max_retries`, like the eval does.

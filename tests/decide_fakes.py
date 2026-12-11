@@ -6,14 +6,14 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from back_office.adapter import LocalModel
-from back_office.decide.backends import BackendRateLimited, DecisionRequest, RawAnswer
-from back_office.decide.core import DecisionSetup, LogScope
-from back_office.decide.local import LocalDecider
-from back_office.decide.source import Content, MailSource, Source
-from back_office.decide.switch import CloudGate, CloudPermit, SourcePolicy, redeem_permit
-from back_office.gmail.content import message_content
-from back_office.logs import MemoryLogger
+from hugo.adapter import LocalModel
+from hugo.decide.backends import BackendRateLimited, DecisionRequest, RawAnswer
+from hugo.decide.core import DecisionSetup, LogScope
+from hugo.decide.local import LocalDecider
+from hugo.decide.source import Content, MailSource, Source
+from hugo.decide.switch import CloudGate, CloudPermit, SourcePolicy, redeem_permit
+from hugo.gmail.content import message_content
+from hugo.logs import MemoryLogger
 from tests.fakes import chat_reply, fake_ollama_config
 from tests.gmail_fakes import address_of, fetched
 

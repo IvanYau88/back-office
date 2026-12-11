@@ -16,15 +16,15 @@ from typing import Any
 
 import pytest
 
-from back_office.config import GmailConfig
-from back_office.gmail import commands
-from back_office.gmail.client import connect
-from back_office.gmail.commands import EXIT_OK, Env
-from back_office.gmail.http import GoogleHttp, https_transport
-from back_office.gmail.policy import ALLOWED_HOSTS
-from back_office.gmail.secret import Secret
-from back_office.gmail.storage import ClientInfo
-from back_office.logs import MemoryLogger
+from hugo.config import GmailConfig
+from hugo.gmail import commands
+from hugo.gmail.client import connect
+from hugo.gmail.commands import EXIT_OK, Env
+from hugo.gmail.http import GoogleHttp, https_transport
+from hugo.gmail.policy import ALLOWED_HOSTS
+from hugo.gmail.secret import Secret
+from hugo.gmail.storage import ClientInfo
+from hugo.logs import MemoryLogger
 from tests.fakes import make_gmail_config
 from tests.gmail_fakes import (
     ACCOUNT,

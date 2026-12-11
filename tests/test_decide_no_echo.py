@@ -14,12 +14,12 @@ from typing import Any
 
 import pytest
 
-from back_office.decide.backends import BackendError, RawAnswer
-from back_office.decide.core import DecisionSetup, NeedsCaptain, decide
-from back_office.decide.source import Content
-from back_office.decide.switch import CloudAnswered, SendReason
-from back_office.logs import JsonlLogger, LogRecord, StepStatus, StepType, now_iso
-from back_office.triage.summary import RawSummary, check_summary
+from hugo.decide.backends import BackendError, RawAnswer
+from hugo.decide.core import DecisionSetup, NeedsCaptain, decide
+from hugo.decide.source import Content
+from hugo.decide.switch import CloudAnswered, SendReason
+from hugo.logs import JsonlLogger, LogRecord, StepStatus, StepType, now_iso
+from hugo.triage.summary import RawSummary, check_summary
 from tests.decide_fakes import OPTIONS, SCOPE, Abort, World, answer, entry, local, mail
 
 CANARY = "ECHO-CANARY"

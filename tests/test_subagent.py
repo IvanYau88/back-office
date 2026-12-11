@@ -4,11 +4,11 @@ from typing import Any
 
 import pytest
 
-from back_office.adapter import AdapterError, ContextOverflowError, MalformedResponseError
-from back_office.brief import Brief
-from back_office.config import Limits
-from back_office.logs import MemoryLogger, StepStatus, StepType
-from back_office.subagent import (
+from hugo.adapter import AdapterError, ContextOverflowError, MalformedResponseError
+from hugo.brief import Brief
+from hugo.config import Limits
+from hugo.logs import MemoryLogger, StepStatus, StepType
+from hugo.subagent import (
     FailureReason,
     FenceUse,
     State,
@@ -16,7 +16,7 @@ from back_office.subagent import (
     SubagentResult,
     check_fence,
 )
-from back_office.tools.registry import Tool, ToolOutput, ToolRegistry
+from hugo.tools.registry import Tool, ToolOutput, ToolRegistry
 from tests.fakes import DEFAULT_LIMITS, ScriptedAdapter, final_answer, reply
 
 READ = ("read_text_file", {"path": "notes.txt"})

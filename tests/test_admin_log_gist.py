@@ -4,9 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from back_office.admin.logindex import LogIndex, gist
-from back_office.decide.core import decide
-from back_office.logs import JsonlLogger, LogRecord, StepStatus, StepType, now_iso
+from hugo.admin.logindex import LogIndex, gist
+from hugo.decide.core import decide
+from hugo.logs import JsonlLogger, LogRecord, StepStatus, StepType, now_iso
 from tests.decide_fakes import OPTIONS, SCOPE, Abort, World, answer, local
 
 CANARY = "GIST-CANARY"

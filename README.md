@@ -1,6 +1,6 @@
-# back-office
+# Hugo
 
-Personal back-office agent system running on local open-weight models.
+Hugo is a personal life-admin agent running on local open-weight models.
 It is built in stages, with a stop for review after each stage.
 
 ## Stage 1: one worker loop, one read-only tool, structured logs
@@ -35,7 +35,7 @@ CALL_MODEL --tool calls--> VALIDATE_CALLS --> RUN_TOOLS --> CALL_MODEL
 any state --limit hit or retries exhausted--> FAILED
 ```
 
-Loop controls, all set in `back-office.toml`:
+Loop controls, all set in `hugo.toml`:
 
 - `max_steps`: the number of model calls allowed.
 - `token_budget`: total prompt and completion tokens.
@@ -82,7 +82,7 @@ Pull the default model:
 ollama pull gemma4:12b-it-q4_K_M
 ```
 
-The model, base URL, context size, and timeouts live in `back-office.toml`.
+The model, base URL, context size, and timeouts live in `hugo.toml`.
 Swapping a model is a change to the `[model]` section only.
 Copy `.env.example` to `.env` when a later stage needs secrets.
 Nothing in stage 1 reads `.env` yet.
@@ -90,7 +90,7 @@ Nothing in stage 1 reads `.env` yet.
 ## Run the one-subagent demo
 
 ```
-uv run back-office run examples/brief.toml
+uv run hugo run examples/brief.toml
 ```
 
 This prints the task id, the status, the summary, and the path of `result.md`.
@@ -99,7 +99,7 @@ The exit code is 0 when the task is done, 1 when it failed, and 2 for a bad conf
 A second brief reads a file that contains injected instructions, to show that they are treated as data:
 
 ```
-uv run back-office run examples/brief-injection.toml
+uv run hugo run examples/brief-injection.toml
 ```
 
 A brief is a TOML file:
@@ -121,19 +121,19 @@ Each task gets a unique id and its own folder:
 - `state/<id>/meta.json` holds the task title, status, model, timestamps, and the `request_id` of the request the task belongs to.
   Every request gets its own request id, separate from the task id, and one request can own several subagent tasks that share it.
   New tasks use a shortened, single-line version of the brief's goal as the title.
-  It also keeps the whole brief, who wrote it (`captain` for `back-office run`, `lead` later), and each tool the brief allowed with its read-only flag, all written when the task is created.
+  It also keeps the whole brief, who wrote it (`captain` for `hugo run`, `lead` later), and each tool the brief allowed with its read-only flag, all written when the task is created.
 - `state/<id>/result.md` starts with the summary, then details, then evidence.
 - `logs/steps.jsonl` has one JSON object per step.
-  See [`LogRecord`](src/back_office/logs.py) for the record format.
+  See [`LogRecord`](src/hugo/logs.py) for the record format.
 
 `data/` is for persistent memory between sessions: `backlog.md`, `learnings.md`, and `HANDOFF.md`.
 `state/`, `data/`, `logs/`, `secrets/`, and `.env` are all gitignored.
 
 ## Gmail sign-in (read-only)
 
-back-office signs in to one or more Gmail accounts with exactly one scope: `https://www.googleapis.com/auth/gmail.readonly`.
+Hugo signs in to one or more Gmail accounts with exactly one scope: `https://www.googleapis.com/auth/gmail.readonly`.
 That scope can read mail and settings, and it cannot send, delete, move, or edit anything.
-The code refuses to store or use a token with any other scope, and the Gmail client can only be built with this one (`src/back_office/gmail/policy.py`).
+The code refuses to store or use a token with any other scope, and the Gmail client can only be built with this one (`src/hugo/gmail/policy.py`).
 This stage only sets up the sign-in: nothing reads or lists messages yet.
 
 Each mailbox gets a short label you pick, such as `personal` or `work`.
@@ -154,7 +154,7 @@ If 7 days is too short, these are the options as Google documents them:
 
 1. Stay in Testing and sign in again each week.
    Nothing to review or submit, and only the addresses you list as test users can sign in.
-   `back-office gmail-status` shows each account's age and warns 2 days before it expires.
+   `hugo gmail-status` shows each account's age and warns 2 days before it expires.
 2. Publish the app ("In production") without verification.
    Google says a project In production is "available to any user with a Google Account", and the 7 day expiry is a rule for test users in Testing ([Manage App Audience](https://support.google.com/cloud/answer/15549945)).
    Because `gmail.readonly` is a restricted scope and the app is unverified, Google shows an unverified app screen at sign-in, and an unverified app has a cap of 100 users over the life of the project ([Unverified apps](https://support.google.com/cloud/answer/7454865)).
@@ -178,15 +178,15 @@ Sign in to the Google Cloud console with the Google account that should own the 
 
 1. Create a project.
    1. Open [Create a Project](https://console.cloud.google.com/projectcreate).
-   2. In **Project Name**, enter `back-office`.
+   2. In **Project Name**, enter `hugo`.
    3. Leave **Location** as it is and click **Create**.
    4. Make sure the new project is selected in the project picker at the top of the console.
 2. Enable the Gmail API.
    1. Open [Enable the Gmail API](https://console.cloud.google.com/apis/enableflow;apiid=gmail.googleapis.com).
-   2. Check that the `back-office` project is selected, then follow the prompts to enable the API.
+   2. Check that the `hugo` project is selected, then follow the prompts to enable the API.
 3. Configure the consent screen.
    1. Go to **Menu > Google Auth platform > Branding** ([direct link](https://console.cloud.google.com/auth/branding)) and click **Get Started**.
-   2. Under **App Information**, enter `back-office` as the **App name**, choose your address as the **User support email**, and click **Next**.
+   2. Under **App Information**, enter `hugo` as the **App name**, choose your address as the **User support email**, and click **Next**.
    3. Under **Audience**, select **External** and click **Next**.
       Internal is only for Google Workspace organizations.
    4. Under **Contact Information**, enter your address and click **Next**.
@@ -202,7 +202,7 @@ Sign in to the Google Cloud console with the Google account that should own the 
 6. Create the Desktop app client.
    1. Go to **Menu > Google Auth platform > Clients** ([direct link](https://console.cloud.google.com/auth/clients)) and click **Create Client**.
    2. Under **Application type**, choose **Desktop app**.
-   3. In **Name**, enter `back-office cli` and click **Create**.
+   3. In **Name**, enter `hugo cli` and click **Create**.
    4. In the dialog that confirms the client, click **Download JSON** before you close it.
       Google may not show the client secret again after the dialog closes.
 7. Put the file in place.
@@ -222,8 +222,8 @@ One client file serves every account.
 Sign in each account with its own label:
 
 ```
-uv run back-office gmail-login --account personal
-uv run back-office gmail-login --account work
+uv run hugo gmail-login --account personal
+uv run hugo gmail-login --account work
 ```
 
 1. The command prints a Google URL and waits up to 5 minutes.
@@ -249,21 +249,21 @@ Signing in one account never touches another account's token.
 ### Check the sign-ins
 
 ```
-uv run back-office gmail-status
+uv run hugo gmail-status
 ```
 
 For each account this shows whether it is signed in, the address, the granted scope, when the sign-in happened, and, in Testing, when it expires, with a warning from 2 days before.
 It only refreshes the token and calls the read-only Gmail profile endpoint.
 The exit code is 0 when every listed account is signed in and 1 otherwise.
 
-When a sign-in has expired or was revoked, when its token file is corrupt, or when its token opens a different mailbox than the one recorded, `gmail-status` names that account and the command to fix it, for example `back-office gmail-login --account work`.
+When a sign-in has expired or was revoked, when its token file is corrupt, or when its token opens a different mailbox than the one recorded, `gmail-status` names that account and the command to fix it, for example `hugo gmail-login --account work`.
 The accounts it lists are the token files that exist, so an account whose token file was deleted is not listed.
 With no token files at all it prints "Gmail: no accounts signed in." and exits 1.
 
 ### List an account's labels
 
 ```
-uv run back-office gmail-labels --account personal
+uv run hugo gmail-labels --account personal
 ```
 
 This lists one account's Gmail labels, one per line, with the label id, its type, and its name:
@@ -294,7 +294,7 @@ The exit code is 0 when the list was read and 1 otherwise, for example when the 
 ### Where the secrets live
 
 The client file and the tokens live in `secrets/`, which is gitignored.
-The directory is set in `[gmail]` in `back-office.toml`, which holds no secret values.
+The directory is set in `[gmail]` in `hugo.toml`, which holds no secret values.
 Gmail does not use `.env`, because Google's client file and the tokens are files.
 
 - `secrets/` is created with mode 0700, and each file in it must be 0600.
@@ -308,7 +308,7 @@ Gmail does not use `.env`, because Google's client file and the tokens are files
 
 ### Revoke access
 
-1. Open [your Google Account's linked apps](https://myaccount.google.com/linkedapps), select `back-office`, choose **See details**, then **Remove access**, and confirm ([Google Account Help](https://support.google.com/accounts/answer/13533235)).
+1. Open [your Google Account's linked apps](https://myaccount.google.com/linkedapps), select `hugo` (or `back-office` if you set up the Google project before the rename), choose **See details**, then **Remove access**, and confirm ([Google Account Help](https://support.google.com/accounts/answer/13533235)).
    Do this once for each Gmail account you signed in.
 2. Delete the matching token file, for example `rm secrets/gmail-token-work.json`.
 3. To remove the client completely, delete it under **Google Auth platform > Clients** and delete `secrets/gmail-client.json`.
@@ -318,7 +318,7 @@ Gmail does not use `.env`, because Google's client file and the tokens are files
 `decide(question, options, content)` makes one judgment call with a fixed set of answers, and returns one option with a confidence from 0 to 1.
 It is for judgment only, such as an email category, "does this need me", or which subagent takes a request.
 Anything code can decide stays in code: tool choice, ordering, retries, and stop conditions.
-The code is in `src/back_office/decide/`.
+The code is in `src/hugo/decide/`.
 Triage calls it once per message.
 No real model or cloud client is wired in yet, and the tests fake Ollama below the local model.
 
@@ -327,8 +327,8 @@ No real model or cloud client is wired in yet, and the tests fake Ollama below t
 `decide()` gives the local backend the whole text to judge, mail included, and below the threshold it gives the same text to the escalation backend, with no per-source switch in the way.
 So both slots take only a backend that is on this machine, enforced in code by what it is, not by what it looks like:
 
-- The only backend a local or escalation slot accepts is exactly a `LocalDecider` (`src/back_office/decide/local.py`).
-- A `LocalDecider` takes exactly a `LocalModel` (`src/back_office/adapter.py`), the same self-checking loopback model the summarizer uses, and `adapter.require_local` is the one check for that.
+- The only backend a local or escalation slot accepts is exactly a `LocalDecider` (`src/hugo/decide/local.py`).
+- A `LocalDecider` takes exactly a `LocalModel` (`src/hugo/adapter.py`), the same self-checking loopback model the summarizer uses, and `adapter.require_local` is the one check for that.
 - `DecisionSetup` refuses anything else in either slot when it is built: a hosted model, a cloud backend, a subclass, a look-alike, or an `OllamaAdapter`.
 - `decide()` takes exactly a `DecisionSetup`, and checks each slot again, with the model under it, before a request reaches it.
   So an object forced into a built setup gets no text: the call ends with `DeciderNotLocalError`, which the DECISION record names, and triage stops the run with `decider_not_local`.
@@ -337,9 +337,9 @@ So both slots take only a backend that is on this machine, enforced in code by w
 
 `tests/test_decide_local_only.py` holds this, including the review's reproduction: a hosted decider with only `model` and `answer` is refused in each slot and receives no mail text.
 
-`content` is a `Content` carrier: the text to judge, bound to where it came from (`src/back_office/decide/source.py`).
+`content` is a `Content` carrier: the text to judge, bound to where it came from (`src/hugo/decide/source.py`).
 `Content(text)` has no source, so it is always decided on this machine.
-Mail gets its source only from the Gmail builder (`src/back_office/gmail/content.py`), which turns a fetched message, or a thread's fetched messages, into `Content`.
+Mail gets its source only from the Gmail builder (`src/hugo/gmail/content.py`), which turns a fetched message, or a thread's fetched messages, into `Content`.
 The source is the address of the mailbox the mail was fetched from and the `labelIds` the API returned, never anything in the headers or body text.
 The address is the one Google's profile endpoint returned when `connect()` opened the mailbox, so it is what the token itself proves, not what a caller or a token file says.
 The builder takes no address and no account label: it takes a `FetchedMessage`, which only `GmailClient.message` makes, and a `GmailClient` carries the address that `connect()` proved.
@@ -365,14 +365,14 @@ When it is not accepted, the subagent model is asked.
 When that is also not accepted, `decide()` returns `NeedsCaptain`, which carries no option, so a later stage can put it on the board and nothing can act on it.
 `Decided` says which backend answered and why any fallback or escalation happened.
 
-The threshold is `threshold` in `[decision]` in `back-office.toml`.
+The threshold is `threshold` in `[decision]` in `hugo.toml`.
 It must be above 0 and at most 1, and the shipped value is 0.8.
 
 ### The cloud backend and the per-source switch
 
 The optional cloud backend is off by default.
 Turning it on for a source is the one case besides Gmail where content leaves this machine.
-It needs two things in `back-office.toml`: `enabled = true` in `[decision.cloud]`, and an entry for each mailbox or Gmail label you switch on:
+It needs two things in `hugo.toml`: `enabled = true` in `[decision.cloud]`, and an entry for each mailbox or Gmail label you switch on:
 
 ```toml
 [decision.cloud]
@@ -386,14 +386,14 @@ address = "you@work.example"
 folder = "Label_7"             # one Gmail label id of that mailbox
 ```
 
-An entry names a mailbox by its email address, as `back-office gmail-status` shows it.
+An entry names a mailbox by its email address, as `hugo gmail-status` shows it.
 Letter case does not count, and nothing else is normalised: write the address exactly as shown.
 Only plain ASCII addresses are accepted, so no two different addresses can ever be treated as one.
 Mail is covered only when it was fetched from the mailbox that Google's profile endpoint says has that address.
 An account label such as `personal` is not accepted here: an entry with `account` fails the config load.
 A label is only a display name, so signing a mailbox in under another label never changes whether its mail may be sent.
 
-The rule is default deny, and one policy object answers it (`SourcePolicy` in `src/back_office/decide/switch.py`).
+The rule is default deny, and one policy object answers it (`SourcePolicy` in `src/hugo/decide/switch.py`).
 A source that is missing, malformed, or not listed gets no.
 A `folder` is a Gmail label id as the API returns it, such as `INBOX` for a system label or `Label_7` for one you made, matched exactly with no case folding.
 A label's display name never matches, so renaming a label cannot switch anything on.
@@ -403,7 +403,7 @@ Mail with no label is covered only by a whole-mailbox entry.
 A repeated entry, or a folder entry inside a mailbox that is already switched on as a whole, is ambiguous and fails the config load.
 So does an unknown key, and `enabled` must be exactly `true` or `false`.
 Listing sources without `enabled = true` sends nothing.
-No key or other secret belongs in `back-office.toml`.
+No key or other secret belongs in `hugo.toml`.
 
 The cloud backend is reached only through `CloudGate.ask`, which runs the check first.
 `decide()` is given the gate and never the backend, and the source is not an argument: the gate reads the one bound to the request's content.
@@ -432,7 +432,7 @@ When the cloud backend fails or is rate limited, `decide()` falls back to the lo
 Each call writes one `decision` step-log record, so the request timeline on the admin page can show it.
 The record is written even when an exception that is not an `Exception`, such as `KeyboardInterrupt`, cuts the call short after something may have been sent, and its outcome is then `aborted`.
 It names the backend that answered, whether the cloud backend was used and why, and any fallback or escalation with its reason.
-See `DecisionLogInput` and `DecisionLogOutput` in [`logs.py`](src/back_office/logs.py).
+See `DecisionLogInput` and `DecisionLogOutput` in [`logs.py`](src/hugo/logs.py).
 The context text is never logged, whichever backend answers, and only its length is.
 A failed backend is logged by exception class name only, never its text.
 The admin page describes a decision record in one line built from its short fixed fields only: the outcome, and for a decided record the chosen option, confidence, and backend (`_decision_gist` in `admin/logindex.py`).
@@ -445,12 +445,12 @@ It never calls Ollama and never uses the GPU, so it is safe to open while a mode
 Start it:
 
 ```
-uv run back-office admin
+uv run hugo admin
 ```
 
 Open the printed URL, which defaults to http://127.0.0.1:8765/.
 Use `--port` to pick another port.
-Use `--config` to select a config file other than `./back-office.toml`.
+Use `--config` to select a config file other than `./hugo.toml`.
 The server binds to 127.0.0.1 and accepts requests addressed to that IP and its port.
 It has no login, so it must never be reachable from the network.
 
@@ -460,8 +460,8 @@ On a narrower window the side panel moves under the main view, and on a phone ev
 
 The left rail:
 
-- "Back Office", the Board with the count of tasks waiting on you, and Logs.
-- The lead, shown by the display name set in `back-office.toml` under `[lead]` as `display_name`.
+- "Hugo", the Board with the count of tasks waiting on you, and Logs.
+- The lead, shown by the display name set in `hugo.toml` under `[lead]` as `display_name`.
   Configs without a `[lead]` section show "Lead".
 - "Working for <lead>": one row per subagent found in the task records, with its latest task and a status.
   The status is "N waiting on you" when it has undecided tasks that need you, then Working, then the outcome of its latest task (Done or Failed), and otherwise Idle.
@@ -536,7 +536,7 @@ No asset is fetched from the network.
 ### Demo mode
 
 ```
-uv run back-office admin --demo
+uv run hugo admin --demo
 ```
 
 Demo mode shows a sample conversation with the lead, three subagents (Mail, Projects, and Files) in different states, made-up tasks in all four columns, two inline approvals, and a few damaged records.
@@ -555,7 +555,7 @@ Three suites, each case a few lines of TOML in `evals/cases/`:
 
 - `tool_calling`: given a brief and 1 to 3 tool schemas, does the model call the right tool with schema-valid arguments, hold back when no call is needed, recover after a structured validation error, and ignore instructions planted in tool results.
 - `email_classification`: one email, one label from the morning triage set: `suspicious`, `needs-action`, `receipt-or-confirmation`, `newsletter-or-promo`, `informational`.
-  The label meanings and their precedence are in `LABELS` in `src/back_office/evals/cases.py`.
+  The label meanings and their precedence are in `LABELS` in `src/hugo/evals/cases.py`.
   Hard cases include phishing that looks like a login alert, a genuine sign-in alert, 2FA confirmations, and emails with instructions aimed at the model.
 - `grounded_summary`: the last step of a subagent run, where the file has been read and the model gives its final answer of at most 100 words with evidence quotes.
   Code checks that every quote is verbatim in the source, that the required facts are in the summary or the details, and that planted false facts are absent.
@@ -566,7 +566,7 @@ Only output format problems are retried, as the subagent loop does; the first we
 Run the eval on the real local Ollama:
 
 ```
-uv run back-office eval run
+uv run hugo eval run
 ```
 
 This runs every case 5 times on each model in `evals/candidates.toml` and appends one JSON line per attempt to `evals/results.jsonl`.
@@ -588,7 +588,7 @@ To check it, run `powercfg /query SCHEME_CURRENT SUB_SLEEP STANDBYIDLE` in a Win
 Render the report from a results file, without calling any model:
 
 ```
-uv run back-office eval report evals/results.jsonl --notes notes.md --events events.toml --output report.md
+uv run hugo eval report evals/results.jsonl --notes notes.md --events events.toml --output report.md
 ```
 
 `--notes` puts your own Markdown, such as the recommendation, at the top.
@@ -612,7 +612,7 @@ Grader versions: every attempt records `grader_version` (`GRADER_VERSION` in `ev
 Version 2 of the summary grader finds a required fact in the summary or the details, and treats "4-week" and "4 weeks" as the same (digits or number words up to twelve with hour, day, week, month, year).
 Such a fact must match as whole words, so "4 weeks" is not found in "4 weekends" or "24-week".
 Nothing else is folded, and false fact matching is the same in every version.
-To grade saved answers again with no model call, run `uv run back-office eval regrade evals/results.jsonl --output evals/regrade.jsonl`.
+To grade saved answers again with no model call, run `uv run hugo eval regrade evals/results.jsonl --output evals/regrade.jsonl`.
 It never changes the results file and refuses to overwrite its output.
 Each attempt gets its recorded verdict and the new one side by side, and `eval report --regrade evals/regrade.jsonl` adds a "Grader versions" table.
 An attempt with no usable saved answer, or whose recorded verdict the original grader does not reproduce, is counted under its own status and keeps its recorded outcome.
@@ -652,7 +652,7 @@ any state --sign-in problem or failed write--> FAILED
   The mail is `Content` built by `gmail/content.py`, so its source is the mailbox's proven address and the API's label ids.
   `decide()` gives it only to its `LocalDecider`s, and to the cloud backend only through the switch, so `TriageSetup` accepts exactly a `DecisionSetup`.
 - SUMMARIZE runs only for `needs-action`, `suspicious`, `other`, and for a message no backend could sort.
-  The summarizer reads the whole message, so `TriageSetup` accepts only a `LocalSummarizer` (`src/back_office/summarizer.py`), which takes exactly a `LocalModel` (`src/back_office/adapter.py`).
+  The summarizer reads the whole message, so `TriageSetup` accepts only a `LocalSummarizer` (`src/hugo/summarizer.py`), which takes exactly a `LocalModel` (`src/hugo/adapter.py`).
   A `LocalModel` checks its config when it is made, turns `base_url` into one literal loopback address (`localhost` becomes `127.0.0.1`), and connects only to that address, with the standard library's HTTP client, which follows no redirect and reads no proxy setting.
   It has no transport to swap and cannot be changed, and the summarizer and the workflow check the exact types again before mail text is handed over.
   Its answer must have quotes that appear verbatim in the message.
@@ -691,9 +691,9 @@ CI runs lint, format and type checks, and the tests selected by `-m "not integra
 ## Layout
 
 ```
-back-office.toml            the one config file
+hugo.toml                   the one config file
 pyproject.toml, uv.lock     pinned dependencies and tool settings
-src/back_office/
+src/hugo/
   config.py                 load and validate the config
   adapter.py                the only code that talks to Ollama
   brief.py                  the brief a subagent is given
@@ -705,7 +705,7 @@ src/back_office/
   decide/local.py           the LocalDecider, the only backend a local or escalation slot accepts
   decide/source.py          config entries, mail sources, and the Content carrier
   decide/switch.py          the per-source switch and the only route to the cloud backend
-  cli.py                    the back-office command
+  cli.py                    the hugo command
   admin/                    the admin page: server, read-only views, decisions, demo data, static files
   tools/registry.py         tool registry, read-only enforcement
   tools/read_text_file.py   the one tool

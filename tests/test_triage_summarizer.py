@@ -21,18 +21,18 @@ from typing import Any
 
 import pytest
 
-import back_office
-from back_office.adapter import AdapterError, LocalModel, ModelNotLocalError, OllamaAdapter
-from back_office.config import ConfigError, LoopbackAddress, ModelConfig
-from back_office.summarizer import MAX_MESSAGE_CHARS, LocalSummarizer
-from back_office.triage.summary import RawSummary
-from back_office.triage.workflow import SUMMARIZER_NOT_LOCAL, State, TriageSetup, run_triage
+import hugo
+from hugo.adapter import AdapterError, LocalModel, ModelNotLocalError, OllamaAdapter
+from hugo.config import ConfigError, LoopbackAddress, ModelConfig
+from hugo.summarizer import MAX_MESSAGE_CHARS, LocalSummarizer
+from hugo.triage.summary import RawSummary
+from hugo.triage.workflow import SUMMARIZER_NOT_LOCAL, State, TriageSetup, run_triage
 from tests.decide_fakes import World as DecideWorld
 from tests.decide_fakes import answer
 from tests.fakes import MODEL, ScriptedAdapter, chat_reply, fake_ollama_config
 from tests.triage_fakes import FakeSummarizer, TriageWorld, summary
 
-SRC = Path(back_office.__file__).parent
+SRC = Path(hugo.__file__).parent
 
 
 class HostedSummarizer:
@@ -449,8 +449,8 @@ def test_the_summarizer_reaches_a_model_only_through_the_adapter() -> None:
         if isinstance(node, ast.ImportFrom):
             imported.add(str(node.module))
     assert {name.split(".")[0] for name in imported} & NETWORK_MODULES == set()
-    assert not any(name.startswith("back_office.gmail") for name in imported)
-    assert "back_office.adapter" in imported
+    assert not any(name.startswith("hugo.gmail") for name in imported)
+    assert "hugo.adapter" in imported
 
 
 # ---- Opus review gaps B and C: what the summarizer's model is, not what it looks like -----------
@@ -496,7 +496,7 @@ class ShiftyUrl(str):
         frame = sys._getframe(1)
         while frame is not None and frame.f_globals.get("__name__") == "urllib.parse":
             frame = frame.f_back  # type: ignore[assignment]
-        if frame is not None and frame.f_globals.get("__name__") == "back_office.adapter":
+        if frame is not None and frame.f_globals.get("__name__") == "hugo.adapter":
             return "http://api.example.com/"
         return str.lstrip(self, chars)
 

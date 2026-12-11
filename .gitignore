@@ -2,7 +2,7 @@
 .env
 .env.*
 !.env.example
-# The Gmail OAuth client file and tokens (see [gmail] in back-office.toml).
+# The Gmail OAuth client file and tokens (see [gmail] in hugo.toml).
 secrets/
 
 # Runtime output stays local.

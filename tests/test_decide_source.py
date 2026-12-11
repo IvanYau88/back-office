@@ -6,15 +6,15 @@ and its rule must accept exactly what a Gmail account label accepts.
 
 import pytest
 
-from back_office.decide.source import (
+from hugo.decide.source import (
     MailSource,
     Source,
     canonical_address,
     check_account,
     check_address,
 )
-from back_office.gmail.errors import AccountLabelError
-from back_office.gmail.storage import check_label
+from hugo.gmail.errors import AccountLabelError
+from hugo.gmail.storage import check_label
 
 LABELS = [
     "personal",

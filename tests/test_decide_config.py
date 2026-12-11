@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from back_office.config import (
+from hugo.config import (
     DEFAULT_DECISION_THRESHOLD,
     CloudConfig,
     ConfigError,
@@ -14,9 +14,9 @@ from back_office.config import (
     load_config,
     parse_config,
 )
-from back_office.decide.core import BackendSlot, Decided, DecisionSetup, decide
-from back_office.decide.source import Source
-from back_office.logs import MemoryLogger
+from hugo.decide.core import BackendSlot, Decided, DecisionSetup, decide
+from hugo.decide.source import Source
+from hugo.logs import MemoryLogger
 from tests.decide_fakes import OPTIONS, SCOPE, FakeBackend, FakeCloud, answer, entry, mail
 from tests.gmail_fakes import EMAIL, WORK_EMAIL
 from tests.test_config import REPO_ROOT, raw_config
@@ -29,14 +29,14 @@ def parsed(tmp_path: Path, decision: Any) -> DecisionConfig:
 
 
 def test_repo_config_has_the_threshold_and_the_cloud_backend_off() -> None:
-    config = load_config(REPO_ROOT / "back-office.toml")
+    config = load_config(REPO_ROOT / "hugo.toml")
     assert config.decision == DecisionConfig(
         threshold=0.8, cloud=CloudConfig(enabled=False, sources=())
     )
 
 
 def test_the_model_setting_is_unchanged() -> None:
-    config = load_config(REPO_ROOT / "back-office.toml")
+    config = load_config(REPO_ROOT / "hugo.toml")
     assert (config.model.name, config.model.num_ctx) == ("gemma4:12b-it-q4_K_M", 8192)
 
 
@@ -144,7 +144,7 @@ def test_a_non_table_decision_section_fails_the_load(tmp_path: Path) -> None:
 
 
 def test_the_toml_shape_in_the_comments_of_the_shipped_config_parses(tmp_path: Path) -> None:
-    text = (REPO_ROOT / "back-office.toml").read_text()
+    text = (REPO_ROOT / "hugo.toml").read_text()
     uncommented = "\n".join(
         line.removeprefix("#   ")
         if line.startswith("#   [[")
@@ -153,7 +153,7 @@ def test_the_toml_shape_in_the_comments_of_the_shipped_config_parses(tmp_path: P
         else line
         for line in text.splitlines()
     ).replace("enabled = false", "enabled = true")
-    path = tmp_path / "back-office.toml"
+    path = tmp_path / "hugo.toml"
     path.write_text(uncommented)
     cloud = load_config(path).decision.cloud
     assert cloud.enabled is True

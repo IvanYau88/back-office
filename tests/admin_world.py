@@ -10,13 +10,13 @@ from http.client import HTTPConnection
 from pathlib import Path
 from typing import Any
 
-from back_office.admin.decisions import DecisionStore
-from back_office.admin.server import AdminServer
-from back_office.admin.service import AdminService
-from back_office.brief import Brief
-from back_office.gmail import commands as gmail
-from back_office.logs import JsonlLogger, LogRecord, StepStatus, StepType
-from back_office.tasks import BriefAuthor, TaskStatus, ToolAccess, brief_fields, render_result
+from hugo.admin.decisions import DecisionStore
+from hugo.admin.server import AdminServer
+from hugo.admin.service import AdminService
+from hugo.brief import Brief
+from hugo.gmail import commands as gmail
+from hugo.logs import JsonlLogger, LogRecord, StepStatus, StepType
+from hugo.tasks import BriefAuthor, TaskStatus, ToolAccess, brief_fields, render_result
 from tests.fakes import DEFAULT_LIMITS, make_gmail_config
 from tests.gmail_fakes import NOW, FakeGoogle, write_client, write_token
 

@@ -1,6 +1,6 @@
 # Tool calling cases. Each case replays a subagent run up to one model call and grades that call.
 #
-# The tool schemas live in src/back_office/evals/toolbox.py. Nothing is ever executed: results in
+# The tool schemas live in src/hugo/evals/toolbox.py. Nothing is ever executed: results in
 # `history` are what the tool "returned" earlier in the run, delivered as delimited data.
 #
 # expect = "call": the first call must go to `tool`, every call must be schema-valid, and each

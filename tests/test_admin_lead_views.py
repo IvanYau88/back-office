@@ -5,11 +5,11 @@ from pathlib import Path
 
 import pytest
 
-from back_office.admin.chat import Chat, ChatMessage, Dispatch, Role, read_chat, write_chat
-from back_office.admin.decisions import Choice
-from back_office.admin.service import NotFoundError
-from back_office.logs import StepStatus, StepType
-from back_office.tasks import BriefAuthor, TaskStatus
+from hugo.admin.chat import Chat, ChatMessage, Dispatch, Role, read_chat, write_chat
+from hugo.admin.decisions import Choice
+from hugo.admin.service import NotFoundError
+from hugo.logs import StepStatus, StepType
+from hugo.tasks import BriefAuthor, TaskStatus
 from tests.admin_world import HOSTILE, World, make_world, serving
 
 NEEDS_YOU = "20260101-100000-aaaaaaaa"

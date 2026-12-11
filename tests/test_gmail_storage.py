@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from back_office.config import GmailConfig
-from back_office.gmail.errors import (
+from hugo.config import GmailConfig
+from hugo.gmail.errors import (
     AccountLabelError,
     ClientFileError,
     InsecureStorageError,
@@ -20,9 +20,9 @@ from back_office.gmail.errors import (
     TokenCorruptError,
     TokenMissingError,
 )
-from back_office.gmail.policy import GMAIL_READONLY_SCOPE
-from back_office.gmail.secret import Secret
-from back_office.gmail.storage import SecretsStore, StoredToken, check_label
+from hugo.gmail.policy import GMAIL_READONLY_SCOPE
+from hugo.gmail.secret import Secret
+from hugo.gmail.storage import SecretsStore, StoredToken, check_label
 from tests.fakes import make_gmail_config
 from tests.gmail_fakes import (
     ACCOUNT,

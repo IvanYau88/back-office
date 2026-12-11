@@ -3,11 +3,11 @@ from pathlib import Path
 
 import pytest
 
-from back_office.cli import EXIT_OK, EXIT_USAGE, main
-from back_office.evals.events import EventsError, load_events
-from back_office.evals.report import render
-from back_office.evals.results import ResultsWriter
-from back_office.evals.suites import Outcome
+from hugo.cli import EXIT_OK, EXIT_USAGE, main
+from hugo.evals.events import EventsError, load_events
+from hugo.evals.report import render
+from hugo.evals.results import ResultsWriter
+from hugo.evals.suites import Outcome
 from tests.test_eval_report import attempt, model
 
 EVENTS = """

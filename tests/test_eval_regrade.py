@@ -6,18 +6,18 @@ from typing import Any
 
 import pytest
 
-from back_office.cli import EXIT_OK, EXIT_USAGE, main
-from back_office.evals.cases import Suite, SuiteCases, SummaryCase, parse_suite
-from back_office.evals.graders import GRADER_VERSION, ORIGINAL_GRADER_VERSION, grade_summary
-from back_office.evals.regrade import (
+from hugo.cli import EXIT_OK, EXIT_USAGE, main
+from hugo.evals.cases import Suite, SuiteCases, SummaryCase, parse_suite
+from hugo.evals.graders import GRADER_VERSION, ORIGINAL_GRADER_VERSION, grade_summary
+from hugo.evals.regrade import (
     RegradeStatus,
     read_regrades,
     regrade,
     write_regrades,
 )
-from back_office.evals.report import render
-from back_office.evals.results import AttemptRecord, ResultsError, ResultsWriter, read_results
-from back_office.evals.suites import Outcome, case_hash
+from hugo.evals.report import render
+from hugo.evals.results import AttemptRecord, ResultsError, ResultsWriter, read_results
+from hugo.evals.suites import Outcome, case_hash
 
 TEXT = "Cancel with 4 weeks written notice. Dose for 5 days. A late fee of 9 pounds applies."
 

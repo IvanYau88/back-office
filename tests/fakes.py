@@ -8,7 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from back_office.adapter import (
+from hugo.adapter import (
     AdapterError,
     ChatResult,
     LoadedModel,
@@ -17,7 +17,7 @@ from back_office.adapter import (
     ToolCall,
     ToolSpec,
 )
-from back_office.config import (
+from hugo.config import (
     AppConfig,
     GmailAppMode,
     GmailConfig,

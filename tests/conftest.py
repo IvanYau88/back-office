@@ -4,11 +4,11 @@ from pathlib import Path
 
 import pytest
 
-from back_office.brief import Brief
-from back_office.config import AppConfig
-from back_office.logs import MemoryLogger
-from back_office.runner import build_registry
-from back_office.tools.registry import ToolRegistry
+from hugo.brief import Brief
+from hugo.config import AppConfig
+from hugo.logs import MemoryLogger
+from hugo.runner import build_registry
+from hugo.tools.registry import ToolRegistry
 from tests.decide_fakes import UNSCRIPTED_CALLS
 from tests.fakes import FAKE_OLLAMA_PORTS, http_connection, make_config
 

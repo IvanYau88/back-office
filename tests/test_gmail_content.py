@@ -5,8 +5,8 @@ from typing import Any
 
 import pytest
 
-from back_office.gmail.content import MAX_PARTS, message_content, thread_content
-from back_office.gmail.errors import GoogleApiError
+from hugo.gmail.content import MAX_PARTS, message_content, thread_content
+from hugo.gmail.errors import GoogleApiError
 from tests.decide_fakes import mail_source
 from tests.gmail_fakes import fetched
 

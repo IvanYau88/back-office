@@ -4,10 +4,10 @@ from typing import Any
 
 import pytest
 
-from back_office.decide.backends import BackendError, DecisionRequest, Problem
-from back_office.decide.core import BackendSlot, Decided, NeedsCaptain, decide
-from back_office.decide.source import Content, MailSource, Source
-from back_office.decide.switch import (
+from hugo.decide.backends import BackendError, DecisionRequest, Problem
+from hugo.decide.core import BackendSlot, Decided, NeedsCaptain, decide
+from hugo.decide.source import Content, MailSource, Source
+from hugo.decide.switch import (
     CloudGate,
     CloudPermit,
     CloudRefused,

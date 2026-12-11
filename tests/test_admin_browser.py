@@ -16,9 +16,9 @@ from pathlib import Path
 import pytest
 from playwright.sync_api import Browser, Dialog, Page, ViewportSize, expect, sync_playwright
 
-from back_office.admin.chat import ChatMessage, Role, write_chat
-from back_office.admin.launch import admin_server
-from back_office.tasks import TaskStatus
+from hugo.admin.chat import ChatMessage, Role, write_chat
+from hugo.admin.launch import admin_server
+from hugo.tasks import TaskStatus
 from tests.admin_world import HOSTILE, make_world, serving
 
 pytestmark = pytest.mark.browser
@@ -288,7 +288,7 @@ def test_next_decision_opens_the_oldest_task_waiting_on_you(watched: Watched) ->
 
 def test_the_rail_lists_the_lead_and_each_subagent_with_a_status_word(watched: Watched) -> None:
     rail = watched.page.locator("#rail")
-    expect(rail.locator(".brand")).to_contain_text("Back OfficeRunning on this computer")
+    expect(rail.locator(".brand")).to_contain_text("HugoRunning on this computer")
     expect(rail.locator(".lead-row .agent-name")).to_have_text("Hugo")
     expect(rail.locator(".crew .label")).to_have_text("Working for Hugo")
     rows = rail.locator(".crew .agent-row")

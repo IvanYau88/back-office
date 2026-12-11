@@ -6,9 +6,9 @@ from typing import Any
 
 import pytest
 
-from back_office.config import ConfigError
-from back_office.decide.backends import BackendError, DecisionRequest, Problem, RawAnswer
-from back_office.decide.core import (
+from hugo.config import ConfigError
+from hugo.decide.backends import BackendError, DecisionRequest, Problem, RawAnswer
+from hugo.decide.core import (
     BackendSlot,
     Decided,
     DecisionInputError,
@@ -17,8 +17,8 @@ from back_office.decide.core import (
     decide,
     validate_answer,
 )
-from back_office.decide.source import Content
-from back_office.decide.switch import SendReason
+from hugo.decide.source import Content
+from hugo.decide.switch import SendReason
 from tests.decide_fakes import (
     CONTEXT,
     OPTIONS,

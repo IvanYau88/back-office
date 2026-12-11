@@ -10,20 +10,20 @@ from pathlib import Path
 
 import pytest
 
-import back_office.triage as triage_package
-from back_office.admin.decisions import Choice
-from back_office.decide.backends import BackendError
-from back_office.decide.switch import SendReason
-from back_office.evals.cases import EmailCase, Suite, load_suite
-from back_office.gmail.client import MAX_UNREAD, connect
-from back_office.gmail.errors import GoogleApiError
-from back_office.gmail.http import GoogleHttp
-from back_office.gmail.secret import Secret
-from back_office.gmail.storage import ClientInfo, SecretsStore, StoredToken
-from back_office.logs import LogRecord, StepStatus, StepType
-from back_office.tasks import TaskStatus, parse_result
-from back_office.triage.proposal import NOTHING_DONE, ProposedAction
-from back_office.triage.workflow import CATEGORIES, OTHER, QUESTION, State, run_triage
+import hugo.triage as triage_package
+from hugo.admin.decisions import Choice
+from hugo.decide.backends import BackendError
+from hugo.decide.switch import SendReason
+from hugo.evals.cases import EmailCase, Suite, load_suite
+from hugo.gmail.client import MAX_UNREAD, connect
+from hugo.gmail.errors import GoogleApiError
+from hugo.gmail.http import GoogleHttp
+from hugo.gmail.secret import Secret
+from hugo.gmail.storage import ClientInfo, SecretsStore, StoredToken
+from hugo.logs import LogRecord, StepStatus, StepType
+from hugo.tasks import TaskStatus, parse_result
+from hugo.triage.proposal import NOTHING_DONE, ProposedAction
+from hugo.triage.workflow import CATEGORIES, OTHER, QUESTION, State, run_triage
 from tests.decide_fakes import World as DecideWorld
 from tests.decide_fakes import answer, entry, mail_source
 from tests.fakes import make_gmail_config
@@ -305,10 +305,10 @@ def test_the_run_makes_only_read_requests_to_the_messages_endpoint(tmp_path: Pat
 
 WRITE_WORDS = {"send", "trash", "delete", "modify", "draft", "drafts", "label", "insert", "batch"}
 NETWORK_MODULES = {
-    "back_office.gmail.http",
-    "back_office.gmail.oauth",
-    "back_office.gmail.storage",
-    "back_office.adapter",
+    "hugo.gmail.http",
+    "hugo.gmail.oauth",
+    "hugo.gmail.storage",
+    "hugo.adapter",
     "http",
     "urllib",
     "socket",

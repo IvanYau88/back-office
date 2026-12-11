@@ -4,9 +4,9 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from back_office.gmail.client import MAX_UNREAD, UNREAD_QUERY, GmailClient
-from back_office.gmail.errors import GoogleApiError, NetworkPolicyError, TokenRevokedError
-from back_office.gmail.policy import MESSAGES_URL
+from hugo.gmail.client import MAX_UNREAD, UNREAD_QUERY, GmailClient
+from hugo.gmail.errors import GoogleApiError, NetworkPolicyError, TokenRevokedError
+from hugo.gmail.policy import MESSAGES_URL
 from tests.gmail_fakes import FakeGoogle, message_resource, open_mailbox, unread_ok
 
 

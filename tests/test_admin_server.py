@@ -7,14 +7,14 @@ from typing import Any
 
 import pytest
 
-from back_office.admin.server import (
+from hugo.admin.server import (
     CONTENT_SECURITY_POLICY,
     AdminServer,
     BindAddressError,
     check_bind_address,
     dumps_json,
 )
-from back_office.tasks import TaskStatus
+from hugo.tasks import TaskStatus
 from tests.admin_world import HOSTILE, Client, Reply, World, make_world, serving
 
 NEEDS_YOU = "20260101-100000-aaaaaaaa"

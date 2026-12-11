@@ -13,18 +13,18 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from back_office.config import GmailConfig
-from back_office.gmail.client import FetchedMessage, GmailClient, connect
-from back_office.gmail.http import GoogleHttp, HttpResponse
-from back_office.gmail.policy import (
+from hugo.config import GmailConfig
+from hugo.gmail.client import FetchedMessage, GmailClient, connect
+from hugo.gmail.http import GoogleHttp, HttpResponse
+from hugo.gmail.policy import (
     GMAIL_READONLY_SCOPE,
     LABELS_URL,
     MESSAGES_URL,
     PROFILE_URL,
     TOKEN_URL,
 )
-from back_office.gmail.secret import Secret
-from back_office.gmail.storage import ClientInfo, SecretsStore, StoredToken
+from hugo.gmail.secret import Secret
+from hugo.gmail.storage import ClientInfo, SecretsStore, StoredToken
 
 # Distinctive values, so a leak anywhere is easy to find.
 CLIENT_ID = "1234-test.apps.googleusercontent.com"
@@ -57,7 +57,7 @@ def client_json(kind: str = "installed") -> str:
             kind: {
                 "client_id": CLIENT_ID,
                 "client_secret": CLIENT_SECRET,
-                "project_id": "back-office-test",
+                "project_id": "hugo-test",
                 "auth_uri": "https://evil.example/auth",  # never trusted
                 "token_uri": "https://evil.example/token",  # never trusted
                 "redirect_uris": ["http://localhost"],
@@ -323,7 +323,7 @@ def open_mailbox(
 
 def fetched(account: str, resource: dict[str, Any], *, email: str | None = None) -> FetchedMessage:
     """`resource`, fetched through a client opened on `account`: the only way to get mail that
-    `back_office.gmail.content` will build into content. The mailbox is the one at
+    `hugo.gmail.content` will build into content. The mailbox is the one at
     `address_of(account)`, unless `email` names another, and Google proves it."""
     address = address_of(account) if email is None else email
     google = FakeGoogle(profile_reply=profile_ok(address))

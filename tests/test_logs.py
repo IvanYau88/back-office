@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-from back_office.logs import JsonlLogger, LogRecord, StepStatus, StepType
+from hugo.logs import JsonlLogger, LogRecord, StepStatus, StepType
 
 FIELDS = {
     "request_id",

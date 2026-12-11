@@ -12,13 +12,13 @@ from pathlib import Path
 
 import pytest
 
-from back_office.admin.decisions import DecisionStore
-from back_office.admin.demo import DEMO_LIMITS, DEMO_MAX_STEPS, build_demo
-from back_office.admin.launch import AdminUsageError, admin_server
-from back_office.admin.service import COLUMNS, AdminService
-from back_office.cli import main
-from back_office.logs import LogRecord
-from back_office.tasks import TaskStatus
+from hugo.admin.decisions import DecisionStore
+from hugo.admin.demo import DEMO_LIMITS, DEMO_MAX_STEPS, build_demo
+from hugo.admin.launch import AdminUsageError, admin_server
+from hugo.admin.service import COLUMNS, AdminService
+from hugo.cli import main
+from hugo.logs import LogRecord
+from hugo.tasks import TaskStatus
 from tests.admin_world import Client
 
 # SIGHUP is what a closed terminal sends. Windows does not have it.
@@ -94,7 +94,7 @@ def test_a_demo_session_leaves_the_real_folders_untouched(
     (real / "state/20260101-100000-real0001/meta.json").write_text('{"status": "done"}')
     (real / "logs/steps.jsonl").write_text("real log line\n")
     (real / "data/decisions.jsonl").write_text("real decision line\n")
-    (real / "back-office.toml").write_text("not read in demo mode")
+    (real / "hugo.toml").write_text("not read in demo mode")
     monkeypatch.chdir(real)
     before = tree(real)
 
@@ -148,10 +148,10 @@ def test_the_command_reports_a_missing_config_with_exit_code_2(
 def test_a_real_session_reads_the_configured_folders_and_records_next_to_the_config(
     tmp_path: Path,
 ) -> None:
-    (tmp_path / "back-office.toml").write_text(
-        (Path(__file__).parent.parent / "back-office.toml").read_text(), encoding="utf-8"
+    (tmp_path / "hugo.toml").write_text(
+        (Path(__file__).parent.parent / "hugo.toml").read_text(), encoding="utf-8"
     )
-    with admin_server(demo_args(demo=False, config=tmp_path / "back-office.toml")) as (
+    with admin_server(demo_args(demo=False, config=tmp_path / "hugo.toml")) as (
         server,
         lines,
     ):
@@ -178,7 +178,7 @@ def test_stopping_the_demo_with_a_signal_removes_its_temporary_folder(
 ) -> None:
     """Direct stop signals must clean up like Ctrl-C."""
     process = subprocess.Popen(
-        [sys.executable, "-m", "back_office", "admin", "--demo", "--port", "0"],
+        [sys.executable, "-m", "hugo", "admin", "--demo", "--port", "0"],
         cwd=tmp_path,
         env={**os.environ, "TMPDIR": str(tmp_path)},
         stdout=subprocess.PIPE,
@@ -188,7 +188,7 @@ def test_stopping_the_demo_with_a_signal_removes_its_temporary_folder(
     try:
         assert process.stdout is not None
         assert process.stdout.readline().startswith("admin page: http://127.0.0.1:")
-        (demo_root,) = tmp_path.glob("back-office-demo-*")
+        (demo_root,) = tmp_path.glob("hugo-demo-*")
         assert (demo_root / "state").is_dir()
 
         process.send_signal(stop_signal)
@@ -213,7 +213,7 @@ def test_closing_the_demo_terminal_cleans_up_and_exits_successfully(tmp_path: Pa
             "os.execv(sys.executable, [sys.executable, *sys.argv[1:]])\n"
         )
         with subprocess.Popen(
-            [sys.executable, "-c", start, "-m", "back_office", "admin", "--demo", "--port", "0"],
+            [sys.executable, "-c", start, "-m", "hugo", "admin", "--demo", "--port", "0"],
             cwd=tmp_path,
             env={**os.environ, "TMPDIR": str(tmp_path)},
             stdin=output,
@@ -229,7 +229,7 @@ def test_closing_the_demo_terminal_cleans_up_and_exits_successfully(tmp_path: Pa
                     assert chunk, "demo exited before startup"
                     startup += chunk
                 assert startup.startswith(b"admin page: http://127.0.0.1:")
-                (demo_root,) = tmp_path.glob("back-office-demo-*")
+                (demo_root,) = tmp_path.glob("hugo-demo-*")
                 assert (demo_root / "state").is_dir()
 
                 terminal.close()

@@ -1,5 +1,5 @@
-# Candidate models for `back-office eval run`.
-# The Ollama URL and timeouts come from [model] in back-office.toml; each candidate sets the rest.
+# Candidate models for `hugo eval run`.
+# The Ollama URL and timeouts come from [model] in hugo.toml; each candidate sets the rest.
 # temperature is each model's own default from its Ollama model file, the sampling its makers
 # recommend. think is on wherever Ollama lists thinking for the model.
 # All five are Q4_K_M. Pull with: ollama pull <name>

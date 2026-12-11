@@ -6,12 +6,12 @@ from typing import Any
 
 import pytest
 
-from back_office.adapter import ModelNotLocalError
-from back_office.decide.backends import BackendError
-from back_office.decide.core import DecisionSetup, LogScope, decide
-from back_office.decide.source import Content
-from back_office.decide.switch import CloudGate, SourcePolicy
-from back_office.logs import JsonlLogger, LogRecord, StepStatus, StepType
+from hugo.adapter import ModelNotLocalError
+from hugo.decide.backends import BackendError
+from hugo.decide.core import DecisionSetup, LogScope, decide
+from hugo.decide.source import Content
+from hugo.decide.switch import CloudGate, SourcePolicy
+from hugo.logs import JsonlLogger, LogRecord, StepStatus, StepType
 from tests.decide_fakes import (
     CONTEXT,
     OPTIONS,

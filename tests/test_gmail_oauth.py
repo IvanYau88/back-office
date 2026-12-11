@@ -8,9 +8,9 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from back_office.gmail.errors import LoginError
-from back_office.gmail.oauth import LoopbackReceiver, Pkce, consent_url
-from back_office.gmail.policy import AUTH_URL, GMAIL_READONLY_SCOPE
+from hugo.gmail.errors import LoginError
+from hugo.gmail.oauth import LoopbackReceiver, Pkce, consent_url
+from hugo.gmail.policy import AUTH_URL, GMAIL_READONLY_SCOPE
 
 
 def test_pkce_challenge_is_the_s256_of_the_verifier() -> None:

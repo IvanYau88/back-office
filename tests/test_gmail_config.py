@@ -4,14 +4,14 @@ from pathlib import Path
 
 import pytest
 
-from back_office.cli import EXIT_USAGE, main
-from back_office.config import ConfigError, GmailAppMode, load_config, parse_config
-from back_office.gmail.commands import EXIT_FAILED
+from hugo.cli import EXIT_USAGE, main
+from hugo.config import ConfigError, GmailAppMode, load_config, parse_config
+from hugo.gmail.commands import EXIT_FAILED
 from tests.test_config import REPO_ROOT, raw_config
 
 
 def test_repo_config_keeps_gmail_secrets_in_the_gitignored_dir() -> None:
-    gmail = load_config(REPO_ROOT / "back-office.toml").gmail
+    gmail = load_config(REPO_ROOT / "hugo.toml").gmail
     assert gmail.secrets_dir == REPO_ROOT / "secrets"
     assert gmail.app_mode is GmailAppMode.TESTING
 
@@ -40,8 +40,8 @@ def test_bad_gmail_values_are_rejected(tmp_path: Path, key: str, value: object, 
 
 
 def write_config(tmp_path: Path) -> Path:
-    text = (REPO_ROOT / "back-office.toml").read_text()
-    path = tmp_path / "back-office.toml"
+    text = (REPO_ROOT / "hugo.toml").read_text()
+    path = tmp_path / "hugo.toml"
     path.write_text(text.replace('log_path = "logs/steps.jsonl"', 'log_path = "out/steps.jsonl"'))
     return path
 
@@ -59,7 +59,7 @@ def test_cli_gmail_status_without_a_sign_in(
 
     captured = capsys.readouterr()
     assert captured.out == "Gmail: no accounts signed in.\n"
-    assert "Run `back-office gmail-login --account <label>` to sign in" in captured.err
+    assert "Run `hugo gmail-login --account <label>` to sign in" in captured.err
     assert (tmp_path / "out" / "steps.jsonl").read_text().count("\n") == 1
 
 
@@ -92,7 +92,7 @@ def test_cli_gmail_labels_without_a_sign_in(
 
     captured = capsys.readouterr()
     assert captured.out == ""
-    assert "Run `back-office gmail-login --account work` to sign in." in captured.err
+    assert "Run `hugo gmail-login --account work` to sign in." in captured.err
     assert (tmp_path / "out" / "steps.jsonl").read_text().count("\n") == 1
 
 
