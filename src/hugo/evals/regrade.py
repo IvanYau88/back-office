@@ -6,8 +6,9 @@ current grader, so a report can show both.
 
 Only a graded answer can be regraded. An attempt that has no parseable saved answer (an error,
 a tool call, or an output cut short when it was saved) is counted under its own status and keeps
-its recorded outcome. The recorded verdict is also checked against the original grader run on the
-same saved answer; an attempt where they differ is counted separately, not guessed at.
+its recorded outcome. The recorded verdict is also checked against the grader version that recorded
+it, run again on the same saved answer; an attempt where they differ is counted separately, not
+guessed at.
 """
 
 import json
@@ -21,7 +22,7 @@ from typing import Any
 
 from hugo.adapter import ChatResult
 from hugo.evals.cases import Suite, SuiteCases, SummaryCase
-from hugo.evals.graders import GRADER_VERSION, ORIGINAL_GRADER_VERSION, grade_summary
+from hugo.evals.graders import GRADER_VERSION, GRADER_VERSIONS, grade_summary
 from hugo.evals.results import AttemptRecord, Record, ResultsError
 from hugo.evals.suites import Outcome, case_hash, parse_answer
 
@@ -32,7 +33,7 @@ class RegradeStatus(StrEnum):
     REGRADED = "regraded"
     NO_ANSWER = "no_answer"  # an error or a tool call: there was no graded answer
     UNPARSEABLE = "unparseable"  # saved output is cut short or does not parse
-    RECORDED_MISMATCH = "recorded_mismatch"  # the original grader disagrees with the record
+    RECORDED_MISMATCH = "recorded_mismatch"  # its own grader version disagrees with the record
     CASE_CHANGED = "case_changed"  # the case or its prompt is not the one that was run
     ALREADY_CURRENT = "already_current"  # recorded by the current grader, nothing to compare
 
@@ -63,7 +64,10 @@ class RegradeRecord:
 
 
 def regrade(records: Sequence[Record], suites: Sequence[SuiteCases]) -> list[RegradeRecord]:
-    """One record per grounded-summary attempt, in file order. Calls no model."""
+    """One record per grounded-summary attempt, in file order. Calls no model.
+
+    Raises `ResultsError` for an attempt recorded by a grader version this code does not have.
+    """
     cases: dict[str, tuple[SuiteCases, SummaryCase]] = {}
     for group in suites:
         if group.suite is Suite.GROUNDED_SUMMARY:
@@ -71,6 +75,11 @@ def regrade(records: Sequence[Record], suites: Sequence[SuiteCases]) -> list[Reg
     latest: dict[tuple[str, str, str, int], AttemptRecord] = {}
     for record in records:
         if isinstance(record, AttemptRecord) and record.suite == Suite.GROUNDED_SUMMARY.value:
+            if record.grader_version not in GRADER_VERSIONS:
+                raise ResultsError(
+                    f"{record.model} {record.case_id} run {record.run} was graded by grader "
+                    f"version {record.grader_version}, which this code does not have"
+                )
             latest[record.key] = record
     return [_regrade_one(a, cases.get(a.case_id)) for a in latest.values()]
 
@@ -113,8 +122,8 @@ def _regrade_one(
     )
     if answer is None:
         return result(RegradeStatus.UNPARSEABLE)
-    original = grade_summary(case, answer, grader_version=ORIGINAL_GRADER_VERSION)
-    if _codes(original.reasons) != [r["code"] for r in attempt.reasons]:
+    recorded = grade_summary(case, answer, grader_version=attempt.grader_version)
+    if _codes(recorded.reasons) != [r["code"] for r in attempt.reasons]:
         return result(RegradeStatus.RECORDED_MISMATCH)
     current = grade_summary(case, answer, grader_version=GRADER_VERSION)
     return result(

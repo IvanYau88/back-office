@@ -261,8 +261,9 @@ def test_bad_candidates_are_rejected(
 
 def test_shipped_candidates_load(base: ModelConfig) -> None:
     candidates = load_candidates(REPO_ROOT / "evals" / "candidates.toml", base)
-    assert 2 <= len(candidates) <= 5
-    assert "qwen3:14b" in [c.name for c in candidates]
+    names = [c.name for c in candidates]
+    assert len(names) == len(set(names)) >= 2
+    assert {"qwen3:14b", "gemma4:12b-it-q4_K_M"} <= set(names)
 
 
 def test_results_round_trip_and_survive_a_torn_last_line(tmp_path: Path) -> None:

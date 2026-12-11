@@ -547,7 +547,8 @@ It is never written into the real `state/`, `logs/`, or `data/` folders, and dec
 ## Model evals
 
 The eval measures candidate models on the jobs this system gives them, so the lead model and the subagent model can be chosen from data.
-The latest report is [`docs/evals/2026-11-23-fenced-report.md`](docs/evals/2026-11-23-fenced-report.md), rendered from the results file next to it.
+The latest full report is [`docs/evals/2026-11-23-fenced-report.md`](docs/evals/2026-11-23-fenced-report.md), rendered from the results file next to it.
+[`docs/evals/2026-12-11-gpt-oss-report.md`](docs/evals/2026-12-11-gpt-oss-report.md) adds `gpt-oss:20b`, pairs it with `gemma4:12b`, and records speed and memory on a 16 GB GPU.
 The earlier strict run is [`docs/evals/2026-11-20-report.md`](docs/evals/2026-11-20-report.md).
 The email cases are synthetic samples for now and get rerun on real mail after the email triage stage.
 
@@ -580,6 +581,7 @@ An interrupted run resumes where it stopped when you rerun the same command.
 If a case, its prompt, or a model setting changed since the results were recorded, the runner refuses to mix them and asks for a new results file.
 A candidate is skipped and the reason recorded when Ollama does not list tool calling for it, or thinking when `think` is on.
 A full run of 5 models takes several hours on a 16 GB GPU and keeps it busy, so do not run anything else on it meanwhile.
+`gemma4:26b-a4b-it-qat` keeps a full copy of its weights in system RAM as well, and paged heavily on a 32 GB Windows PC with WSL running, so pass `--model` to leave it out there (see [`docs/evals/2026-12-11-notes.md`](docs/evals/2026-12-11-notes.md)).
 An overnight run needs the PC awake, because a sleeping PC stops Ollama and the run with it.
 Set the Windows "When plugged in, put my device to sleep after" timeout to Never (Settings, System, Power & battery, Screen, sleep & hibernate timeouts).
 To check it, run `powercfg /query SCHEME_CURRENT SUB_SLEEP STANDBYIDLE` in a Windows terminal.
@@ -611,11 +613,12 @@ How to read the report:
 Grader versions: every attempt records `grader_version` (`GRADER_VERSION` in `evals/graders.py`), and lines recorded before the field existed count as version 1.
 Version 2 of the summary grader finds a required fact in the summary or the details, and treats "4-week" and "4 weeks" as the same (digits or number words up to twelve with hour, day, week, month, year).
 Such a fact must match as whole words, so "4 weeks" is not found in "4 weekends" or "24-week".
-Nothing else is folded, and false fact matching is the same in every version.
+Version 3 also reads no-break spaces (U+00A0, U+2007, U+202F) as plain spaces and the non-breaking hyphen (U+2011) as a plain hyphen in the summary and the details, for required and false facts, because some models write "14 May" with a narrow no-break space.
+Nothing else is folded, evidence quotes are checked as the done check checks them in every version, and false fact matching is otherwise the same in every version.
 To grade saved answers again with no model call, run `uv run hugo eval regrade evals/results.jsonl --output evals/regrade.jsonl`.
 It never changes the results file and refuses to overwrite its output.
 Each attempt gets its recorded verdict and the new one side by side, and `eval report --regrade evals/regrade.jsonl` adds a "Grader versions" table.
-An attempt with no usable saved answer, or whose recorded verdict the original grader does not reproduce, is counted under its own status and keeps its recorded outcome.
+An attempt with no usable saved answer, or whose recorded verdict the grader version that recorded it does not reproduce, is counted under its own status and keeps its recorded outcome.
 
 To add a case, add a `[[case]]` table to the suite file; loading checks it, for example that required facts appear in the source text.
 Keep every sample fictional, with addresses on the reserved `.example` domain.

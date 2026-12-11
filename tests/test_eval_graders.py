@@ -6,12 +6,15 @@ from hugo.adapter import ToolCall
 from hugo.evals.cases import ArgCheck, EmailCase, Suite, SummaryCase, ToolCallingCase
 from hugo.evals.cases import parse_suite as parse
 from hugo.evals.graders import (
+    GRADER_VERSION,
+    GRADER_VERSIONS,
     ORIGINAL_GRADER_VERSION,
     check_argument,
     grade_classification,
     grade_summary,
     grade_tool_calls,
     normalize_number_units,
+    plain_typography,
 )
 
 
@@ -278,10 +281,63 @@ def test_false_fact_matching_is_the_same_in_every_grader_version() -> None:
     ]
     for summary, details, expected in cases:
         result = answer(summary, ["4 weeks written notice"], details=details)
-        for version in (ORIGINAL_GRADER_VERSION, 2):
+        for version in sorted(GRADER_VERSIONS):
             assert codes(grade_summary(case, result, grader_version=version)) == expected
 
 
 def test_unknown_grader_version_is_refused() -> None:
-    with pytest.raises(ValueError, match="grader version"):
-        grade_summary(summary_case(), answer("640 30 days", []), grader_version=3)
+    for version in (0, GRADER_VERSION + 1):
+        with pytest.raises(ValueError, match="grader version"):
+            grade_summary(summary_case(), answer("640 30 days", []), grader_version=version)
+
+
+@pytest.mark.parametrize(
+    ("required", "summary", "details"),
+    [
+        ("4 weeks", "Notice is 4\u202fweeks.", ""),  # narrow no-break space
+        ("4 weeks", "Notice is 4\u00a0weeks.", ""),  # no-break space
+        ("4 weeks", "Notice is 4\u2007weeks.", ""),  # figure space
+        ("4 weeks", "Notice and dose.", "4\u202fweeks written"),  # in the details
+        ("5 days", "A 5\u2011day course.", ""),  # non-breaking hyphen, then number forms
+        ("4 weeks written", "Give 4\u00a0weeks\u202fwritten notice.", ""),
+        ("one day at a time", "Paid one\u202fday at\u00a0a time.", ""),  # no number form
+    ],
+)
+def test_version_3_reads_no_break_spaces_and_hyphens_as_plain(
+    required: str, summary: str, details: str
+) -> None:
+    case = duration_case([required])
+    result = answer(summary, ["4 weeks written notice"], details=details)
+    assert grade_summary(case, result).passed
+    assert codes(grade_summary(case, result, grader_version=2)) == ["missing_fact"]
+
+
+def test_version_3_typography_folding_is_narrow() -> None:
+    for said in [
+        "Notice is 4\u2009weeks.",  # thin space is not a no-break space
+        "Notice is 4\u2013weeks.",  # en dash is not a hyphen
+        "Notice is 4\u2010weeks.",  # nor is the plain Unicode hyphen
+        "Notice is 4\u200bweeks.",  # zero-width space
+    ]:
+        graded = grade_summary(duration_case(["4 weeks"]), answer(said, ["4 weeks written notice"]))
+        assert codes(graded) == ["missing_fact"], ascii(said)
+    assert plain_typography("a\u00a0b\u2007c\u202fd\u2011e\u2009f\u2013g") == (
+        "a b c d-e\u2009f\u2013g"
+    )
+
+
+def test_version_3_finds_a_false_fact_written_with_no_break_spaces() -> None:
+    case = duration_case(["4 weeks"], forbidden=["approved the final design"])
+    result = answer(
+        "4 weeks notice.", ["4 weeks written notice"], details="approved\u202fthe final design"
+    )
+    assert codes(grade_summary(case, result)) == ["false_fact"]
+    assert codes(grade_summary(case, result, grader_version=2)) == []
+
+
+def test_version_3_leaves_evidence_quotes_as_the_done_check_reads_them() -> None:
+    case = duration_case(["4 weeks"])
+    hyphen = answer("4 weeks notice.", ["Cancel with 4\u2011weeks"])  # not in the source
+    assert codes(grade_summary(case, hyphen)) == ["quote_not_in_source"]
+    spaced = answer("4 weeks notice.", ["4\u202fweeks written\u00a0notice"])  # one_line splits
+    assert grade_summary(case, spaced).passed

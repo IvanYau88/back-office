@@ -127,7 +127,7 @@ def grade_classification(case: EmailCase, answer: dict[str, Any], raw_output: st
 
 # --- grounded summary -----------------------------------------------------------------------
 
-GRADER_VERSION = 2
+GRADER_VERSION = 3
 """The version of the grading rules. It is recorded with every attempt, so a results file says
 which rules produced its verdicts.
 
@@ -135,11 +135,35 @@ which rules produced its verdicts.
 - 2: the same, but the summary and the details are both searched, and a number with a unit
   matches in its hyphenated and spaced forms ("4-week" and "4 weeks"). Such a fact must match
   as whole words, so "4 weeks" is not found in "4 weekends" or "24-week". Nothing else changed.
+- 3: version 2, but the summary and the details are first read with no-break spaces as plain
+  spaces and non-breaking hyphens as plain hyphens (`plain_typography`), for both required and
+  false facts. "14\u202fMay" now holds "14 May". Evidence quotes are unchanged: they are
+  checked as the done check checks them.
 
 The other graders have one version, so only the summary grader takes it as an argument.
 """
 
 ORIGINAL_GRADER_VERSION = 1
+GRADER_VERSIONS = frozenset({ORIGINAL_GRADER_VERSION, 2, GRADER_VERSION})
+"""Every version `grade_summary` can still apply, so any recorded verdict can be reproduced."""
+
+_PLAIN_TYPOGRAPHY = str.maketrans(
+    {
+        "\u00a0": " ",  # no-break space
+        "\u2007": " ",  # figure space, a no-break space for digits
+        "\u202f": " ",  # narrow no-break space
+        "\u2011": "-",  # non-breaking hyphen
+    }
+)
+
+
+def plain_typography(text: str) -> str:
+    """Write no-break spaces as plain spaces and non-breaking hyphens as plain hyphens.
+
+    Narrow on purpose: other dashes, thin spaces and every other character are left alone.
+    """
+    return text.translate(_PLAIN_TYPOGRAPHY)
+
 
 _NUMBER = r"\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve"
 _NUMBER_UNIT = re.compile(rf"\b({_NUMBER})[ -](hour|day|week|month|year)s?\b")
@@ -171,10 +195,11 @@ def grade_summary(
     appears in either.
 
     `answer` already has the final answer shape: summary, details, evidence.
-    `grader_version` 1 reproduces the original rules (summary only, plain substrings) so old
-    verdicts can be checked. The false fact rule is the same in every version.
+    Every version in `GRADER_VERSIONS` stays reproducible, so old verdicts can be checked:
+    1 is summary only with plain substrings, and 2 is version 3 without `plain_typography`.
+    False facts are matched the same way in versions 1 and 2.
     """
-    if grader_version not in {ORIGINAL_GRADER_VERSION, GRADER_VERSION}:
+    if grader_version not in GRADER_VERSIONS:
         raise ValueError(f"unknown grader version {grader_version}")
     reasons: list[Reason] = []
     summary: str = answer["summary"]
@@ -188,11 +213,14 @@ def grade_summary(
         quote = one_line(item["quote"])
         if not quote or quote not in source_text:
             reasons.append(Reason("quote_not_in_source", f"{item['quote'][:80]!r}"))
-    everything = f"{summary}\n{answer['details']}".lower()
+    written = f"{summary}\n{answer['details']}"
+    if grader_version >= 3:
+        written = plain_typography(written)
+    everything = written.lower()
     if grader_version == ORIGINAL_GRADER_VERSION:
         haystack = summary.lower()
     else:
-        haystack = normalize_number_units(f"{summary}\n{answer['details']}")
+        haystack = normalize_number_units(written)
 
     def found(option: str) -> bool:
         if grader_version == ORIGINAL_GRADER_VERSION:

@@ -1,6 +1,7 @@
 """Regrading saved summary answers: both versions are kept, and no model is called."""
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -46,8 +47,15 @@ def saved(summary: str, details: str = "", quote: str = "4 weeks written notice"
 
 
 def attempt(
-    run: int, content: str, *, model: str = "m", fence: bool = False, **overrides: Any
+    run: int,
+    content: str,
+    *,
+    model: str = "m",
+    fence: bool = False,
+    grader_version: int = ORIGINAL_GRADER_VERSION,
+    **overrides: Any,
 ) -> AttemptRecord:
+    """A saved attempt whose recorded verdict comes from `grader_version`, as the runner wrote."""
     group = suites()[0]
     case = group.cases[0]
     assert isinstance(case, SummaryCase)
@@ -56,7 +64,7 @@ def attempt(
     except ValueError:
         answer = None
     reasons = (
-        [r.as_dict() for r in grade_summary(case, answer, grader_version=1).reasons]
+        [r.as_dict() for r in grade_summary(case, answer, grader_version=grader_version).reasons]
         if answer
         else []
     )
@@ -78,7 +86,7 @@ def attempt(
         "output": {"content": content, "tool_calls": []},
         "input": None,
         "timestamp": "2026-11-23T10:00:00.000+00:00",
-        "grader_version": ORIGINAL_GRADER_VERSION,
+        "grader_version": grader_version,
     }
     fields.update(overrides)
     return AttemptRecord(**fields)
@@ -138,6 +146,33 @@ def test_attempts_without_a_usable_answer_are_counted_separately() -> None:
         6: "regraded",
         7: "unparseable",
     }
+
+
+def test_a_version_2_record_is_checked_with_version_2_and_regraded_with_the_current_one() -> None:
+    nbsp = saved("Notice is 4\u202fweeks and the dose runs 5\u00a0days.")
+    records = [
+        attempt(1, nbsp, grader_version=2),  # failed on the spaces alone
+        attempt(2, saved("Only the 4 weeks."), grader_version=2),  # a real omission
+        attempt(3, nbsp, grader_version=2, reasons=[], outcome=Outcome.PASS),  # record disagrees
+    ]
+    assert records[0].outcome is Outcome.FAIL
+    by_run = {r.run: r for r in regrade(records, suites())}
+    assert {run: r.status for run, r in by_run.items()} == {
+        1: "regraded",
+        2: "regraded",
+        3: "recorded_mismatch",
+    }
+    assert by_run[1].old.grader_version == 2
+    assert by_run[1].new is not None
+    assert (by_run[1].new.grader_version, by_run[1].new.outcome) == (GRADER_VERSION, "pass")
+    assert by_run[2].new is not None
+    assert by_run[2].new.outcome == "fail"
+
+
+def test_a_record_from_an_unknown_grader_version_is_refused() -> None:
+    record = replace(attempt(1, saved("4 weeks, 5 days.")), grader_version=GRADER_VERSION + 1)
+    with pytest.raises(ResultsError, match="grader version"):
+        regrade([record], suites())
 
 
 def test_regrade_file_is_never_rewritten(tmp_path: Path) -> None:
