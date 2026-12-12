@@ -1,0 +1,45 @@
+# Roadmap
+
+These skills are out of scope for now.
+Each one plugs in later as its own skill file, with its own eval and release gate, and follows the same rules: local only, one narrow model decision per call, and code for everything else.
+The notes on Inbox Zero come from the [Stage 0 survey](stage0-survey.md).
+
+## Morning briefing
+
+A short daily summary of what triage did and what needs you.
+Code collects the counts and the "needs Zoe" items from `raw_log`.
+The model only writes the wording, and a failed model call falls back to a plain list, so the briefing never goes missing.
+
+## Reply Zero
+
+Track emails you owe a reply and emails where you are waiting on someone.
+What Inbox Zero showed:
+- Who sent the last message in a thread is a deterministic check.
+- Senders with noreply-style addresses, and senders you never answer after many emails, can be skipped without a model.
+- The model only decides whether an open question remains in a thread, as one enum answer.
+- Threads should be cut by position: more of the first and latest messages, less of the middle.
+
+Stage 3 already stores thread ids and sender addresses, so this needs no data migration.
+
+## Bulk unsubscribe
+
+Suggest senders to unsubscribe from, ranked by volume and how often you read them.
+Hugo's current rules forbid unsubscribing, so this skill would only suggest, and any action would need your explicit approval per sender.
+What Inbox Zero showed:
+- Per-sender counts from a local cache make the ranking cheap.
+  Stage 3 already records them.
+- One-click unsubscribe should be sent only when the List-Unsubscribe-Post header asks for it, as RFC 8058 requires.
+- Never send a mailto unsubscribe automatically.
+
+## Discord
+
+Notifications that stay vague, such as "3 emails need you, check Hugo", with no sender, subject, or content.
+
+## Stocks
+
+Portfolio metrics computed by code on a schedule, with the model only explaining the numbers.
+
+## Browsing
+
+Fetching web pages for a skill.
+Page text is untrusted data, handled like email text.
