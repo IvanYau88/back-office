@@ -21,6 +21,11 @@ This file is the project's committed home for project-intrinsic agent knowledge:
     Code does everything else.
   - Work counts only after its checks pass.
     A failed check is retried with its exact error at most `max_retries` times (2), and then the item is marked "needs Zoe".
+- The brain (`src/hugo/brain/`) is `data/state.db`.
+  `raw_log` is append-only by SQLite trigger, and only Zoe promotes a lesson, which the schema also enforces; schema CHECKs use `IS`, because SQL lets a CHECK pass on NULL.
+  Every memory change goes through `Brain` inside a run and writes a `raw_log` entry.
+  Log data passes `store.check_log_data`; never widen it to carry bodies or credentials.
+  Schema changes are new numbered migrations in `brain/db.py`, never edits to an applied one.
 - Only `adapter.py` may talk to Ollama.
   Unit tests fake Ollama below it, at `http.client`, with `tests/fakes.py`, and must stay offline.
   `tests/integration/` calls the real Ollama and skips itself when Ollama or the model is missing.
