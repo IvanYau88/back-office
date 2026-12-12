@@ -18,17 +18,8 @@ def raw_config() -> dict[str, dict]:  # type: ignore[type-arg]
             "connect_timeout_s": 1,
             "request_timeout_s": 2.5,
         },
-        "limits": {
-            "max_steps": 3,
-            "token_budget": 100,
-            "max_retries": 2,
-            "max_repeated_calls": 1,
-        },
-        "paths": {"state_dir": "state", "log_path": "logs/steps.jsonl"},
-        "tools": {
-            "read_text_file": {"root": "docs", "max_file_bytes": 100, "max_return_bytes": 50}
-        },
-        "gmail": {"secrets_dir": "secrets", "app_mode": "testing"},
+        "limits": {"max_retries": 2},
+        "paths": {"data_dir": "data", "skills_dir": "skills"},
     }
 
 
@@ -36,43 +27,16 @@ def test_repo_config_loads_and_defaults_to_gemma4() -> None:
     config = load_config(REPO_ROOT / "hugo.toml")
     assert config.model.name == "gemma4:12b-it-q4_K_M"
     assert config.limits.max_retries == 2
-    assert config.read_text_file.root == (REPO_ROOT / "examples" / "docs")
-
-
-def test_repo_config_names_the_lead_hugo() -> None:
-    assert load_config(REPO_ROOT / "hugo.toml").lead.display_name == "Hugo"
-
-
-def test_lead_table_is_optional_and_defaults_to_a_plain_name(tmp_path: Path) -> None:
-    assert parse_config(raw_config(), base_dir=tmp_path).lead.display_name == "Lead"
-
-
-def test_lead_display_name_is_read_and_trimmed(tmp_path: Path) -> None:
-    raw = {**raw_config(), "lead": {"display_name": "  Hugo "}}
-    assert parse_config(raw, base_dir=tmp_path).lead.display_name == "Hugo"
-
-
-@pytest.mark.parametrize(
-    "lead",
-    [
-        {},
-        {"display_name": ""},
-        {"display_name": "   "},
-        {"display_name": 7},
-        {"display_name": "a" * 41},
-        {"display_name": "Hu\ngo"},
-        {"display_name": "Hugo", "role": "boss"},
-    ],
-)
-def test_bad_lead_table_is_refused(tmp_path: Path, lead: dict[str, object]) -> None:
-    with pytest.raises(ConfigError, match="lead"):
-        parse_config({**raw_config(), "lead": lead}, base_dir=tmp_path)
+    assert config.paths.data_dir == REPO_ROOT / "data"
+    assert config.paths.skills_dir == REPO_ROOT / "skills"
+    assert config.paths.state_db == REPO_ROOT / "data" / "state.db"
+    assert config.paths.memory_mirror == REPO_ROOT / "data" / "MEMORY.md"
 
 
 def test_relative_paths_resolve_against_the_base_dir(tmp_path: Path) -> None:
     config = parse_config(raw_config(), base_dir=tmp_path)
-    assert config.paths.state_dir == tmp_path / "state"
-    assert config.read_text_file.root == tmp_path / "docs"
+    assert config.paths.data_dir == tmp_path / "data"
+    assert config.paths.skills_dir == tmp_path / "skills"
 
 
 def test_missing_config_file(tmp_path: Path) -> None:
@@ -116,7 +80,7 @@ def test_other_loopback_urls_are_accepted(tmp_path: Path, url: str) -> None:
 
 def test_unknown_keys_are_rejected(tmp_path: Path) -> None:
     raw = raw_config()
-    raw["limits"]["max_step"] = 3  # typo
+    raw["limits"]["max_retry"] = 3  # typo
     with pytest.raises(ConfigError, match="unknown keys"):
         parse_config(raw, base_dir=tmp_path)
 
@@ -138,9 +102,9 @@ def test_missing_section(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("section", "key", "value"),
     [
-        ("limits", "max_steps", 0),
-        ("limits", "max_steps", True),
-        ("limits", "token_budget", "lots"),
+        ("limits", "max_retries", True),
+        ("limits", "max_retries", "two"),
+        ("paths", "data_dir", ""),
         ("limits", "max_retries", -1),
         ("model", "name", ""),
         ("model", "think", "yes"),

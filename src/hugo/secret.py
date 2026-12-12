@@ -6,10 +6,10 @@ REDACTED: Final = "<redacted>"
 
 
 class Secret:
-    """Holds a token, client secret, authorization code, or PKCE verifier.
+    """Holds a password, token, or other credential.
 
     `str`, `repr`, and `format` all print a placeholder. The value is only reachable through
-    `reveal`, which the code calls exactly where a request body or the token file is built.
+    `reveal`, which the code calls only at the one place the value is sent.
     """
 
     __slots__ = ("_value",)

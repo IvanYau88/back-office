@@ -1,4 +1,4 @@
-"""Test doubles: a scripted model adapter and helpers to build config and replies."""
+"""Test doubles: config, scripted replies, and a fake Ollama below the adapter."""
 
 import http.client
 import io
@@ -8,38 +8,11 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from hugo.adapter import (
-    AdapterError,
-    ChatResult,
-    LoadedModel,
-    Message,
-    ModelInfo,
-    ToolCall,
-    ToolSpec,
-)
-from hugo.config import (
-    AppConfig,
-    GmailAppMode,
-    GmailConfig,
-    Limits,
-    ModelConfig,
-    PathsConfig,
-    ReadTextFileConfig,
-)
-
-DEFAULT_LIMITS = Limits(
-    max_steps=8,
-    token_budget=10_000,
-    max_retries=2,
-    max_repeated_calls=1,
-)
+from hugo.adapter import ChatResult, Message, ToolCall, ToolSpec
+from hugo.config import AppConfig, Limits, ModelConfig, PathsConfig
 
 
-def make_config(
-    tmp_path: Path, *, limits: Limits = DEFAULT_LIMITS, root: Path | None = None
-) -> AppConfig:
-    docs = root or tmp_path / "docs"
-    docs.mkdir(exist_ok=True)
+def make_config(tmp_path: Path, *, max_retries: int = 2) -> AppConfig:
     return AppConfig(
         model=ModelConfig(
             name="fake-model",
@@ -50,15 +23,9 @@ def make_config(
             connect_timeout_s=1.0,
             request_timeout_s=1.0,
         ),
-        limits=limits,
-        paths=PathsConfig(state_dir=tmp_path / "state", log_path=tmp_path / "logs" / "steps.jsonl"),
-        read_text_file=ReadTextFileConfig(root=docs, max_file_bytes=10_000, max_return_bytes=2_000),
-        gmail=make_gmail_config(tmp_path),
+        limits=Limits(max_retries=max_retries),
+        paths=PathsConfig(data_dir=tmp_path / "data", skills_dir=tmp_path / "skills"),
     )
-
-
-def make_gmail_config(tmp_path: Path, *, mode: GmailAppMode = GmailAppMode.TESTING) -> GmailConfig:
-    return GmailConfig(secrets_dir=tmp_path / "secrets", app_mode=mode)
 
 
 def reply(
@@ -78,15 +45,6 @@ def reply(
     )
 
 
-def final_answer(summary: str, source: str, quote: str, details: str = "Details.") -> ChatResult:
-    body = {
-        "summary": summary,
-        "details": details,
-        "evidence": [{"source": source, "quote": quote}],
-    }
-    return reply(json.dumps(body))
-
-
 class ScriptedAdapter:
     """Replays a fixed list of replies and records every request it receives."""
 
@@ -104,60 +62,6 @@ class ScriptedAdapter:
         if isinstance(item, Exception):
             raise item
         return item
-
-
-class FakeHost:
-    """An eval host: answers chat with `respond` and fakes Ollama's model management."""
-
-    def __init__(
-        self,
-        name: str,
-        respond: Callable[[list[Message], tuple[str, ...]], ChatResult | Exception],
-        *,
-        capabilities: tuple[str, ...] = ("completion", "tools", "thinking"),
-        loaded: Sequence[LoadedModel] = (),
-        reachable: bool = True,
-    ) -> None:
-        self.model = name
-        self._respond = respond
-        self.capabilities = capabilities
-        self.resident: list[LoadedModel] = list(loaded)
-        self.reachable = reachable
-        self.unloaded: list[str] = []
-        self.chats = 0
-
-    def chat(self, messages: Sequence[Message], tools: Sequence[ToolSpec]) -> ChatResult:
-        self.chats += 1
-        item = self._respond([dict(m) for m in messages], tuple(t.name for t in tools))
-        if isinstance(item, Exception):
-            raise item
-        if not any(m.name == self.model for m in self.resident):
-            self.resident.append(LoadedModel(self.model, 1_000, 1_000))
-        return item
-
-    def server_version(self) -> str:
-        if not self.reachable:
-            raise AdapterError("cannot reach Ollama")
-        return "0.0.test"
-
-    def describe(self) -> ModelInfo:
-        return ModelInfo(
-            name=self.model,
-            family="fake",
-            parameter_size="1B",
-            quantization="Q4_K_M",
-            license="Apache License Version 2.0",
-            capabilities=self.capabilities,
-            disk_bytes=900,
-        )
-
-    def loaded(self) -> tuple[LoadedModel, ...]:
-        return tuple(self.resident)
-
-    def unload(self, name: str | None = None) -> None:
-        target = name or self.model
-        self.unloaded.append(target)
-        self.resident = [m for m in self.resident if m.name != target]
 
 
 # ---- a fake Ollama below the adapter, at http.client --------------------------------------------
@@ -181,7 +85,7 @@ def fake_ollama_port(handler: OllamaHandler) -> int:
 
 
 MODEL = ModelConfig(
-    name="fake-summarizer",
+    name="fake-local-model",
     base_url="http://127.0.0.1:11434",
     num_ctx=4096,
     temperature=0.0,
@@ -239,8 +143,8 @@ class _FakeOllamaConnection:
 
 def http_connection(host: str, port: int | None = None, **kwargs: Any) -> Any:
     """Stands in for `http.client.HTTPConnection`: a registered loopback port gets its fake
-    Ollama, and anything else gets the real class, so integration and browser tests still
-    reach real servers."""
+    Ollama, and anything else gets the real class, so integration tests still reach a real
+    server."""
     handler = FAKE_OLLAMA_PORTS.get(port or 80)
     if host == "127.0.0.1" and handler is not None:
         return _FakeOllamaConnection(handler)
