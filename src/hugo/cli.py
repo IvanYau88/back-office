@@ -12,7 +12,7 @@ import json
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import TextIO
+from typing import Any, TextIO
 
 from hugo.brain.db import BrainError
 from hugo.brain.mirror import mirror_after_runs, write_mirror
@@ -20,12 +20,17 @@ from hugo.brain.retrieval import recall
 from hugo.brain.scopes import ScopeError
 from hugo.brain.store import Brain, FactStatus, LessonStatus
 from hugo.config import AppConfig, ConfigError, load_config
+from hugo.mail.imap import MailClient, MailError, connect
+from hugo.mail.policy import MailPolicyError
 from hugo.model.backends import make_backend
 from hugo.model.client import DecisionStatus, ModelClient
 from hugo.model.http import ModelError
 from hugo.model.selfcheck import run_selfcheck
 from hugo.model.trace import TraceWriter
+from hugo.secrets_env import SecretsError, yahoo_account
 from hugo.skills.loader import SkillError, load_skill, skill_names
+from hugo.triage.export import ExportError, export_for_labelling, label_help
+from hugo.triage.pipeline import SKILL_NAME, run_triage
 
 DEFAULT_CONFIG = Path("hugo.toml")
 CLI_SKILL = "cli"
@@ -97,6 +102,8 @@ def build_parser() -> argparse.ArgumentParser:
     checked.add_argument("--think", action="store_true", help="ask the model to think first")
     checked.set_defaults(handler=_model_check)
 
+    _add_mail_commands(groups)
+
     skill = groups.add_parser("skill", help="skill files").add_subparsers(
         dest="action", required=True
     )
@@ -105,6 +112,32 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("names", nargs="*", help="default: every skill")
     check.set_defaults(handler=_skill_check)
     return parser
+
+
+def _add_mail_commands(groups: Any) -> None:
+    mail = groups.add_parser("mail", help="the Yahoo mailbox, read-only").add_subparsers(
+        dest="action", required=True
+    )
+    mail.add_parser("folders", help="list folders and which ones triage reads").set_defaults(
+        handler=_mail_folders
+    )
+    export = mail.add_parser("export", help="write recent emails to data/eval/ for labelling")
+    export.add_argument("--inbox", type=int, default=80, help="newest inbox emails (default: 80)")
+    export.add_argument("--spam", type=int, default=20, help="newest spam emails (default: 20)")
+    export.add_argument(
+        "--force", action="store_true", help="replace an existing export, keeping a backup"
+    )
+    export.set_defaults(handler=_mail_export)
+
+    triage = groups.add_parser("triage", help="label recent mail; a dry run unless --live")
+    triage.add_argument("--limit", type=int, help="inbox emails to read (default: from config)")
+    triage.add_argument("--spam-limit", type=int, help="spam emails to read (default: config)")
+    triage.add_argument(
+        "--live",
+        action="store_true",
+        help="move mail into Hugo/ folders; needs allow_moves = true in hugo.toml",
+    )
+    triage.set_defaults(handler=_triage)
 
 
 def main(argv: Sequence[str] | None = None, out: TextIO | None = None) -> int:
@@ -118,7 +151,16 @@ def main(argv: Sequence[str] | None = None, out: TextIO | None = None) -> int:
     command: Command = args.handler
     try:
         return command(args, config, stream)
-    except (BrainError, ScopeError, SkillError, ModelError) as exc:
+    except (
+        BrainError,
+        ScopeError,
+        SkillError,
+        ModelError,
+        MailError,
+        MailPolicyError,
+        SecretsError,
+        ExportError,
+    ) as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 1
 
@@ -348,3 +390,111 @@ def _model_check(args: argparse.Namespace, config: AppConfig, out: TextIO) -> in
     print(f"run {report.run_id}", file=out)
     print(f"trace {report.trace}", file=out)
     return 0 if report.all_valid else 1
+
+
+def _mail(config: AppConfig, *, live: bool) -> MailClient:
+    account = yahoo_account(config.paths.env_file)
+    return connect(account, host=config.mail.host, live=live, timeout=config.mail.timeout_s)
+
+
+def _mail_folders(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
+    mail = _mail(config, live=False)
+    try:
+        folders = mail.folders()
+        boxes = mail.mailboxes()
+        can_move = mail.can_move
+    finally:
+        mail.close()
+    for folder in folders:
+        flags = " ".join(folder.flags)
+        print(f"{folder.name:30} {flags}", file=out)
+    print("", file=out)
+    print(f"inbox  {boxes.inbox.name}", file=out)
+    junk = boxes.junk.name if boxes.junk else "none found"
+    print(f"spam   {junk} (found by {boxes.junk_found_by})", file=out)
+    print(f"sent   {boxes.sent.name if boxes.sent else 'none found'}", file=out)
+    print(f"MOVE   {'offered' if can_move else 'not offered, so live runs cannot move'}", file=out)
+    return 0
+
+
+def _mail_export(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
+    if args.inbox < 0 or args.spam < 0:
+        raise ExportError("--inbox and --spam must be 0 or more")
+    brain = _open(config)
+    mail = _mail(config, live=False)
+    try:
+        result = export_for_labelling(
+            brain,
+            mail,
+            config.paths.eval_dir,
+            inbox_count=args.inbox,
+            spam_count=args.spam,
+            history_days=config.triage.history_days,
+            force=args.force,
+        )
+    finally:
+        mail.close()
+        brain.close()
+    print(f"exported {result.inbox} inbox and {result.spam} spam emails", file=out)
+    print(f"label them in {result.csv_path}", file=out)
+    print(f"model inputs  {result.inputs_path}", file=out)
+    if result.backup is not None:
+        print(f"the previous export is kept at {result.backup}", file=out)
+    print(label_help(), file=out)
+    return 0
+
+
+def _triage(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
+    if args.live and not config.triage.allow_moves:
+        raise MailPolicyError("live runs are off: set allow_moves = true in hugo.toml first")
+    inbox_limit = args.limit if args.limit is not None else config.triage.inbox_limit
+    spam_limit = args.spam_limit if args.spam_limit is not None else config.triage.spam_limit
+    if inbox_limit < 1 or spam_limit < 0:
+        raise MailPolicyError("--limit must be at least 1 and --spam-limit at least 0")
+    skill = load_skill(config.paths.skills_dir, SKILL_NAME)
+    brain = _open(config)
+    try:
+        model = ModelClient(
+            make_backend(config.model),
+            max_retries=config.limits.max_retries,
+            brain=brain,
+            traces=TraceWriter(config.paths.traces_dir),
+        )
+        model.verify_local()
+        mail = _mail(config, live=args.live)
+        try:
+            if args.live and not mail.can_move:
+                raise MailPolicyError("the server does not offer MOVE, so Hugo moves nothing")
+            report = run_triage(
+                brain,
+                model,
+                mail,
+                skill,
+                inbox_limit=inbox_limit,
+                spam_limit=spam_limit,
+                history_days=config.triage.history_days,
+                live=args.live,
+            )
+        finally:
+            mail.close()
+    finally:
+        brain.close()
+    for email in report.emails:
+        where = "spam " if email.in_spam else "inbox"
+        outcome = email.label or email.status
+        target = email.planned_folder or "stays"
+        if email.planned_folder and not report.live:
+            target = f"would go to {email.planned_folder}"
+        elif email.moved:
+            target = f"moved to {email.planned_folder}"
+        subject = email.subject if len(email.subject) <= 50 else email.subject[:47] + "..."
+        print(
+            f"{where} {outcome:15} {email.decided_by:5} {email.seconds:5.1f}s  {target:32} "
+            f"{email.sender[:30]:30} {subject}",
+            file=out,
+        )
+    print("", file=out)
+    print(report.summary(), file=out)
+    print(f"run {report.run_id}", file=out)
+    print(f"trace {config.paths.traces_dir / (report.run_id + '.jsonl')}", file=out)
+    return 0

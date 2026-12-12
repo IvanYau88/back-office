@@ -19,7 +19,9 @@ def raw_config() -> dict[str, dict]:  # type: ignore[type-arg]
             "request_timeout_s": 2.5,
         },
         "limits": {"max_retries": 2},
-        "paths": {"data_dir": "data", "skills_dir": "skills"},
+        "paths": {"data_dir": "data", "skills_dir": "skills", "env_file": ".env"},
+        "mail": {"host": "imap.mail.yahoo.com", "timeout_s": 30},
+        "triage": {"inbox_limit": 50, "spam_limit": 20, "history_days": 7, "allow_moves": False},
     }
 
 

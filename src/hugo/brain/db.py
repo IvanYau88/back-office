@@ -98,6 +98,38 @@ _MIGRATIONS: tuple[str, ...] = (
         PRIMARY KEY (lesson_id, run_id)
     ) STRICT;
     """,
+    # 2: mail triage. Operational state, not memory: the history is in raw_log.
+    """
+    CREATE TABLE senders (
+        address      TEXT PRIMARY KEY,
+        domain       TEXT NOT NULL,
+        zoe_wrote_to INTEGER CHECK (zoe_wrote_to IS NULL OR zoe_wrote_to >= 0),
+        received     INTEGER CHECK (received IS NULL OR received >= 0),
+        checked_at   TEXT NOT NULL
+    ) STRICT;
+
+    CREATE TABLE messages (
+        id             INTEGER PRIMARY KEY AUTOINCREMENT,
+        account        TEXT NOT NULL,
+        folder         TEXT NOT NULL,
+        uidvalidity    INTEGER NOT NULL,
+        uid            INTEGER NOT NULL,
+        message_id     TEXT NOT NULL DEFAULT '',
+        in_reply_to    TEXT NOT NULL DEFAULT '',
+        sender         TEXT NOT NULL DEFAULT '',
+        sent_at        TEXT NOT NULL DEFAULT '',
+        label          TEXT,
+        status         TEXT NOT NULL CHECK (status IN ('labelled', 'needs_zoe', 'model_error')),
+        decided_by     TEXT NOT NULL CHECK (decided_by IN ('model', 'code', 'none')),
+        planned_folder TEXT,
+        moved_to       TEXT,
+        run_id         TEXT NOT NULL REFERENCES runs (id),
+        updated_at     TEXT NOT NULL,
+        UNIQUE (account, folder, uidvalidity, uid)
+    ) STRICT;
+    CREATE INDEX messages_message_id ON messages (message_id);
+    CREATE INDEX messages_sender ON messages (sender);
+    """,
 )
 
 SCHEMA_VERSION = len(_MIGRATIONS)

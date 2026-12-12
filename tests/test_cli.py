@@ -5,7 +5,9 @@ from pathlib import Path
 import pytest
 
 from hugo.cli import main
+from hugo.mail.imap import MailClient
 from tests.fakes import FakeOllama, fake_port
+from tests.mail_fakes import FakeImap, raw_email
 from tests.skill_fakes import write_skill
 
 CONFIG = """
@@ -24,6 +26,17 @@ max_retries = 2
 [paths]
 data_dir = "data"
 skills_dir = "skills"
+env_file = ".env"
+
+[mail]
+host = "imap.mail.yahoo.com"
+timeout_s = 5.0
+
+[triage]
+inbox_limit = 10
+spam_limit = 5
+history_days = 7
+allow_moves = false
 """
 
 
@@ -179,3 +192,86 @@ def test_model_check_refuses_a_cloud_model_loudly(
     assert code == 1
     assert "is an Ollama cloud model" in capsys.readouterr().err
     assert fake.requests == []
+
+
+def mail_setup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answers: list[str]
+) -> tuple[Path, list[FakeImap]]:
+    fake = FakeOllama(answers=[json.dumps({"label": a}) for a in answers])
+    config = model_check_config(tmp_path, fake)
+    env = tmp_path / ".env"
+    env.write_text("YAHOO_ADDRESS=zoe@yahoo.example\nYAHOO_APP_PASSWORD=abcd efgh\n")
+    env.chmod(0o600)
+    skills = tmp_path / "skills"
+    skills.mkdir(exist_ok=True)
+    (skills / "yahoo-triage.md").write_text(
+        (Path(__file__).resolve().parents[1] / "skills" / "yahoo-triage.md").read_text()
+    )
+    opened: list[FakeImap] = []
+
+    def fake_connect(account: object, *, host: str, live: bool, timeout: float) -> MailClient:
+        imap = FakeImap(live=live)
+        imap.add("INBOX", raw_email(), sender="billing@power.example")
+        imap.add(
+            "Bulk", raw_email(sender="x@lotto.example", subject="You won"), sender="x@lotto.example"
+        )
+        opened.append(imap)
+        return MailClient(imap, live=live)
+
+    monkeypatch.setattr("hugo.cli.connect", fake_connect)
+    return config, opened
+
+
+def test_triage_runs_dry_and_reports_each_email(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config, opened = mail_setup(tmp_path, monkeypatch, ["receipts_bills", "spam"])
+    code, out = hugo(config, "triage")
+    assert code == 0
+    assert "would go to Hugo/Receipts" in out
+    assert "spam  spam" in out
+    assert "Triage dry run: 2 labelled, 1 would move, 0 need Zoe" in out
+    assert opened[0].changes() == []
+    assert "Triage dry run" in (tmp_path / "data" / "MEMORY.md").read_text()
+
+
+def test_triage_live_is_refused_until_moves_are_allowed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config, opened = mail_setup(tmp_path, monkeypatch, [])
+    assert hugo(config, "triage", "--live")[0] == 1
+    assert "allow_moves = true" in capsys.readouterr().err
+    assert opened == []
+
+
+def test_mail_folders_shows_what_triage_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config, _ = mail_setup(tmp_path, monkeypatch, [])
+    code, out = hugo(config, "mail", "folders")
+    assert code == 0
+    assert "spam   Bulk (found by special-use flag)" in out
+    assert "sent   Sent" in out
+    assert "MOVE   offered" in out
+
+
+def test_mail_export_writes_the_labelling_file_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config, _ = mail_setup(tmp_path, monkeypatch, [])
+    code, out = hugo(config, "mail", "export")
+    assert code == 0
+    assert "exported 1 inbox and 1 spam emails" in out
+    assert "Labels: important, personal" in out
+    assert (tmp_path / "data" / "eval" / "emails.csv").is_file()
+    assert hugo(config, "mail", "export")[0] == 1
+    assert "may hold your labels" in capsys.readouterr().err
+
+
+def test_a_missing_env_file_is_a_clear_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config, _ = mail_setup(tmp_path, monkeypatch, [])
+    (tmp_path / ".env").unlink()
+    assert hugo(config, "mail", "folders")[0] == 1
+    assert "cannot read" in capsys.readouterr().err

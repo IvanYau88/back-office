@@ -1,7 +1,7 @@
 # Hugo
 
 Hugo is a personal life-admin agent: one agent on one local model, running entirely on this desktop.
-Its first job is Yahoo Mail triage.
+Its first job is Yahoo Mail triage (see [Yahoo triage](#yahoo-triage)).
 No email content, memory, or credentials leave the machine, and there are no cloud model calls.
 
 Hugo is being rebuilt as a single agent in stages, each stopping for review.
@@ -112,6 +112,82 @@ uv run hugo model check --think    # thinking on, if the model supports it
 
 It runs a built-in skill over five made-up emails through the same path as real decisions.
 
+## Yahoo triage
+
+The first job is sorting Yahoo Mail.
+It reads the newest mail in the inbox and the spam folder, labels each email, and plans where it goes.
+It never deletes, sends, replies, or unsubscribes.
+
+### Set up the Yahoo account
+
+1. In Yahoo, open Account Info, then Account Security, and choose Generate app password.
+   This is a separate password for Hugo, not your normal one, and you can revoke it there at any time.
+2. Copy `.env.example` to `.env`, fill in `YAHOO_ADDRESS` and `YAHOO_APP_PASSWORD`, and make it readable by you only:
+
+```
+cp .env.example .env
+chmod 600 .env
+```
+
+Hugo refuses a `.env` that others can read.
+The password is only ever used for the IMAP login and never printed or logged.
+
+### What Hugo may do to the mailbox
+
+Every IMAP command passes one allow-list (`src/hugo/mail/policy.py`) inside `imaplib` itself, before it is sent:
+
+- It connects only to `imap.mail.yahoo.com` on port 993 with certificate checks.
+- It reads with EXAMINE (read-only) in a dry run, and fetches with BODY.PEEK, which never marks mail as read.
+- The only change it can make is moving mail into a folder under `Hugo/`, and creating such a folder, and only in a live run on a server that offers the MOVE command.
+- Delete, expunge, close, copy, store flags, append, and rename are refused.
+
+### Run it
+
+```
+uv run hugo mail folders     # the folders, which one is spam, and whether MOVE is offered
+uv run hugo triage           # a dry run: reads and labels, moves nothing
+```
+
+Folders are found with LIST, never assumed: the spam folder is the one with the `\Junk` flag, or a folder named like Bulk, Spam, or Junk.
+Each email gets one label: important, personal, receipts_bills, newsletter, promo, cold_outreach, or spam, or it is left for you as unsure or "needs Zoe".
+
+| Found in | Label | Goes to |
+|---|---|---|
+| inbox | important, personal, unsure, needs Zoe | stays in the inbox |
+| inbox | receipts_bills | Hugo/Receipts |
+| inbox | newsletter | Hugo/Newsletters |
+| inbox | promo | Hugo/Promo |
+| inbox | cold_outreach | Hugo/Cold |
+| inbox | spam | Hugo/Review, never deleted |
+| spam folder | spam, unsure, needs Zoe | stays where it is |
+| spam folder | any other label | Hugo/Rescued |
+
+A dry run prints each email's label and where it would go, and writes the decisions to the raw log, `data/MEMORY.md`, and a trace.
+Moving is off until you set `allow_moves = true` in `hugo.toml` and start the run with `--live`.
+
+### How a label is decided
+
+Cheap checks run first, and the model only judges what they cannot settle:
+
+1. A promoted rule lesson for the sender or their domain decides the label in code.
+2. A known newsletter platform with an unsubscribe link, from a sender you have never written to, is a newsletter.
+3. Otherwise the model sees the sender, the subject, a short snippet of visible text, and facts code found: whether you have written to the sender, how many earlier emails came from them, unsubscribe and mailing-list headers, an automatic sender address, and receipt or bill words.
+   Code then checks its answer against those facts.
+   `cold_outreach` is only allowed for a true first contact, and mail from someone you have written to is never spam.
+   If the sender's history cannot be read, it counts as known contact, because blocking a real person costs more than letting a pitch through.
+
+Before the model sees an email, hidden HTML, comments, invisible characters, and anything beyond the first 600 characters of visible text are removed.
+Sender history comes from IMAP searches of the Sent folder and the inbox, and is reused for `history_days`.
+
+### Label emails for the eval
+
+```
+uv run hugo mail export      # about 100 recent emails: 80 from the inbox, 20 from spam
+```
+
+It writes `data/eval/emails.csv` with an empty `label` column for you to fill in with one of the labels above, and `data/eval/emails.jsonl` with exactly what the model will see for each email, so the eval can run offline.
+An existing export is never overwritten unless you pass `--force`, and then the old one is kept as a backup.
+
 ## Skills
 
 Each job is one Markdown file in `skills/`, loaded only when that job runs.
@@ -134,7 +210,7 @@ uv run ruff check . && uv run ruff format --check . && uv run mypy
 ```
 
 Unit tests fake Ollama at `http.client` and need no network.
-Integration tests call the real local Ollama, and llama-server when `HUGO_LLAMA_SERVER_URL` and `HUGO_LLAMA_SERVER_MODEL` are set, and skip themselves when a server or model is missing.
+Integration tests call the real local Ollama, llama-server when `HUGO_LLAMA_SERVER_URL` and `HUGO_LLAMA_SERVER_MODEL` are set, and Yahoo read-only when `.env` has an account, and skip themselves when one is missing.
 CI runs lint, format and type checks, and the tests selected by `-m "not integration"`.
 
 ## Model evals before the restart
@@ -149,7 +225,7 @@ The harness that produced them was retired with the old design, and those files 
 hugo.toml                   the one config file, with no secrets
 .env                        secrets (gitignored)
 data/                       personal data (gitignored)
-skills/                     one Markdown file per job
+skills/                     one Markdown file per job, such as yahoo-triage.md
 src/hugo/
   config.py                 load and check the config, loopback-only model URL
   model/http.py             the only code that connects to a model server
@@ -158,6 +234,14 @@ src/hugo/
   model/client.py           one checked decision, retries, needs Zoe
   model/trace.py            data/traces/<run id>.jsonl
   model/selfcheck.py        hugo model check
+  secrets_env.py            read .env; values become Secret at once
+  mail/policy.py            the IMAP allow-list, checked on every command
+  mail/imap.py              the only code that talks to the mail server
+  mail/message.py           parse and clean one email
+  brain/mailstate.py        sender history and the message ledger
+  triage/signals.py         deterministic facts, code-settled labels, answer checks
+  triage/pipeline.py        the triage run
+  triage/export.py          hugo mail export
   secret.py                 a value that never prints, logs, or serializes
   brain/db.py               the state.db schema, its migrations, and its own rules
   brain/store.py            runs, the raw log, episodes, facts, and lessons

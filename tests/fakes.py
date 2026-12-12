@@ -12,7 +12,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from hugo.config import AppConfig, Backend, Limits, ModelConfig, PathsConfig
+from hugo.config import (
+    AppConfig,
+    Backend,
+    Limits,
+    MailConfig,
+    ModelConfig,
+    PathsConfig,
+    TriageConfig,
+)
 
 type Handler = Callable[[str, str, dict[str, Any] | None], dict[str, Any]]
 """Answers (method, path, JSON body or None) with a decoded JSON reply."""
@@ -62,7 +70,13 @@ def make_config(tmp_path: Path, *, max_retries: int = 2) -> AppConfig:
             request_timeout_s=1.0,
         ),
         limits=Limits(max_retries=max_retries),
-        paths=PathsConfig(data_dir=tmp_path / "data", skills_dir=tmp_path / "skills"),
+        paths=PathsConfig(
+            data_dir=tmp_path / "data",
+            skills_dir=tmp_path / "skills",
+            env_file=tmp_path / ".env",
+        ),
+        mail=MailConfig(host="imap.mail.yahoo.com", timeout_s=5.0),
+        triage=TriageConfig(inbox_limit=10, spam_limit=5, history_days=7, allow_moves=False),
     )
 
 

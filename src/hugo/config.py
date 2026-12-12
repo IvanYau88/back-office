@@ -52,11 +52,30 @@ class Limits:
 
 
 @dataclass(frozen=True)
+class MailConfig:
+    """The mail server. The address and app password are secrets, so they live in `.env`."""
+
+    host: str
+    timeout_s: float
+
+
+@dataclass(frozen=True)
+class TriageConfig:
+    inbox_limit: int  # newest inbox messages read per run
+    spam_limit: int  # newest spam-folder messages read per run
+    history_days: int  # how long a sender's looked-up history is reused
+    allow_moves: bool  # a live run may move mail only when this is true
+
+
+@dataclass(frozen=True)
 class PathsConfig:
-    """`data_dir` is gitignored and holds everything personal. `skills_dir` is in the repo."""
+    """`data_dir` is gitignored and holds everything personal. `skills_dir` is in the repo.
+
+    `env_file` holds secrets and must be readable by its owner only."""
 
     data_dir: Path
     skills_dir: Path
+    env_file: Path
 
     @property
     def state_db(self) -> Path:
@@ -70,12 +89,18 @@ class PathsConfig:
     def traces_dir(self) -> Path:
         return self.data_dir / "traces"
 
+    @property
+    def eval_dir(self) -> Path:
+        return self.data_dir / "eval"
+
 
 @dataclass(frozen=True)
 class AppConfig:
     model: ModelConfig
     limits: Limits
     paths: PathsConfig
+    mail: MailConfig
+    triage: TriageConfig
 
 
 _KNOWN_KEYS: dict[str, frozenset[str]] = {
@@ -91,7 +116,9 @@ _KNOWN_KEYS: dict[str, frozenset[str]] = {
         }
     ),
     "limits": frozenset({"max_retries"}),
-    "paths": frozenset({"data_dir", "skills_dir"}),
+    "paths": frozenset({"data_dir", "skills_dir", "env_file"}),
+    "mail": frozenset({"host", "timeout_s"}),
+    "triage": frozenset({"inbox_limit", "spam_limit", "history_days", "allow_moves"}),
 }
 
 
@@ -112,6 +139,8 @@ def parse_config(raw: dict[str, Any], *, base_dir: Path) -> AppConfig:
     model = _section(raw, "model")
     limits = _section(raw, "limits")
     paths = _section(raw, "paths")
+    mail = _section(raw, "mail")
+    triage = _section(raw, "triage")
     return AppConfig(
         model=ModelConfig(
             backend=_backend(model),
@@ -126,6 +155,17 @@ def parse_config(raw: dict[str, Any], *, base_dir: Path) -> AppConfig:
         paths=PathsConfig(
             data_dir=_path(paths, "data_dir", "paths", base_dir),
             skills_dir=_path(paths, "skills_dir", "paths", base_dir),
+            env_file=_path(paths, "env_file", "paths", base_dir),
+        ),
+        mail=MailConfig(
+            host=_str(mail, "host", "mail"),
+            timeout_s=_float(mail, "timeout_s", "mail", positive=True),
+        ),
+        triage=TriageConfig(
+            inbox_limit=_pos_int(triage, "inbox_limit", "triage"),
+            spam_limit=_pos_int(triage, "spam_limit", "triage", allow_zero=True),
+            history_days=_pos_int(triage, "history_days", "triage"),
+            allow_moves=_bool(triage, "allow_moves", "triage"),
         ),
     )
 

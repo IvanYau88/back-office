@@ -30,6 +30,11 @@ This file is the project's committed home for project-intrinsic agent knowledge:
   A backend's `verify_local` must prove the model is a file on this machine before any request; a loopback URL is not enough, because Ollama serves `cloud` models from 127.0.0.1.
   Unit tests fake Ollama and llama-server below our code, at `http.client`, with `tests/fakes.py`, and must stay offline.
   `tests/integration/` calls the real servers and skips itself when a server or model is missing.
+- Mail: only `src/hugo/mail/imap.py` talks to the mail server, through `GuardedIMAP`, whose `_command` runs `mail/policy.py` `check_command` on every command.
+  Widening that allow-list beyond reads and UID MOVE into `Hugo/` folders breaks a hard rule.
+  Tests use `tests/mail_fakes.py` `FakeImap`, which runs the same check, and never reach Yahoo.
+  The model sees `triage/signals.py` `model_input` only, never a raw email; `mail/message.py` strips hidden content first.
+  Lint autofixes have turned `\u` escapes into literal invisible characters twice: write them as raw-string regex escapes or `\N{NAME}`.
 - Never write the em dash character in any text.
   Long Markdown documents have one sentence per line.
 - Commits never carry an agent co-author line.
