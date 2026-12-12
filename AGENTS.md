@@ -4,7 +4,7 @@ This file is the project's committed home for project-intrinsic agent knowledge:
 
 - Setup, run, test, and layout commands are in `README.md`.
   CI runs the same lint, format, type, and offline test commands.
-- Hugo is one local agent on one local model (Ollama, `gemma4:12b` by default).
+- Hugo is one local agent on one local model (Ollama or llama-server, `gemma4:12b` by default).
   It is built in stages, listed in `docs/stage0-survey.md`, with a stop for Zoe's approval after each one.
   Do not build later-stage features early, and keep `docs/roadmap.md` items out until their stage.
 - The code before the single-agent restart is at commit `eb3cded`.
@@ -26,9 +26,10 @@ This file is the project's committed home for project-intrinsic agent knowledge:
   Every memory change goes through `Brain` inside a run and writes a `raw_log` entry.
   Log data passes `store.check_log_data`; never widen it to carry bodies or credentials.
   Schema changes are new numbered migrations in `brain/db.py`, never edits to an applied one.
-- Only `adapter.py` may talk to Ollama.
-  Unit tests fake Ollama below it, at `http.client`, with `tests/fakes.py`, and must stay offline.
-  `tests/integration/` calls the real Ollama and skips itself when Ollama or the model is missing.
+- Only `src/hugo/model/http.py` opens a connection to a model server, and every model call goes through `ModelClient.decide`.
+  A backend's `verify_local` must prove the model is a file on this machine before any request; a loopback URL is not enough, because Ollama serves `cloud` models from 127.0.0.1.
+  Unit tests fake Ollama and llama-server below our code, at `http.client`, with `tests/fakes.py`, and must stay offline.
+  `tests/integration/` calls the real servers and skips itself when a server or model is missing.
 - Never write the em dash character in any text.
   Long Markdown documents have one sentence per line.
 - Commits never carry an agent co-author line.

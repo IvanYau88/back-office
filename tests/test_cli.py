@@ -5,15 +5,16 @@ from pathlib import Path
 import pytest
 
 from hugo.cli import main
+from tests.fakes import FakeOllama, fake_port
 from tests.skill_fakes import write_skill
 
 CONFIG = """
 [model]
+backend = "ollama"
 name = "fake-model"
 base_url = "http://127.0.0.1:11434"
 num_ctx = 4096
 temperature = 0.0
-think = false
 connect_timeout_s = 1.0
 request_timeout_s = 1.0
 
@@ -126,3 +127,55 @@ def test_status_lists_runs_newest_first_even_within_one_second(config: Path) -> 
     _, status = hugo(config, "brain", "status")
     listed = [line.split()[0] for line in status.splitlines() if line.startswith("  run-")]
     assert listed == list(reversed(started))
+
+
+def model_check_config(tmp_path: Path, fake: FakeOllama) -> Path:
+    port = fake_port(fake)
+    path = tmp_path / "hugo.toml"
+    path.write_text(
+        CONFIG.replace('name = "fake-model"', f'name = "{fake.name}"').replace(
+            "127.0.0.1:11434", f"127.0.0.1:{port}"
+        )
+    )
+    return path
+
+
+def test_model_check_proves_the_model_is_local_and_answers_in_the_schema(
+    tmp_path: Path,
+) -> None:
+    labels = ["receipts_bills", "newsletter", "spam", "cold_outreach", "important"]
+    answers: list[str | dict[str, object]] = [json.dumps({"label": label}) for label in labels]
+    fake = FakeOllama(answers=answers)
+    code, out = hugo(model_check_config(tmp_path, fake), "model", "check")
+    assert code == 0
+    assert "backend   ollama" in out
+    assert "local     yes, verified before any request" in out
+    assert "schema-valid answers 5/5" in out
+    assert "prompt 1500.0 tok/s, output 60.0 tok/s" in out
+    trace = Path(out.split("trace ")[1].strip())
+    assert trace.is_file()
+    assert len(trace.read_text().splitlines()) == 5
+    assert all(chat["think"] is False for chat in fake.chats)
+    _, status = hugo(model_check_config(tmp_path, FakeOllama()), "brain", "status")
+    assert "model-check  dry run  done" in status
+
+
+def test_model_check_fails_when_answers_stay_invalid(tmp_path: Path) -> None:
+    answers: list[str | dict[str, object]] = ['{"label": "delete"}'] * 3
+    answers += ['{"label": "spam"}'] * 4
+    fake = FakeOllama(answers=answers)
+    code, out = hugo(model_check_config(tmp_path, fake), "model", "check", "--think")
+    assert code == 1
+    assert "needs_zoe" in out
+    assert "schema-valid answers 4/5" in out
+    assert all(chat["think"] is True for chat in fake.chats)
+
+
+def test_model_check_refuses_a_cloud_model_loudly(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = FakeOllama(name="gpt-oss:120b-cloud")
+    code, _ = hugo(model_check_config(tmp_path, fake), "model", "check")
+    assert code == 1
+    assert "is an Ollama cloud model" in capsys.readouterr().err
+    assert fake.requests == []

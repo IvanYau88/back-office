@@ -20,6 +20,11 @@ from hugo.brain.retrieval import recall
 from hugo.brain.scopes import ScopeError
 from hugo.brain.store import Brain, FactStatus, LessonStatus
 from hugo.config import AppConfig, ConfigError, load_config
+from hugo.model.backends import make_backend
+from hugo.model.client import DecisionStatus, ModelClient
+from hugo.model.http import ModelError
+from hugo.model.selfcheck import run_selfcheck
+from hugo.model.trace import TraceWriter
 from hugo.skills.loader import SkillError, load_skill, skill_names
 
 DEFAULT_CONFIG = Path("hugo.toml")
@@ -83,6 +88,15 @@ def build_parser() -> argparse.ArgumentParser:
     recalled.add_argument("--sender", help="the sender address of the email")
     recalled.set_defaults(handler=_recall)
 
+    model = groups.add_parser("model", help="the local model").add_subparsers(
+        dest="action", required=True
+    )
+    checked = model.add_parser(
+        "check", help="prove the model is local and answers in the schema, and time it"
+    )
+    checked.add_argument("--think", action="store_true", help="ask the model to think first")
+    checked.set_defaults(handler=_model_check)
+
     skill = groups.add_parser("skill", help="skill files").add_subparsers(
         dest="action", required=True
     )
@@ -104,7 +118,7 @@ def main(argv: Sequence[str] | None = None, out: TextIO | None = None) -> int:
     command: Command = args.handler
     try:
         return command(args, config, stream)
-    except (BrainError, ScopeError, SkillError) as exc:
+    except (BrainError, ScopeError, SkillError, ModelError) as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 1
 
@@ -287,3 +301,50 @@ def _skill_check(args: argparse.Namespace, config: AppConfig, out: TextIO) -> in
             file=out,
         )
     return 1 if failed else 0
+
+
+def _model_check(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
+    brain = _open(config)
+    try:
+        traces = TraceWriter(config.paths.traces_dir)
+        client = ModelClient(
+            make_backend(config.model),
+            max_retries=config.limits.max_retries,
+            brain=brain,
+            traces=traces,
+        )
+        report = run_selfcheck(client, brain, think=args.think, trace_dir=config.paths.traces_dir)
+    finally:
+        brain.close()
+    info = report.info
+    print(f"backend   {info.backend}", file=out)
+    print(
+        f"model     {info.model} ({info.detail}), {info.size_bytes / 1e9:.1f} GB on disk", file=out
+    )
+    if info.context is not None:
+        print(f"context   {info.context} tokens on the server", file=out)
+    print("local     yes, verified before any request", file=out)
+    print(f"thinking  {'on' if report.think else 'off'}", file=out)
+    print("", file=out)
+    for index, result in enumerate(report.results, 1):
+        decision = result.decision
+        label = (decision.output or {}).get("label", "-")
+        last = next((a.reply for a in reversed(decision.attempts) if a.reply), None)
+        speed = ""
+        if last is not None:
+            speed = (
+                f"  {decision.wall_ms / 1000:.2f}s, "
+                f"prompt {last.prompt_tokens_per_s or '-'} tok/s, "
+                f"output {last.generation_tokens_per_s or '-'} tok/s"
+            )
+        print(
+            f"probe {index}  {decision.status:11} {label:15} expected {result.expected:15} "
+            f"failed checks {decision.failed_checks}{speed}",
+            file=out,
+        )
+    valid = sum(1 for r in report.results if r.decision.status is DecisionStatus.OK)
+    print("", file=out)
+    print(f"schema-valid answers {valid}/{len(report.results)}", file=out)
+    print(f"run {report.run_id}", file=out)
+    print(f"trace {report.trace}", file=out)
+    return 0 if report.all_valid else 1

@@ -24,7 +24,7 @@ Pull the default model:
 ollama pull gemma4:12b-it-q4_K_M
 ```
 
-The model, its loopback URL, the retry limit, and the data and skills folders live in `hugo.toml`.
+The model server and model, its loopback URL, the retry limit, and the data and skills folders live in `hugo.toml`.
 Secrets go in `.env`, which is gitignored; copy `.env.example` to start.
 Personal data goes in `data/`, which is also gitignored.
 
@@ -80,6 +80,38 @@ To see what the gate would give one call:
 uv run hugo memory recall SKILL --sender someone@example.com
 ```
 
+## The model
+
+Hugo talks to one local model server, chosen in `hugo.toml` under `[model]`:
+
+- `backend = "ollama"`: Ollama, the default, with `gemma4:12b-it-q4_K_M`.
+- `backend = "llama-server"`: llama.cpp's server through its OpenAI-compatible API.
+  Set `name` to the served file name (or its `--alias`), and start the server with a context (`-c`) of at least `num_ctx`.
+
+Before the first request of every run, Hugo proves the model is a model file on this machine, and stops with an error if it is not.
+A loopback URL alone is not enough, because Ollama can serve cloud models whose names end in `cloud` from 127.0.0.1.
+Those are refused, as is a model that is not downloaded, an Ollama entry too small to be a model, and a llama-server whose model file is not on this machine or is not the configured model.
+
+Every model call makes one narrow decision for one skill:
+
+1. The prompt holds the skill's steps, NEVER rules, and examples, the memory the retrieval gate allowed, and the input as untrusted data between markers with a new random code each call.
+2. The server constrains the answer to the skill's JSON schema (Ollama `format`, llama-server `response_format`).
+3. Code checks the answer: it must parse, match the schema, and pass any extra checks.
+4. A failed check goes back to the model with its exact problems, at most `max_retries` times (2), and then the item is marked "needs Zoe" and left as it is.
+5. A server error is recorded as a model error and never treated as an answer.
+
+Thinking is set per skill, in its `+++` block.
+Each run writes a trace to `data/traces/<run id>.jsonl`, one line per decision: the input as the model saw it (each field cut to 2,000 characters), the memory ids used, every attempt with its answer and failed checks, token counts, timings, and tokens per second.
+
+To prove the configured model is local and answers in the schema, and to time it:
+
+```
+uv run hugo model check            # thinking off
+uv run hugo model check --think    # thinking on, if the model supports it
+```
+
+It runs a built-in skill over five made-up emails through the same path as real decisions.
+
 ## Skills
 
 Each job is one Markdown file in `skills/`, loaded only when that job runs.
@@ -97,12 +129,12 @@ uv run hugo skill check [NAME ...]
 
 ```
 uv run pytest -m "not integration"     # everything that needs no Ollama
-uv run pytest -m integration -s        # only the real Ollama tests
+uv run pytest -m integration -s        # only the real model server tests
 uv run ruff check . && uv run ruff format --check . && uv run mypy
 ```
 
 Unit tests fake Ollama at `http.client` and need no network.
-Integration tests call the real local Ollama and skip themselves when it or the model is missing.
+Integration tests call the real local Ollama, and llama-server when `HUGO_LLAMA_SERVER_URL` and `HUGO_LLAMA_SERVER_MODEL` are set, and skip themselves when a server or model is missing.
 CI runs lint, format and type checks, and the tests selected by `-m "not integration"`.
 
 ## Model evals before the restart
@@ -120,7 +152,12 @@ data/                       personal data (gitignored)
 skills/                     one Markdown file per job
 src/hugo/
   config.py                 load and check the config, loopback-only model URL
-  adapter.py                the only code that talks to Ollama
+  model/http.py             the only code that connects to a model server
+  model/backends.py         Ollama and llama-server, and the local-model check
+  model/prompt.py           the messages for one decision
+  model/client.py           one checked decision, retries, needs Zoe
+  model/trace.py            data/traces/<run id>.jsonl
+  model/selfcheck.py        hugo model check
   secret.py                 a value that never prints, logs, or serializes
   brain/db.py               the state.db schema, its migrations, and its own rules
   brain/store.py            runs, the raw log, episodes, facts, and lessons

@@ -10,11 +10,11 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 def raw_config() -> dict[str, dict]:  # type: ignore[type-arg]
     return {
         "model": {
+            "backend": "ollama",
             "name": "m",
             "base_url": "http://127.0.0.1:11434",
             "num_ctx": 4096,
             "temperature": 0.0,
-            "think": False,
             "connect_timeout_s": 1,
             "request_timeout_s": 2.5,
         },
@@ -107,7 +107,8 @@ def test_missing_section(tmp_path: Path) -> None:
         ("paths", "data_dir", ""),
         ("limits", "max_retries", -1),
         ("model", "name", ""),
-        ("model", "think", "yes"),
+        ("model", "backend", "openai"),
+        ("model", "backend", ""),
         ("model", "request_timeout_s", 0),
         ("model", "temperature", -0.1),
     ],

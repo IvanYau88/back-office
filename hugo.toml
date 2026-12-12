@@ -2,13 +2,15 @@
 # Relative paths resolve against this file's directory.
 
 [model]
+# ollama, or llama-server (llama.cpp's OpenAI-compatible server). Either must run on this machine,
+# and Hugo checks before each run that the model is a local file, never a cloud model.
+backend = "ollama"
 name = "gemma4:12b-it-q4_K_M"
 # Must be an http loopback URL, so no model call can leave this machine. `localhost` connects to
 # 127.0.0.1 only, never ::1, so for an Ollama that listens only on IPv6 write "http://[::1]:11434".
 base_url = "http://127.0.0.1:11434"
-num_ctx = 8192
+num_ctx = 8192  # with llama-server, the server's own context (-c) must be at least this
 temperature = 0.0
-think = true
 connect_timeout_s = 5.0
 request_timeout_s = 300.0
 

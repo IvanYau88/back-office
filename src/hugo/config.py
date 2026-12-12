@@ -5,6 +5,7 @@ It holds no secrets: those live in `.env`. Paths in it resolve against the file'
 
 import tomllib
 from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlsplit
@@ -18,13 +19,22 @@ class ConfigError(Exception):
     """The config file is missing, malformed, or unsafe."""
 
 
+class Backend(StrEnum):
+    """Which local model server Hugo talks to. Both must run on this machine."""
+
+    OLLAMA = "ollama"
+    LLAMA_SERVER = "llama-server"  # llama.cpp's server, through its OpenAI-compatible API
+
+
 @dataclass(frozen=True)
 class ModelConfig:
+    """The model server and model. Thinking is chosen per skill, not here."""
+
+    backend: Backend
     name: str
     base_url: str
     num_ctx: int
     temperature: float
-    think: bool
     connect_timeout_s: float
     request_timeout_s: float
 
@@ -56,6 +66,10 @@ class PathsConfig:
     def memory_mirror(self) -> Path:
         return self.data_dir / "MEMORY.md"
 
+    @property
+    def traces_dir(self) -> Path:
+        return self.data_dir / "traces"
+
 
 @dataclass(frozen=True)
 class AppConfig:
@@ -67,11 +81,11 @@ class AppConfig:
 _KNOWN_KEYS: dict[str, frozenset[str]] = {
     "model": frozenset(
         {
+            "backend",
             "name",
             "base_url",
             "num_ctx",
             "temperature",
-            "think",
             "connect_timeout_s",
             "request_timeout_s",
         }
@@ -100,11 +114,11 @@ def parse_config(raw: dict[str, Any], *, base_dir: Path) -> AppConfig:
     paths = _section(raw, "paths")
     return AppConfig(
         model=ModelConfig(
+            backend=_backend(model),
             name=_str(model, "name", "model"),
             base_url=check_loopback_url(_str(model, "base_url", "model")),
             num_ctx=_pos_int(model, "num_ctx", "model"),
             temperature=_float(model, "temperature", "model", minimum=0.0),
-            think=_bool(model, "think", "model"),
             connect_timeout_s=_float(model, "connect_timeout_s", "model", positive=True),
             request_timeout_s=_float(model, "request_timeout_s", "model", positive=True),
         ),
@@ -114,6 +128,15 @@ def parse_config(raw: dict[str, Any], *, base_dir: Path) -> AppConfig:
             skills_dir=_path(paths, "skills_dir", "paths", base_dir),
         ),
     )
+
+
+def _backend(section: dict[str, Any]) -> Backend:
+    value = _str(section, "backend", "model")
+    try:
+        return Backend(value)
+    except ValueError:
+        choices = ", ".join(backend.value for backend in Backend)
+        raise ConfigError(f"[model] backend must be one of {choices}, got {value!r}") from None
 
 
 def _section(raw: dict[str, Any], key: str) -> dict[str, Any]:
