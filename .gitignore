@@ -2,6 +2,8 @@
 .env
 .env.*
 !.env.example
+# Credentials from before the restart, such as the old Gmail sign-in files, stay local too.
+secrets/
 # Personal data and runtime output stay on this machine.
 data/
 state/

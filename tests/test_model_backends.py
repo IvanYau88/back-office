@@ -200,3 +200,38 @@ def test_a_backend_needs_exactly_a_model_config() -> None:
     )
     with pytest.raises(LocalModelError):
         make_backend(config)
+
+
+@pytest.mark.parametrize(
+    "model_path",
+    [
+        "\\\\wsl.localhost\\Ubuntu\\home\\zoe\\models\\inkling.gguf",
+        "\\\\wsl$\\Ubuntu\\home\\zoe\\models\\inkling.gguf",
+    ],
+)
+def test_a_path_into_this_wsl_distribution_is_found(
+    monkeypatch: pytest.MonkeyPatch, model_path: str
+) -> None:
+    monkeypatch.setenv("WSL_DISTRO_NAME", "Ubuntu")
+    monkeypatch.setattr(Path, "is_file", lambda self: str(self) == "/home/zoe/models/inkling.gguf")
+    assert local_file(model_path) == Path("/home/zoe/models/inkling.gguf")
+
+
+def test_a_path_into_another_wsl_distribution_is_not_local(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("WSL_DISTRO_NAME", "Ubuntu")
+    monkeypatch.setattr(Path, "is_file", lambda self: str(self).startswith("/home/"))
+    assert local_file("\\\\wsl.localhost\\Debian\\home\\zoe\\a.gguf") is None
+    monkeypatch.delenv("WSL_DISTRO_NAME")
+    assert local_file("\\\\wsl.localhost\\Ubuntu\\home\\zoe\\a.gguf") is None
+
+
+def test_llama_server_reporting_a_wsl_path_is_verified(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = model_file(tmp_path, "Inkling-2-Mini-UD-Q3_K_XL.gguf")
+    monkeypatch.setenv("WSL_DISTRO_NAME", "Ubuntu")
+    unc = "\\\\wsl.localhost\\Ubuntu" + str(path).replace("/", "\\")
+    info = llama(FakeLlamaServer(unc), "Inkling-2-Mini-UD-Q3_K_XL").verify_local()
+    assert info.detail == "Inkling-2-Mini-UD-Q3_K_XL.gguf"

@@ -13,7 +13,7 @@ This file is the project's committed home for project-intrinsic agent knowledge:
   - No email content, memory, or credentials leave this machine, and there are no cloud model calls.
     The model URL must be a loopback address (`config.py` `loopback_address`).
   - Secrets live in `.env` and travel as `secret.py` `Secret` values.
-    Personal data lives in the gitignored `data/` folder.
+    Personal data lives in the gitignored `data/` folder, and old credentials in the gitignored `secrets/` folder; `tests/test_gitignore.py` guards both.
   - Never log credentials or full email bodies.
   - Mail triage may only move mail into `Hugo/` folders.
     It never deletes, sends, replies, or unsubscribes, and an allow-list of commands enforces that.

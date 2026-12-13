@@ -13,6 +13,7 @@ A backend is built only from a `ModelConfig`, whose URL was checked to be a loop
 and it connects only to that address (`model/http.py`).
 """
 
+import os
 import re
 import time
 from collections.abc import Mapping, Sequence
@@ -247,13 +248,21 @@ class LlamaServerBackend:
 def local_file(model_path: str) -> Path | None:
     """`model_path` as a file on this machine, or None.
 
-    llama-server may run on Windows while Hugo runs in WSL, so a Windows path such as
-    `C:\\models\\a.gguf` is also looked for at `/mnt/c/models/a.gguf`.
+    llama-server may run on Windows while Hugo runs in WSL, so two Windows forms are mapped:
+
+    - a drive path such as `C:\\models\\a.gguf`, looked for at `/mnt/c/models/a.gguf`;
+    - a path into this WSL distribution, such as `\\\\wsl.localhost\\Ubuntu\\home\\zoe\\a.gguf`
+      (or `\\\\wsl$\\...`), looked for at `/home/zoe/a.gguf`, but only when the distribution
+      is the one Hugo runs in (`WSL_DISTRO_NAME`).
     """
     candidates = [Path(model_path)]
     windows = PureWindowsPath(model_path)
     if windows.drive.endswith(":"):
         candidates.append(Path("/mnt", windows.drive[0].lower(), *windows.parts[1:]))
+    distro = os.environ.get("WSL_DISTRO_NAME", "")
+    unc = re.match(r"^\\\\(?:wsl\.localhost|wsl\$)\\([^\\]+)\\(.+)$", model_path, re.I)
+    if unc is not None and distro and unc.group(1).lower() == distro.lower():
+        candidates.append(Path("/", *unc.group(2).split("\\")))
     return next((path for path in candidates if path.is_file()), None)
 
 

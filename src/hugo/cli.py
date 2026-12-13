@@ -377,7 +377,8 @@ def _model_check(args: argparse.Namespace, config: AppConfig, out: TextIO) -> in
             speed = (
                 f"  {decision.wall_ms / 1000:.2f}s, "
                 f"prompt {last.prompt_tokens_per_s or '-'} tok/s, "
-                f"output {last.generation_tokens_per_s or '-'} tok/s"
+                f"output {last.generation_tokens_per_s or '-'} tok/s, "
+                f"thinking {len(last.thinking)} chars"
             )
         print(
             f"probe {index}  {decision.status:11} {label:15} expected {result.expected:15} "
@@ -387,6 +388,19 @@ def _model_check(args: argparse.Namespace, config: AppConfig, out: TextIO) -> in
     valid = sum(1 for r in report.results if r.decision.status is DecisionStatus.OK)
     print("", file=out)
     print(f"schema-valid answers {valid}/{len(report.results)}", file=out)
+    reasoned = [
+        len(reply.thinking)
+        for r in report.results
+        for reply in [next((a.reply for a in reversed(r.decision.attempts) if a.reply), None)]
+        if reply is not None and reply.thinking
+    ]
+    if not report.think and reasoned:
+        print(
+            f"warning: thinking was off, but the model reasoned anyway on {len(reasoned)} of "
+            f"{len(report.results)} probes (about {sum(reasoned) // len(reasoned)} chars each). "
+            "Its chat template may not honour the thinking switch.",
+            file=out,
+        )
     print(f"run {report.run_id}", file=out)
     print(f"trace {report.trace}", file=out)
     return 0 if report.all_valid else 1

@@ -275,3 +275,35 @@ def test_a_missing_env_file_is_a_clear_refusal(
     (tmp_path / ".env").unlink()
     assert hugo(config, "mail", "folders")[0] == 1
     assert "cannot read" in capsys.readouterr().err
+
+
+def test_model_check_warns_when_a_model_thinks_with_thinking_off(tmp_path: Path) -> None:
+    fake = FakeOllama(
+        answers=[
+            {
+                "message": {
+                    "content": json.dumps({"label": label}),
+                    "thinking": "Let me consider.",
+                },
+                "prompt_eval_count": 10,
+                "prompt_eval_duration": 1_000_000,
+                "eval_count": 5,
+                "eval_duration": 1_000_000,
+            }
+            for label in ["receipts_bills", "newsletter", "spam", "cold_outreach", "important"]
+        ]
+    )
+    code, out = hugo(model_check_config(tmp_path, fake), "model", "check")
+    assert code == 0
+    assert "thinking 16 chars" in out
+    assert "warning: thinking was off, but the model reasoned anyway on 5 of 5 probes" in out
+
+
+def test_model_check_does_not_warn_when_thinking_was_asked_for(tmp_path: Path) -> None:
+    labels = ["receipts_bills", "newsletter", "spam", "cold_outreach", "important"]
+    answers: list[str | dict[str, object]] = [json.dumps({"label": label}) for label in labels]
+    code, out = hugo(
+        model_check_config(tmp_path, FakeOllama(answers=answers)), "model", "check", "--think"
+    )
+    assert code == 0
+    assert "warning" not in out
