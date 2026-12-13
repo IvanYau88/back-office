@@ -6,7 +6,7 @@ import pytest
 
 from hugo.cli import main
 from hugo.mail.imap import MailClient
-from tests.fakes import FakeOllama, fake_port
+from tests.fakes import FakeLlamaServer, FakeOllama, fake_port
 from tests.mail_fakes import FakeImap, raw_email
 from tests.skill_fakes import write_skill
 
@@ -295,7 +295,8 @@ def test_model_check_warns_when_a_model_thinks_with_thinking_off(tmp_path: Path)
     )
     code, out = hugo(model_check_config(tmp_path, fake), "model", "check")
     assert code == 0
-    assert "thinking 16 chars" in out
+    assert "5 output tokens, reasoning 16 chars" in out
+    assert "thinking  off (sent think = false)" in out
     assert "warning: thinking was off, but the model reasoned anyway on 5 of 5 probes" in out
 
 
@@ -307,3 +308,35 @@ def test_model_check_does_not_warn_when_thinking_was_asked_for(tmp_path: Path) -
     )
     assert code == 0
     assert "warning" not in out
+
+
+def test_model_check_on_llama_server_reports_reasoning_tokens_and_the_switch(
+    tmp_path: Path,
+) -> None:
+    model = tmp_path / "Inkling-2-Mini-UD-Q3_K_XL.gguf"
+    with model.open("wb") as stream:
+        stream.truncate(200_000_000)
+    labels = ["receipts_bills", "newsletter", "spam", "cold_outreach", "important"]
+    fake = FakeLlamaServer(
+        str(model),
+        answers=[json.dumps({"label": label}) for label in labels],
+        thinking="weigh the sender then pick",
+    )
+    port = fake_port(fake)
+    path = tmp_path / "hugo.toml"
+    path.write_text(
+        CONFIG.replace('backend = "ollama"', 'backend = "llama-server"')
+        .replace('name = "fake-model"', f'name = "{model.stem}"')
+        .replace("127.0.0.1:11434", f"127.0.0.1:{port}")
+        .replace(
+            "request_timeout_s = 1.0",
+            'request_timeout_s = 1.0\nthinking_control = "reasoning_effort"',
+        )
+    )
+    code, out = hugo(path, "model", "check")
+    assert code == 0
+    assert "thinking  off (sent reasoning_effort = 'none')" in out
+    assert "reasoning 5 tokens" in out
+    assert "reasoning 25 tokens in total, 5 per probe" in out
+    assert "warning: thinking was off, but the model reasoned anyway on 5 of 5 probes" in out
+    assert {b["chat_template_kwargs"]["reasoning_effort"] for b in fake.chats} == {"none"}

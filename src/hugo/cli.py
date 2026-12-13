@@ -22,7 +22,7 @@ from hugo.brain.store import Brain, FactStatus, LessonStatus
 from hugo.config import AppConfig, ConfigError, load_config
 from hugo.mail.imap import MailClient, MailError, connect
 from hugo.mail.policy import MailPolicyError
-from hugo.model.backends import make_backend
+from hugo.model.backends import LlamaServerBackend, make_backend
 from hugo.model.client import DecisionStatus, ModelClient
 from hugo.model.http import ModelError
 from hugo.model.selfcheck import run_selfcheck
@@ -347,17 +347,28 @@ def _skill_check(args: argparse.Namespace, config: AppConfig, out: TextIO) -> in
 
 def _model_check(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
     brain = _open(config)
+    backend = make_backend(config.model)
     try:
         traces = TraceWriter(config.paths.traces_dir)
         client = ModelClient(
-            make_backend(config.model),
+            backend,
             max_retries=config.limits.max_retries,
             brain=brain,
             traces=traces,
         )
         report = run_selfcheck(client, brain, think=args.think, trace_dir=config.paths.traces_dir)
+        replies = [
+            next((a.reply for a in reversed(r.decision.attempts) if a.reply), None)
+            for r in report.results
+        ]
+        counter = backend if isinstance(backend, LlamaServerBackend) else None
+        reasoning = [
+            _reasoning_size(reply.thinking, counter) if reply is not None else None
+            for reply in replies
+        ]
     finally:
         brain.close()
+    unit = "tokens" if counter is not None else "chars"
     info = report.info
     print(f"backend   {info.backend}", file=out)
     print(
@@ -366,19 +377,20 @@ def _model_check(args: argparse.Namespace, config: AppConfig, out: TextIO) -> in
     if info.context is not None:
         print(f"context   {info.context} tokens on the server", file=out)
     print("local     yes, verified before any request", file=out)
-    print(f"thinking  {'on' if report.think else 'off'}", file=out)
+    print(f"thinking  {'on' if report.think else 'off'}{_switch(backend, report.think)}", file=out)
     print("", file=out)
-    for index, result in enumerate(report.results, 1):
+    for index, (result, reply, size) in enumerate(
+        zip(report.results, replies, reasoning, strict=True), 1
+    ):
         decision = result.decision
         label = (decision.output or {}).get("label", "-")
-        last = next((a.reply for a in reversed(decision.attempts) if a.reply), None)
         speed = ""
-        if last is not None:
+        if reply is not None:
             speed = (
                 f"  {decision.wall_ms / 1000:.2f}s, "
-                f"prompt {last.prompt_tokens_per_s or '-'} tok/s, "
-                f"output {last.generation_tokens_per_s or '-'} tok/s, "
-                f"thinking {len(last.thinking)} chars"
+                f"prompt {reply.prompt_tokens_per_s or '-'} tok/s, "
+                f"output {reply.generation_tokens_per_s or '-'} tok/s, "
+                f"{reply.completion_tokens} output tokens, reasoning {size} {unit}"
             )
         print(
             f"probe {index}  {decision.status:11} {label:15} expected {result.expected:15} "
@@ -386,24 +398,35 @@ def _model_check(args: argparse.Namespace, config: AppConfig, out: TextIO) -> in
             file=out,
         )
     valid = sum(1 for r in report.results if r.decision.status is DecisionStatus.OK)
+    sizes = [size for size in reasoning if size]
     print("", file=out)
     print(f"schema-valid answers {valid}/{len(report.results)}", file=out)
-    reasoned = [
-        len(reply.thinking)
-        for r in report.results
-        for reply in [next((a.reply for a in reversed(r.decision.attempts) if a.reply), None)]
-        if reply is not None and reply.thinking
-    ]
-    if not report.think and reasoned:
+    total = sum(sizes)
+    print(f"reasoning {total} {unit} in total, {total // len(report.results)} per probe", file=out)
+    if not report.think and sizes:
         print(
-            f"warning: thinking was off, but the model reasoned anyway on {len(reasoned)} of "
-            f"{len(report.results)} probes (about {sum(reasoned) // len(reasoned)} chars each). "
-            "Its chat template may not honour the thinking switch.",
+            f"warning: thinking was off, but the model reasoned anyway on {len(sizes)} of "
+            f"{len(report.results)} probes. Its chat template may not honour the thinking "
+            "switch: see thinking_control in hugo.toml.",
             file=out,
         )
     print(f"run {report.run_id}", file=out)
     print(f"trace {report.trace}", file=out)
     return 0 if report.all_valid else 1
+
+
+def _switch(backend: object, think: bool) -> str:
+    """What was actually sent to turn thinking on or off, for the report."""
+    if isinstance(backend, LlamaServerBackend):
+        sent = ", ".join(f"{k} = {v!r}" for k, v in backend.thinking_kwargs(think).items())
+        return f" (sent {sent})"
+    return f" (sent think = {str(think).lower()})"
+
+
+def _reasoning_size(thinking: str, counter: LlamaServerBackend | None) -> int:
+    if counter is None:
+        return len(thinking)
+    return counter.count_tokens(thinking)
 
 
 def _mail(config: AppConfig, *, live: bool) -> MailClient:

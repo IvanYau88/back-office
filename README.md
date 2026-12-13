@@ -101,6 +101,14 @@ Every model call makes one narrow decision for one skill:
 5. A server error is recorded as a model error and never treated as an answer.
 
 Thinking is set per skill, in its `+++` block.
+How llama-server is told depends on the model's chat template, set in `[model]`:
+
+- `thinking_control = "enable_thinking"` (the default) sends a true or false flag, as Gemma and Qwen templates read.
+- `thinking_control = "reasoning_effort"` sends `reasoning_effort_off` or `reasoning_effort_on` (defaults `"none"` and `"high"`), as Inkling 2 reads.
+  Its template takes a level name or a number from 0.0 to 0.99, and assumes 0.9 when nothing is sent.
+
+`hugo model check` prints what it sent, and how much the model reasoned on each probe: tokens on llama-server, characters on Ollama.
+It warns when thinking was off but the model reasoned anyway.
 Each run writes a trace to `data/traces/<run id>.jsonl`, one line per decision: the input as the model saw it (each field cut to 2,000 characters), the memory ids used, every attempt with its answer and failed checks, token counts, timings, and tokens per second.
 
 To prove the configured model is local and answers in the schema, and to time it:

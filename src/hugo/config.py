@@ -26,9 +26,20 @@ class Backend(StrEnum):
     LLAMA_SERVER = "llama-server"  # llama.cpp's server, through its OpenAI-compatible API
 
 
+class ThinkingControl(StrEnum):
+    """How llama-server is told to think or not; it depends on the model's chat template."""
+
+    ENABLE_THINKING = "enable_thinking"  # a true/false template flag, as Qwen and Gemma use
+    REASONING_EFFORT = "reasoning_effort"  # an effort level, as Inkling 2 uses
+
+
+type Effort = str | float
+
+
 @dataclass(frozen=True)
 class ModelConfig:
-    """The model server and model. Thinking is chosen per skill, not here."""
+    """The model server and model. Whether to think is chosen per skill; how to say it to
+    llama-server is `thinking_control`, with the efforts to send for off and on."""
 
     backend: Backend
     name: str
@@ -37,6 +48,9 @@ class ModelConfig:
     temperature: float
     connect_timeout_s: float
     request_timeout_s: float
+    thinking_control: ThinkingControl = ThinkingControl.ENABLE_THINKING
+    reasoning_effort_off: Effort = "none"
+    reasoning_effort_on: Effort = "high"
 
     def __post_init__(self) -> None:
         # Checked on every ModelConfig, however it is made, because the model client sends
@@ -113,6 +127,9 @@ _KNOWN_KEYS: dict[str, frozenset[str]] = {
             "temperature",
             "connect_timeout_s",
             "request_timeout_s",
+            "thinking_control",
+            "reasoning_effort_off",
+            "reasoning_effort_on",
         }
     ),
     "limits": frozenset({"max_retries"}),
@@ -150,6 +167,7 @@ def parse_config(raw: dict[str, Any], *, base_dir: Path) -> AppConfig:
             temperature=_float(model, "temperature", "model", minimum=0.0),
             connect_timeout_s=_float(model, "connect_timeout_s", "model", positive=True),
             request_timeout_s=_float(model, "request_timeout_s", "model", positive=True),
+            **_thinking(model),
         ),
         limits=Limits(max_retries=_pos_int(limits, "max_retries", "limits", allow_zero=True)),
         paths=PathsConfig(
@@ -168,6 +186,35 @@ def parse_config(raw: dict[str, Any], *, base_dir: Path) -> AppConfig:
             allow_moves=_bool(triage, "allow_moves", "triage"),
         ),
     )
+
+
+def _thinking(section: dict[str, Any]) -> dict[str, Any]:
+    """The optional thinking keys of [model]. Missing keys keep their defaults."""
+    found: dict[str, Any] = {}
+    if "thinking_control" in section:
+        value = section["thinking_control"]
+        try:
+            found["thinking_control"] = ThinkingControl(value)
+        except ValueError:
+            choices = ", ".join(control.value for control in ThinkingControl)
+            raise ConfigError(f"[model] thinking_control must be one of {choices}") from None
+        if (
+            found["thinking_control"] is ThinkingControl.REASONING_EFFORT
+            and section.get("backend") != Backend.LLAMA_SERVER
+        ):
+            raise ConfigError("[model] thinking_control = reasoning_effort is for llama-server")
+    for key in ("reasoning_effort_off", "reasoning_effort_on"):
+        if key in section:
+            found[key] = _effort(section[key], key)
+    return found
+
+
+def _effort(value: object, key: str) -> Effort:
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    if isinstance(value, int | float) and not isinstance(value, bool) and 0.0 <= value <= 0.99:
+        return float(value)
+    raise ConfigError(f"[model] {key} must be a level name or a number from 0.0 to 0.99")
 
 
 def _backend(section: dict[str, Any]) -> Backend:

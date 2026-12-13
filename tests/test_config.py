@@ -126,3 +126,39 @@ def test_zero_retries_is_allowed(tmp_path: Path) -> None:
     raw = raw_config()
     raw["limits"]["max_retries"] = 0
     assert parse_config(raw, base_dir=tmp_path).limits.max_retries == 0
+
+
+def test_thinking_control_defaults_to_enable_thinking(tmp_path: Path) -> None:
+    model = parse_config(raw_config(), base_dir=tmp_path).model
+    assert model.thinking_control == "enable_thinking"
+    assert (model.reasoning_effort_off, model.reasoning_effort_on) == ("none", "high")
+
+
+def test_reasoning_effort_control_for_llama_server(tmp_path: Path) -> None:
+    raw = raw_config()
+    raw["model"].update(
+        backend="llama-server",
+        thinking_control="reasoning_effort",
+        reasoning_effort_off=0.0,
+        reasoning_effort_on="medium",
+    )
+    model = parse_config(raw, base_dir=tmp_path).model
+    assert model.thinking_control == "reasoning_effort"
+    assert (model.reasoning_effort_off, model.reasoning_effort_on) == (0.0, "medium")
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"thinking_control": "reasoning_effort"},  # Ollama has no reasoning_effort switch
+        {"backend": "llama-server", "thinking_control": "budget"},
+        {"backend": "llama-server", "reasoning_effort_off": 1.5},
+        {"backend": "llama-server", "reasoning_effort_on": ""},
+        {"backend": "llama-server", "reasoning_effort_on": True},
+    ],
+)
+def test_bad_thinking_settings_are_refused(tmp_path: Path, change: dict[str, object]) -> None:
+    raw = raw_config()
+    raw["model"].update(change)
+    with pytest.raises(ConfigError):
+        parse_config(raw, base_dir=tmp_path)

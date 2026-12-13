@@ -139,6 +139,7 @@ class FakeLlamaServer:
     model_path: str
     n_ctx: int = 8192
     alias: str | None = None
+    thinking: str = ""  # reasoning_content sent with every answer
     answers: list[str | dict[str, Any]] = field(default_factory=list)
     requests: list[tuple[str, str, dict[str, Any] | None]] = field(default_factory=list)
 
@@ -152,6 +153,9 @@ class FakeLlamaServer:
         if path == "/v1/models":
             name = self.alias or Path(self.model_path.replace("\\", "/")).name
             return {"object": "list", "data": [{"id": name, "object": "model"}]}
+        if path == "/tokenize":
+            content = str((body or {}).get("content") or "")
+            return {"tokens": list(range(len(content.split())))}
         if path == "/v1/chat/completions":
             if not self.answers:
                 raise AssertionError("the model was asked more often than the test scripted")
@@ -160,7 +164,14 @@ class FakeLlamaServer:
                 return item
             return {
                 "choices": [
-                    {"message": {"role": "assistant", "content": item}, "finish_reason": "stop"}
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "content": item,
+                            "reasoning_content": self.thinking,
+                        },
+                        "finish_reason": "stop",
+                    }
                 ],
                 "usage": {"prompt_tokens": 600, "completion_tokens": 12},
                 "timings": {

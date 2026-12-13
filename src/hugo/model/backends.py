@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 from typing import Any, Protocol
 
-from hugo.config import Backend, LoopbackAddress, ModelConfig, loopback_address
+from hugo.config import Backend, LoopbackAddress, ModelConfig, ThinkingControl, loopback_address
 from hugo.model.http import LocalModelError, ModelError, send_json
 
 type Message = dict[str, Any]
@@ -206,6 +206,24 @@ class LlamaServerBackend:
             supports_thinking=None,
         )
 
+    def thinking_kwargs(self, think: bool) -> dict[str, Any]:
+        """The chat template variables that turn thinking on or off for this model."""
+        config = self._config
+        if config.thinking_control is ThinkingControl.REASONING_EFFORT:
+            effort = config.reasoning_effort_on if think else config.reasoning_effort_off
+            return {"reasoning_effort": effort}
+        return {"enable_thinking": think}
+
+    def count_tokens(self, text: str) -> int:
+        """How many tokens `text` is for the served model, from llama-server's tokenizer."""
+        if not text:
+            return 0
+        answer = send_json(self._address, self._config, "POST", "/tokenize", {"content": text})
+        tokens = answer.get("tokens")
+        if not isinstance(tokens, list):
+            raise ModelError("llama-server's tokenize answer has no tokens")
+        return len(tokens)
+
     def chat(
         self, messages: Sequence[Message], schema: Mapping[str, Any], *, think: bool
     ) -> RawReply:
@@ -218,7 +236,7 @@ class LlamaServerBackend:
                 "type": "json_schema",
                 "json_schema": {"name": "answer", "schema": dict(schema), "strict": True},
             },
-            "chat_template_kwargs": {"enable_thinking": think},
+            "chat_template_kwargs": self.thinking_kwargs(think),
         }
         started = time.perf_counter()
         answer = send_json(self._address, self._config, "POST", "/v1/chat/completions", body)

@@ -1,9 +1,10 @@
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from hugo.config import Backend, ModelConfig
+from hugo.config import Backend, ModelConfig, ThinkingControl
 from hugo.model.backends import (
     LlamaServerBackend,
     OllamaBackend,
@@ -235,3 +236,28 @@ def test_llama_server_reporting_a_wsl_path_is_verified(
     unc = "\\\\wsl.localhost\\Ubuntu" + str(path).replace("/", "\\")
     info = llama(FakeLlamaServer(unc), "Inkling-2-Mini-UD-Q3_K_XL").verify_local()
     assert info.detail == "Inkling-2-Mini-UD-Q3_K_XL.gguf"
+
+
+def test_reasoning_effort_control_sends_the_configured_efforts(tmp_path: Path) -> None:
+    path = model_file(tmp_path, "Inkling-2-Mini-UD-Q3_K_XL.gguf")
+    fake = FakeLlamaServer(str(path), answers=['{"label": "spam"}', '{"label": "spam"}'])
+    config = replace(
+        model_config(fake, backend=Backend.LLAMA_SERVER, name=path.stem),
+        thinking_control=ThinkingControl.REASONING_EFFORT,
+        reasoning_effort_off="none",
+        reasoning_effort_on=0.9,
+    )
+    backend = make_backend(config)
+    backend.chat([], SCHEMA, think=False)
+    backend.chat([], SCHEMA, think=True)
+    assert [body["chat_template_kwargs"] for body in fake.chats] == [
+        {"reasoning_effort": "none"},
+        {"reasoning_effort": 0.9},
+    ]
+
+
+def test_llama_server_counts_reasoning_tokens_with_its_tokenizer(tmp_path: Path) -> None:
+    path = model_file(tmp_path)
+    backend = llama(FakeLlamaServer(str(path)), path.stem)
+    assert backend.count_tokens("") == 0
+    assert backend.count_tokens("one two three") == 3
