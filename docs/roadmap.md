@@ -13,7 +13,8 @@ The model only writes the wording, and a failed model call falls back to a plain
 ## Topics for important mail
 
 Sort important mail by topic, such as recruiting, work, orders, and general, so the owner can see what kind of important mail is waiting.
-The owner's topics are already collected as data: an optional `topic` column in `data/eval/emails.csv`, filled in for important emails only, which the eval and `hugo mail export --add` keep but do not use.
+The owner's topics are already collected as data: an optional `topic` column in `data/eval/emails.csv`, which the eval and `hugo mail export --add` keep but do not use.
+For important emails it holds a topic, and for notifications a kind, such as `important` for an order or terms update and `updated` for a status change.
 The topic would be a second narrow model decision, made only for mail already labelled important, as one enum answer from the owner's own topic list, with its own eval against that column.
 
 ## Reply Zero
