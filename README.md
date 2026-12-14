@@ -268,7 +268,7 @@ A run is saved in `data/eval/runs/<run id>.json`, readable by you only, with ids
 
 The metrics are accuracy with a 95% Wilson interval, per-label precision and recall, a confusion matrix, check failures, `needs_owner` and model-error counts, and time and speed.
 Two numbers count the mistakes that keep mail from you:
-`missed_important` is important mail Hugo labelled anything else, and `hidden_from_owner` is important or personal mail Hugo would move to Hugo/Review or leave in the spam folder.
+`missed_important` is important mail Hugo labelled anything else, and `hidden_from_owner` is important or personal mail Hugo would take out of the inbox, into any Hugo/ folder other than Hugo/Rescued, or leave in the spam folder.
 
 The gate passes only if, against the baseline and on the same labelled emails, accuracy did not drop and neither `missed_important` nor `hidden_from_owner` rose.
 Runs on different emails, different labels, or different model inputs are refused instead of compared.

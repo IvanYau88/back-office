@@ -404,8 +404,10 @@ def test_eval_run_baseline_and_gate_from_the_command_line(
     code, out = hugo(config, "eval", "gate", "worse")
     assert code == 1
     assert "FAIL  missed_important did not rise: 1 of 1 important emails missed" in out
-    assert (
-        out.splitlines()[-1] == "gate failed: accuracy did not drop; missed_important did not rise"
+    # The important email goes to Hugo/Promo: missed, and hidden from the owner.
+    assert out.splitlines()[-1] == (
+        "gate failed: accuracy did not drop; missed_important did not rise; "
+        "hidden_from_owner did not rise"
     )
     code, out = hugo(config, "eval", "compare", "base", "worse")
     assert code == 0

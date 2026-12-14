@@ -15,7 +15,7 @@ from hugo.brain.mailstate import SenderHistory, messages
 from hugo.brain.store import Actor, Brain, LessonStatus
 from hugo.evals.dataset import EvalError, legacy_fingerprints, load_eval_set
 from hugo.evals.gate import compare, gate
-from hugo.evals.metrics import compute_metrics
+from hugo.evals.metrics import compute_metrics, hidden_from_owner
 from hugo.evals.report import confusion_table, gate_report, label_table, run_report
 from hugo.evals.run import (
     answer_key,
@@ -34,6 +34,7 @@ from hugo.model.client import ModelClient
 from hugo.model.trace import TraceWriter
 from hugo.skills.loader import Skill, load_skill
 from hugo.triage.export import CSV_COLUMNS
+from hugo.triage.pipeline import INBOX_DESTINATIONS, RESCUED
 from hugo.triage.signals import model_input, signals_for, signals_record
 from tests.fakes import TEST_KEY, FakeOllama, model_config
 from tests.mail_fakes import raw_email
@@ -280,13 +281,13 @@ def test_the_saved_run_is_owner_only_and_holds_no_email_text(world: World) -> No
 
 def test_missed_and_hidden_mail_are_counted(world: World) -> None:
     # The bill is called spam (Hugo/Review, but the owner need not see a bill), Sam's dinner is
-    # called a newsletter (wrong, not hidden), Lee's contract is called spam (missed, and
-    # hidden in Hugo/Review), and Sam's photos in the spam folder are called promo, which
+    # called a newsletter (hidden in Hugo/Newsletters), Lee's contract is called spam (missed,
+    # and hidden in Hugo/Review), and Sam's photos in the spam folder are called promo, which
     # stays there: hidden too.
     record = world.run(["spam", "newsletter", "spam", "promo", "promo"])
     m = record["metrics"]
     assert (m["correct"], m["important"], m["missed_important"]) == (2, 1, 1)
-    assert (m["must_reach_owner"], m["hidden_from_owner"]) == (3, 2)
+    assert (m["must_reach_owner"], m["hidden_from_owner"]) == (3, 3)
     assert m["confusion"]["important"] == {"spam": 1}
     assert m["confusion"]["personal"] == {"newsletter": 1, "promo": 1}
 
@@ -304,6 +305,25 @@ def test_an_answer_that_fails_every_check_in_the_spam_folder_is_hidden(world: Wo
     m = record["metrics"]
     assert (m["needs_owner"], m["failed_checks"], m["hidden_from_owner"]) == (1, 3, 1)
     assert m["confusion"]["personal"] == {"personal": 1, "needs_owner": 1}
+
+
+@pytest.mark.parametrize(
+    ("in_spam", "planned", "hidden"),
+    [
+        *((False, folder, True) for folder in sorted(set(INBOX_DESTINATIONS.values()))),
+        (False, None, False),  # stays in the inbox
+        (True, RESCUED, False),  # taken out of the spam folder into the inbox's reach
+        (True, None, True),  # left in the spam folder
+    ],
+)
+def test_important_or_personal_mail_is_hidden_anywhere_but_the_inbox_or_rescued(
+    in_spam: bool, planned: str | None, hidden: bool
+) -> None:
+    for expected in ("important", "personal"):
+        result = _result(expected, "promo") | {"in_spam": in_spam, "planned_folder": planned}
+        assert hidden_from_owner(result) is hidden
+    other = _result("promo", "spam") | {"in_spam": in_spam, "planned_folder": planned}
+    assert hidden_from_owner(other) is False
 
 
 def test_accuracy_has_a_wilson_interval_and_times_add_up() -> None:

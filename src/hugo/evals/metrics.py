@@ -7,10 +7,11 @@ Each result is a dict from a saved run (see `run.py`): the owner's `expected` la
 - accuracy: Hugo's label equals the owner's. unsure, needs_owner, and model errors count as
   wrong.
 - missed_important: the owner said important, Hugo said anything else.
-- hidden_from_owner: the owner said important or personal, and Hugo would move it to
-  Hugo/Review or leave it in the spam folder, which also happens to an unsure, needs_owner, or
-  failed answer on mail found there. These are the mistakes that keep real mail from the
-  owner.
+- hidden_from_owner: the owner said important or personal, and Hugo would take it out of the
+  inbox, into any Hugo/ folder other than Hugo/Rescued, or leave it in the spam folder, which
+  also happens to an unsure, needs_owner, or failed answer on mail found there. These are the
+  mistakes that keep real mail from the owner. It is computed from each result's planned
+  folder, so an old run scored again picks it up without being edited.
 """
 
 from collections import Counter
@@ -19,10 +20,9 @@ from dataclasses import dataclass
 from typing import Any
 
 from hugo.evals.stats import wilson_interval
-from hugo.triage.pipeline import INBOX_DESTINATIONS
+from hugo.triage.pipeline import RESCUED
 from hugo.triage.signals import LABELS
 
-REVIEW = INBOX_DESTINATIONS["spam"]
 MUST_REACH_OWNER = ("important", "personal")
 
 
@@ -39,7 +39,9 @@ def hidden_from_owner(result: Mapping[str, Any]) -> bool:
     if result["expected"] not in MUST_REACH_OWNER:
         return False
     planned = result["planned_folder"]
-    return planned == REVIEW or (bool(result["in_spam"]) and planned is None)
+    if planned is None:
+        return bool(result["in_spam"])  # left in the spam folder
+    return planned != RESCUED  # moved out of the inbox into a Hugo/ folder
 
 
 @dataclass(frozen=True)
