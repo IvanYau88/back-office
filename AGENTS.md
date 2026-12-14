@@ -40,7 +40,9 @@ This file is the project's committed home for project-intrinsic agent knowledge:
   `src/hugo/legacy.py` holds the old stored names, for migration 4 and old eval runs; never add a name anywhere else.
 - Never write the em dash character in any text.
   Long Markdown documents have one sentence per line.
-- Commits never carry an agent co-author line.
+- Commits and pull requests never carry agent attribution: no co-author line, no "Generated with" line, no session link.
+  `.claude/settings.json` (`attribution`) turns them off for every Claude Code session in this repository; keep it that way.
+  Open a pull request only when the owner asks for one.
 - Committed eval reports and results in `docs/evals/` are history from before the restart.
   Never edit a results file.
   Stage 4 lives in `src/hugo/evals/`: `hugo eval` scores `data/eval/` through `triage.pipeline.decide_email`, the same path as `hugo triage`, and never counts lesson firings or writes the message ledger.
