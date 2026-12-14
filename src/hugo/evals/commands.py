@@ -16,8 +16,10 @@ from hugo.evals.gate import compare, gate
 from hugo.evals.report import Display, compare_report, gate_report, run_report
 from hugo.evals.run import (
     EmailScored,
+    answer_key,
     baseline_run,
     load_run,
+    rescore,
     run_eval,
     save_run,
     set_baseline,
@@ -107,10 +109,12 @@ def eval_run(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
 
 
 def eval_compare(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
-    a = load_run(config.paths.eval_dir, args.a)
-    b = load_run(config.paths.eval_dir, args.b)
+    eval_set = load_eval_set(config.paths.eval_dir)
+    key = answer_key(eval_set)
+    a = rescore(load_run(config.paths.eval_dir, args.a), key)
+    b = rescore(load_run(config.paths.eval_dir, args.b), key)
     owner = _owner(config).label
-    for line in compare_report(compare(a, b), _display_if_any(config), owner):
+    for line in compare_report(compare(a, b), _display(eval_set), owner):
         print(line, file=out)
     return 0
 
@@ -128,10 +132,11 @@ def eval_baseline_set(args: argparse.Namespace, config: AppConfig, out: TextIO) 
 
 
 def eval_gate(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
-    baseline = baseline_run(config.paths.eval_dir)
-    candidate = load_run(config.paths.eval_dir, args.run)
+    key = answer_key(load_eval_set(config.paths.eval_dir))
+    baseline = rescore(baseline_run(config.paths.eval_dir), key)
+    candidate = rescore(load_run(config.paths.eval_dir, args.run), key)
     result = gate(baseline, candidate)
-    for line in gate_report(result, candidate["metrics"]["emails"]):
+    for line in gate_report(result, candidate["metrics"]["emails"], candidate["answer_key"]):
         print(line, file=out)
     return 0 if result.passed else 1
 
@@ -170,10 +175,3 @@ def _progress(event: EmailScored, owner: str) -> str:
 
 def _display(eval_set: EvalSet) -> Display:
     return {e.id: (e.display_from, e.display_subject) for e in eval_set.emails}
-
-
-def _display_if_any(config: AppConfig) -> Display:
-    try:
-        return _display(load_eval_set(config.paths.eval_dir))
-    except EvalError:
-        return {}

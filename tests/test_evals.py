@@ -16,11 +16,14 @@ from hugo.brain.store import Actor, Brain, LessonStatus
 from hugo.evals.dataset import EvalError, legacy_fingerprints, load_eval_set
 from hugo.evals.gate import compare, gate
 from hugo.evals.metrics import compute_metrics
-from hugo.evals.report import confusion_table, label_table, run_report
+from hugo.evals.report import confusion_table, gate_report, label_table, run_report
 from hugo.evals.run import (
+    answer_key,
+    answer_key_sha256,
     baseline_run,
     load_run,
     prompt_hash,
+    rescore,
     run_eval,
     save_run,
     set_baseline,
@@ -313,7 +316,7 @@ def test_the_confusion_matrix_has_a_row_per_label() -> None:
     lines = confusion_table(compute_metrics(results, 1.0)["confusion"], "the owner")
     assert "needs" in lines[1]
     spam = next(line for line in lines if line.startswith("spam"))
-    assert spam.split() == ["spam", ".", ".", ".", ".", ".", ".", ".", "1", "1"]
+    assert spam.split() == ["spam", ".", ".", ".", ".", ".", ".", ".", ".", "1", "1"]
 
 
 def _result(expected: str, label: str | None, *, status: str = "labelled") -> dict[str, Any]:
@@ -502,3 +505,44 @@ def test_a_format_1_run_on_another_input_is_still_refused(world: World) -> None:
     write_eval_set(world.eval_dir, [*ROWS[:-1], Row(PROMO.raw, "promo", received=40)])
     with pytest.raises(EvalError, match="1 email\\(s\\) with a different model input"):
         gate(load_run(world.eval_dir, "run-old"), world.run(RIGHT))
+
+
+# --- re-scoring against the current answer key ------------------------------------------------
+
+
+def test_relabelled_emails_rescore_old_runs_without_rerunning_or_editing_them(
+    world: World,
+) -> None:
+    # Sam's photos (in spam) were answered promo; the owner now calls that email promo too.
+    old = world.run(["receipts_bills", "personal", "important", "promo", "promo"], name="old")
+    path = world.eval_dir / "runs" / f"{old['id']}.json"
+    on_disk = path.read_bytes()
+    write_eval_set(
+        world.eval_dir, [*ROWS[:4], Row(SPAM_FRIEND.raw, "promo", in_spam=True, wrote=2), PROMO]
+    )
+    new = world.run(["receipts_bills", "personal", "important", "promo", "promo"], name="new")
+    with pytest.raises(EvalError, match="labelled differently"):
+        gate(old, new)
+    key = answer_key(load_eval_set(world.eval_dir))
+    rescored = rescore(load_run(world.eval_dir, "old"), key)
+    assert rescored["metrics"]["correct"] == 6
+    assert old["metrics"]["correct"] == 5
+    assert rescored["answer_key"] == new["answer_key"] == answer_key_sha256(key)
+    assert old["answer_key"] != new["answer_key"]
+    assert gate(rescored, rescore(new, key)).passed
+    assert path.read_bytes() == on_disk
+
+
+def test_rescoring_leaves_out_emails_no_longer_labelled(world: World) -> None:
+    record = world.run(RIGHT)
+    key = answer_key(load_eval_set(world.eval_dir))
+    del key[record["emails"][0]["id"]]
+    assert rescore(record, key)["metrics"]["emails"] == 5
+    with pytest.raises(EvalError, match="none of the emails"):
+        rescore(record, {})
+
+
+def test_the_gate_report_names_the_answer_key_it_used(world: World) -> None:
+    record = world.run(RIGHT)
+    lines = gate_report(gate(record, record), 6, record["answer_key"])
+    assert f"answer key {record['answer_key'][:8]}" in lines[0]

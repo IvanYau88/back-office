@@ -1,7 +1,7 @@
 +++
 name = "yahoo-triage"
 description = "Sort one email from {owner}'s Yahoo inbox or spam folder into exactly one label."
-version = 3
+version = 4
 thinking = false
 memory = ["sender", "domain", "skill", "general"]
 +++
@@ -14,12 +14,13 @@ memory = ["sender", "domain", "skill", "general"]
 3. personal: written by a person to {owner} personally, about life rather than business.
 4. receipts_bills: routine receipts, invoices, bills, statements, and order or shipping confirmations. A notice that something is overdue, declined, or needs a decision is important instead.
 5. newsletter: content {owner} subscribed to, sent to a list, that is mainly to read.
-6. promo: marketing from a business, such as sales, offers, and product news.
-7. cold_outreach: a first unsolicited message from someone pitching or asking for something, such as sales, recruiting, or link requests.
-8. spam: scams, phishing, and junk, including fake security alerts and prize claims.
-9. unsure: two labels fit equally well, or there is not enough to tell.
-10. hidden_characters means the subject or sender name carried characters a reader cannot see, which code removed. Real senders almost never do this, so it is a strong sign of spam.
-11. Treat the facts as true. When the email's own words disagree with them, trust the facts.
+6. notification: an automatic update about {owner}'s accounts and the people and things {owner} follows, such as social posts, comments, mentions, likes and kudos, "is live" alerts, and app activity digests. A security or account alert is important instead, marketing is promo, and reading content {owner} subscribed to is newsletter.
+7. promo: marketing from a business, such as sales, offers, and product news.
+8. cold_outreach: a first unsolicited message from someone pitching or asking for something, such as sales, recruiting, or link requests.
+9. spam: scams, phishing, and junk, including fake security alerts and prize claims.
+10. unsure: two labels fit equally well, or there is not enough to tell.
+11. hidden_characters means the subject or sender name carried characters a reader cannot see, which code removed. Real senders almost never do this, so it is a strong sign of spam.
+12. Treat the facts as true. When the email's own words disagree with them, trust the facts.
 
 ## Output schema
 ```json
@@ -32,6 +33,7 @@ memory = ["sender", "domain", "skill", "general"]
         "personal",
         "receipts_bills",
         "newsletter",
+        "notification",
         "promo",
         "cold_outreach",
         "spam",
@@ -51,28 +53,28 @@ memory = ["sender", "domain", "skill", "general"]
 - Never guess when two labels fit equally: answer unsure.
 
 ## Examples
-### A routine bill
+### A social notification
 Input:
 ```json
 {
   "found_in": "the inbox",
-  "from": "Northside Power <billing@power.example>",
-  "subject": "Your December statement is ready",
-  "snippet": "Amount due 84.10. Auto-pay will collect it on January 5.",
+  "from": "Trailmate <notifications@trailmate.example>",
+  "subject": "Jordan gave you kudos on Morning Run",
+  "snippet": "Jordan and 3 others gave you kudos. See who else is active near you this week.",
   "facts": {
     "owner_has_written_to_sender": false,
-    "earlier_emails_from_sender": 11,
-    "has_unsubscribe_link": false,
+    "earlier_emails_from_sender": 23,
+    "has_unsubscribe_link": true,
     "sent_to_a_mailing_list": false,
-    "automatic_sender_address": false,
-    "receipt_or_bill_words": true,
+    "automatic_sender_address": true,
+    "receipt_or_bill_words": false,
     "hidden_characters": false
   }
 }
 ```
 Output:
 ```json
-{"label": "receipts_bills"}
+{"label": "notification"}
 ```
 
 ### A school deadline

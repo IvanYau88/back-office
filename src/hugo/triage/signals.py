@@ -31,6 +31,7 @@ LABELS = (
     "personal",
     "receipts_bills",
     "newsletter",
+    "notification",
     "promo",
     "cold_outreach",
     "spam",

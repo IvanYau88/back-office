@@ -9,6 +9,11 @@ change what Hugo learns from.
 A saved run, `data/eval/runs/<run id>.json` (owner-only), records what produced it (model,
 backend, thinking, skill name, version, and file hash, prompt hash, git commit, the facts and
 lessons the gate retrieved) and, per email, ids and decisions only: no sender, subject, or text.
+Labels can change after a run is saved, such as when a new label arrives. So `compare` and
+the gate never trust a run's saved `expected` labels: `rescore` scores its saved answers again
+against the current answer key, the labels in `emails.csv` now. Nothing is re-run and no file
+is edited. Each run records the hash of the answer key it was scored with (`answer_key`), and
+every comparison prints the key it used.
 Runs saved in format 1, before the owner became a role, are read with `hugo.legacy`'s names
 mapped to today's; the files themselves are history and are never rewritten.
 
@@ -138,6 +143,7 @@ def run_eval(
             "csv_sha256": eval_set.csv_sha256,
             "inputs_sha256": eval_set.inputs_sha256,
         },
+        "answer_key": answer_key_sha256(answer_key(eval_set)),
         "emails": results,
         "metrics": metrics,
     }
@@ -228,6 +234,31 @@ def _result(email: EvalEmail, decided: EmailDecision) -> dict[str, Any]:
             "guidance_lessons": trace.get("guidance_lessons", []),
         },
     }
+
+
+def answer_key(eval_set: EvalSet) -> dict[str, str]:
+    """The owner's current label for each labelled email, by id."""
+    return {email.id: email.expected for email in eval_set.emails}
+
+
+def answer_key_sha256(key: Mapping[str, str]) -> str:
+    text = json.dumps(sorted(key.items()), ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def rescore(record: Mapping[str, Any], key: Mapping[str, str]) -> dict[str, Any]:
+    """`record` scored again from its saved answers against `key`, in memory only.
+
+    Emails the key no longer labels are left out, and every metric is computed again, so two
+    runs rescored with one key are compared on the same answers.
+    """
+    emails = [
+        {**email, "expected": key[email["id"]]} for email in record["emails"] if email["id"] in key
+    ]
+    if not emails:
+        raise EvalError(f"run {record['id']} scored none of the emails labelled now")
+    metrics = compute_metrics(emails, float(record["metrics"]["total_seconds"]))
+    return {**record, "emails": emails, "metrics": metrics, "answer_key": answer_key_sha256(key)}
 
 
 def prompt_hash(skill: Skill) -> str:

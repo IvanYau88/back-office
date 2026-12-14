@@ -6,8 +6,8 @@ import pytest
 
 from hugo.brain.store import Brain
 from hugo.mail.imap import MailClient
-from hugo.triage.export import ExportError, export_for_labelling
-from hugo.triage.signals import signals_from_record
+from hugo.triage.export import ExportError, export_for_labelling, label_help
+from hugo.triage.signals import LABELS, signals_from_record
 from tests.mail_fakes import FakeImap, raw_email
 
 
@@ -101,3 +101,8 @@ def test_an_export_needs_a_read_only_client(tmp_path: Path) -> None:
             history_days=7,
             force=False,
         )
+
+
+def test_the_label_help_lists_every_label_including_notification() -> None:
+    assert "notification" in LABELS
+    assert all(label in label_help() for label in LABELS)

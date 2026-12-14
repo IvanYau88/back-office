@@ -13,6 +13,7 @@ Where a label sends an email:
 | inbox       | important, personal, unsure, needs owner | stays in the inbox         |
 | inbox       | receipts_bills                           | Hugo/Receipts              |
 | inbox       | newsletter                               | Hugo/Newsletters           |
+| inbox       | notification                             | Hugo/Notifications         |
 | inbox       | promo                                    | Hugo/Promo                 |
 | inbox       | cold_outreach                            | Hugo/Cold                  |
 | inbox       | spam                                     | Hugo/Review, never deleted |
@@ -53,13 +54,14 @@ SKILL_NAME = "yahoo-triage"
 INBOX_DESTINATIONS = {
     "receipts_bills": "Hugo/Receipts",
     "newsletter": "Hugo/Newsletters",
+    "notification": "Hugo/Notifications",
     "promo": "Hugo/Promo",
     "cold_outreach": "Hugo/Cold",
     "spam": "Hugo/Review",
 }
 RESCUED = "Hugo/Rescued"
-# Only mail the owner needs is worth taking out of the spam folder. Marketing, pitches, and
-# anything unsure stay there, where they cost the owner nothing.
+# Only mail the owner needs is worth taking out of the spam folder. Marketing, pitches,
+# notifications, and anything unsure stay there, where they cost the owner nothing.
 RESCUE_LABELS = frozenset({"important", "personal", "receipts_bills"})
 
 

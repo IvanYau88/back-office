@@ -16,6 +16,7 @@ _SHORT = {
     "personal": "pers",
     "receipts_bills": "rcpt",
     "newsletter": "news",
+    "notification": "notif",
     "promo": "promo",
     "cold_outreach": "cold",
     "spam": "spam",
@@ -38,7 +39,8 @@ def run_report(record: Mapping[str, Any], display: Display, owner: str) -> list[
         f"model     {model['name']} on {model['backend']}, thinking "
         f"{'on' if model['thinking'] else 'off'}",
         f"skill     {skill['name']} v{skill['version']} (file {skill['sha256'][:8]}), "
-        f"prompt {record['prompt_sha256'][:8]}, git {commit}",
+        f"prompt {record['prompt_sha256'][:8]}, git {commit}, "
+        f"answer key {record.get('answer_key', 'not recorded')[:8]}",
         f"memory    facts {_ids(memory['facts'])}, lessons {_ids(lessons)}",
         "",
         f"accuracy          {m['correct']}/{m['emails']} = {_pct(m['accuracy'])}  "
@@ -131,6 +133,7 @@ def compare_report(comparison: Comparison, display: Display, owner: str) -> list
     lines = [
         row("", f"A {a['id']}", f"B {b['id']}"),
         row("name", a["name"], b["name"]),
+        row("answer key", a.get("answer_key", "")[:8], b.get("answer_key", "")[:8]),
         row("model", _model(a), _model(b)),
         row("accuracy", _accuracy(ma), _accuracy(mb)),
         row(
@@ -176,8 +179,11 @@ def compare_report(comparison: Comparison, display: Display, owner: str) -> list
     return lines
 
 
-def gate_report(result: GateResult, emails: int) -> list[str]:
-    lines = [f"gate: {result.candidate_id} against baseline {result.baseline_id}, {emails} emails"]
+def gate_report(result: GateResult, emails: int, key: str) -> list[str]:
+    lines = [
+        f"gate: {result.candidate_id} against baseline {result.baseline_id}, {emails} emails, "
+        f"both scored against answer key {key[:8]}"
+    ]
     for rule in result.rules:
         lines.append(f"  {'PASS' if rule.passed else 'FAIL'}  {rule.name}: {rule.why}")
     failed = [rule.name for rule in result.rules if not rule.passed]

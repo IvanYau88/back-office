@@ -417,13 +417,15 @@ def test_eval_run_baseline_and_gate_from_the_command_line(
 def test_the_gate_refuses_without_a_baseline_or_on_other_emails(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    config, _ = eval_setup(tmp_path, RIGHT + RIGHT[:-1])
+    config, _ = eval_setup(tmp_path, RIGHT[:-1] + RIGHT)
+    write_eval_set(tmp_path / "data" / "eval", ROWS[:-1])
     assert hugo(config, "eval", "run")[0] == 0
     (first,) = run_ids(tmp_path)
     assert hugo(config, "eval", "gate", first)[0] == 1
     assert "no baseline yet" in capsys.readouterr().err
     assert hugo(config, "eval", "baseline", "set", first)[0] == 0
-    write_eval_set(tmp_path / "data" / "eval", ROWS[:-1])
+    # An email labelled since the baseline ran cannot be scored for it, so the gate refuses.
+    write_eval_set(tmp_path / "data" / "eval", ROWS)
     assert hugo(config, "eval", "run")[0] == 0
     second = run_ids(tmp_path)[-1]
     assert hugo(config, "eval", "gate", second)[0] == 1

@@ -205,13 +205,14 @@ uv run hugo triage           # a dry run: reads and labels, moves nothing
 ```
 
 Folders are found with LIST, never assumed: the spam folder is the one with the `\Junk` flag, or a folder named like Bulk, Spam, or Junk.
-Each email gets one label: important, personal, receipts_bills, newsletter, promo, cold_outreach, or spam, or it is left for you as unsure or "needs owner".
+Each email gets one label: important, personal, receipts_bills, newsletter, notification, promo, cold_outreach, or spam, or it is left for you as unsure or "needs owner".
 
 | Found in | Label | Goes to |
 |---|---|---|
 | inbox | important, personal, unsure, needs owner | stays in the inbox |
 | inbox | receipts_bills | Hugo/Receipts |
 | inbox | newsletter | Hugo/Newsletters |
+| inbox | notification | Hugo/Notifications |
 | inbox | promo | Hugo/Promo |
 | inbox | cold_outreach | Hugo/Cold |
 | inbox | spam | Hugo/Review, never deleted |
@@ -266,6 +267,9 @@ Two numbers count the mistakes that keep mail from you:
 
 The gate passes only if, against the baseline and on the same labelled emails, accuracy did not drop and neither `missed_important` nor `hidden_from_owner` rose.
 Runs on different emails, different labels, or different model inputs are refused instead of compared.
+Labels can change after a run, for example when a new label arrives, so `compare` and the gate score every run again from its saved answers against the labels in `emails.csv` now.
+Nothing is re-run and no run file is edited; each report names the answer key, a hash of the labels, that it scored against.
+Emails no longer labelled are left out, and a run that never scored an email labelled now is refused.
 Runs saved before the owner became a role are read with today's names, and the files are never rewritten.
 An input hash such a run recorded counts as today's input only when it matches that input exactly under the old field names.
 
