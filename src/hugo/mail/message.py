@@ -6,7 +6,13 @@ visible text, and code builds them like this:
 - HTML becomes plain text, and text a reader cannot see is dropped: scripts, styles, the
   head, HTML comments, and elements hidden with `hidden`, `display:none`, `visibility:hidden`,
   or a zero font size. Instructions hidden there are a common way to steer a model.
-- Zero-width and direction-control characters are removed, and whitespace is collapsed.
+- Encoded words (RFC 2047) left inside a header, even glued into the middle of a word where
+  the standard parser leaves them alone, are decoded.
+- Characters that render as nothing are removed: every format (Cf) and unassigned (Cn)
+  character, all of plane 14 (tags and variation selectors), the BMP variation selectors, and
+  the few letters and marks that draw nothing. The narrowest spaces, such as the hair space,
+  are removed between two visible characters, because spam uses them only to split words.
+  Hangul fillers, which draw a blank gap, become spaces. Then whitespace is collapsed.
 - The snippet is cut to `SNIPPET_CHARS` characters.
 
 Header facts that need no model are read here too: list and bulk headers, and whether the
@@ -16,7 +22,10 @@ sender looks like an automatic address.
 import email
 import email.policy
 import re
+import unicodedata
 from dataclasses import dataclass
+from email.errors import HeaderParseError
+from email.header import decode_header
 from email.message import EmailMessage
 from email.utils import getaddresses, parsedate_to_datetime
 from html.parser import HTMLParser
@@ -24,13 +33,27 @@ from html.parser import HTMLParser
 SNIPPET_CHARS = 600
 SUBJECT_CHARS = 200
 
-# Written as escape codes so the source shows exactly which characters are removed: soft hyphen,
-# zero-width and joiner characters, direction controls, and other characters that render as
-# nothing. The regex module reads the escapes itself, so this stays a raw string.
-_INVISIBLE = re.compile(
-    r"[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e"
-    r"\u2060-\u2064\u2066-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0]"
-)
+# Code points are written as escapes, never as literal characters, so the source shows exactly
+# what is matched. The regex module reads the escapes itself, so these stay raw strings.
+# Plane 14 (tags, variation selectors, unassigned), the BMP variation selectors, and marks
+# and letters that draw nothing: the combining grapheme joiner, the Khmer inherent vowels, and
+# the Hangul choseong and jungseong fillers. Format (Cf) and unassigned (Cn) characters are
+# removed by category.
+_DRAWS_NOTHING = re.compile(r"[\U000E0000-\U000E0FFF\uFE00-\uFE0F\u034F\u17B4\u17B5\u115F\u1160]")
+# The narrowest spaces. Spam puts them inside words and numbers, as in "Fa<hair space>rmers"
+# and "$10<medium mathematical space>00", to slip past filters, so between two visible
+# characters they are removed. Wider odd spaces are used as real word gaps and stay spaces.
+_SPLITTER = re.compile(r"(?<=\S)[\u2006\u2008\u2009\u200A\u205F]+(?=\S)")
+# Hangul fillers draw as a blank gap, and spam uses them in place of spaces.
+_BLANK_LETTERS = re.compile(r"[\u3164\uFFA0]")
+# Emoji need two of the characters removed above to draw right, so they stay where an emoji
+# uses them: the text and emoji presentation selectors after a symbol or in a keycap, as in a
+# red heart, and the zero width joiner between two symbols, as in a family emoji.
+_EMOJI_SELECTORS = "\N{VARIATION SELECTOR-15}\N{VARIATION SELECTOR-16}"
+_KEYCAP_BASES = "0123456789#*"
+_KEYCAP = "\N{COMBINING ENCLOSING KEYCAP}"
+# One or more encoded words, with the whitespace between them, which RFC 2047 says to drop.
+_ENCODED_WORDS = re.compile(r"=\?[^?\s]+\?[QqBb]\?[^?\s]*\?=(?:\s+=\?[^?\s]+\?[QqBb]\?[^?\s]*\?=)*")
 _SKIP_TAGS = frozenset({"script", "style", "head", "title", "template", "noscript", "svg"})
 _VOID_TAGS = frozenset(
     {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "wbr"}
@@ -62,6 +85,7 @@ class MailMessage:
     bulk_precedence: bool  # Precedence: bulk, list, or junk
     auto_submitted: bool
     automatic_sender: bool  # noreply@, notifications@ and similar
+    hidden_characters: bool  # the subject or sender name carried characters a reader cannot see
 
     @property
     def bulk(self) -> bool:
@@ -77,27 +101,80 @@ def parse_message(raw: bytes) -> MailMessage:
     message = email.message_from_bytes(raw, policy=email.policy.default)
     assert isinstance(message, EmailMessage)
     name, address = _sender(message)
+    sender_name, hidden_in_name = strip_hidden(decode_words(name))
+    subject, hidden_in_subject = strip_hidden(decode_words(_header(message, "Subject")))
     precedence = _header(message, "Precedence").lower()
     auto = _header(message, "Auto-Submitted").lower()
     return MailMessage(
         sender_address=address,
-        sender_name=clean_text(name)[:100],
-        subject=clean_text(_header(message, "Subject"))[:SUBJECT_CHARS],
+        sender_name=sender_name[:100],
+        subject=subject[:SUBJECT_CHARS],
         date=_date(message),
         message_id=_header(message, "Message-ID")[:300],
         in_reply_to=_header(message, "In-Reply-To")[:300],
-        snippet=clean_text(_body_text(message))[:SNIPPET_CHARS],
+        snippet=clean_text(decode_words(_body_text(message)))[:SNIPPET_CHARS],
         list_unsubscribe=bool(_header(message, "List-Unsubscribe")),
         list_id=bool(_header(message, "List-Id")),
         bulk_precedence=precedence in ("bulk", "list", "junk"),
         auto_submitted=bool(auto) and auto != "no",
         automatic_sender=bool(address) and _AUTOMATIC_SENDER.match(address) is not None,
+        hidden_characters=hidden_in_name + hidden_in_subject > 0,
     )
 
 
 def clean_text(text: str) -> str:
     """`text` without invisible characters, with whitespace collapsed."""
-    return " ".join(_INVISIBLE.sub("", text).split())
+    return strip_hidden(text)[0]
+
+
+def strip_hidden(text: str) -> tuple[str, int]:
+    """`text` without characters a reader cannot see, whitespace collapsed, and how many went."""
+    unsplit = _BLANK_LETTERS.sub(" ", _SPLITTER.sub("", text))
+    kept: list[str] = []
+    for index, ch in enumerate(unsplit):
+        after = unsplit[index + 1] if index + 1 < len(unsplit) else ""
+        if _visible(ch, kept[-1] if kept else "", after):
+            kept.append(ch)
+    removed = len(text) - len(kept) + len(_BLANK_LETTERS.findall(text))
+    return " ".join("".join(kept).split()), removed
+
+
+def _visible(ch: str, before: str, after: str) -> bool:
+    """Whether `ch`, between the kept `before` and the next `after`, draws or shapes anything."""
+    symbol_before = bool(before) and unicodedata.category(before) in ("So", "Sk")
+    if ch in _EMOJI_SELECTORS:
+        keycap = bool(before) and before in _KEYCAP_BASES and after == _KEYCAP
+        return symbol_before or keycap
+    if ch == "\N{ZERO WIDTH JOINER}":
+        joins = symbol_before or (bool(before) and before in _EMOJI_SELECTORS)
+        return joins and bool(after) and unicodedata.category(after) == "So"
+    return not _DRAWS_NOTHING.match(ch) and unicodedata.category(ch) not in ("Cf", "Cn")
+
+
+def decode_words(text: str) -> str:
+    """`text` with every RFC 2047 encoded word decoded, wherever it sits.
+
+    The standard header parser decodes only encoded words that stand alone, so one glued into
+    a word, such as `Fa=?UTF-8?Q?=E2=80=8A?=rmers`, would reach the model raw.
+    """
+    return _ENCODED_WORDS.sub(_decode_run, text) if "=?" in text else text
+
+
+def _decode_run(match: re.Match[str]) -> str:
+    try:
+        parts = decode_header(match.group(0))
+    except HeaderParseError, ValueError:
+        return match.group(0)
+    decoded: list[str] = []
+    for value, charset in parts:
+        if isinstance(value, str):
+            decoded.append(value)
+            continue
+        try:
+            decoded.append(value.decode(charset or "ascii", errors="replace"))
+        except LookupError:  # an unknown charset
+            decoded.append(value.decode("utf-8", errors="replace"))
+    return "".join(decoded)
 
 
 def html_to_text(html: str) -> str:

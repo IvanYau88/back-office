@@ -164,6 +164,7 @@ def test_the_model_sees_short_fields_and_facts_never_the_raw_email(tmp_path: Pat
             "sent_to_a_mailing_list": False,
             "automatic_sender_address": False,
             "receipt_or_bill_words": False,
+            "hidden_characters": False,
         },
     }
     assert world.ollama.chats[0]["format"]["properties"]["label"]["enum"][-1] == "unsure"

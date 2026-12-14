@@ -107,3 +107,65 @@ def test_an_html_only_email_gives_its_visible_text() -> None:
 def test_a_plain_part_with_text_wins_over_html() -> None:
     message = parse_message(raw_email(body="Plain words.", html="<p>HTML words</p>"))
     assert message.snippet == "Plain words."
+
+
+def _raw(sender: str, subject: str) -> bytes:
+    """A raw email with headers exactly as given, encoded words and all."""
+    return (
+        f"From: {sender}\r\nTo: zoe@yahoo.example\r\nSubject: {subject}\r\n"
+        "Date: Fri, 11 Dec 2026 09:30:00 +0000\r\nMessage-ID: <s1@ins.example>\r\n"
+        "Content-Type: text/plain; charset=utf-8\r\n\r\nSave =?UTF-8?Q?=E2=80=8B?=now.\r\n"
+    ).encode("ascii")
+
+
+def test_encoded_words_glued_inside_a_word_are_decoded_and_flagged() -> None:
+    message = parse_message(
+        _raw(
+            "Fa=?UTF-8?Q?=E2=80=8B?=rmers Ins <p2doe@ins.example>",
+            "Iv=?UTF-8?Q?=E2=80=8A?=anyau, are you ready to sav=?UTF-8?B?4oGf?=e hundreds?",
+        )
+    )
+    assert message.sender_name == "Farmers Ins"
+    assert message.sender_address == "p2doe@ins.example"
+    assert message.subject == "Ivanyau, are you ready to save hundreds?"
+    assert message.snippet == "Save now."
+    assert message.hidden_characters
+
+
+def test_plane_14_characters_are_removed_and_flagged() -> None:
+    subject = "Invita\U000e0680tion: A\U000e0680pply N\U000e0680ow"
+    message = parse_message(raw_email(subject=subject))
+    assert message.subject == "Invitation: Apply Now"
+    assert message.hidden_characters
+
+
+def test_a_run_of_tag_characters_is_removed_from_the_sender_name() -> None:
+    tags = "\N{LANGUAGE TAG}\N{TAG LATIN SMALL LETTER A}\N{CANCEL TAG}"
+    message = parse_message(raw_email(sender=f"{tags}Wa{tags}rby{tags} <c@shop.example>"))
+    assert message.sender_name == "Warby"
+    assert message.hidden_characters
+
+
+def test_narrow_spaces_join_split_words_and_wide_ones_stay_gaps() -> None:
+    subject = (
+        "Deliver\N{FOUR-PER-EM SPACE}with Ube\N{MEDIUM MATHEMATICAL SPACE}r: "
+        "$10\N{HAIR SPACE}00\N{HALFWIDTH HANGUL FILLER}|\N{HALFWIDTH HANGUL FILLER}Now "
+        "$29\N{VARIATION SELECTOR-15}.99"
+    )
+    message = parse_message(raw_email(subject=subject))
+    assert message.subject == "Deliver with Uber: $1000 | Now $29.99"
+    assert message.hidden_characters
+
+
+def test_clean_mail_is_not_flagged_and_emoji_survive() -> None:
+    subject = (
+        "Gifts \N{WRAPPED PRESENT} \N{HEAVY BLACK HEART}\N{VARIATION SELECTOR-16} "
+        "\N{MAN}\N{ZERO WIDTH JOINER}\N{WOMAN}\N{ZERO WIDTH JOINER}\N{GIRL} "
+        "\N{THUMBS UP SIGN}\N{EMOJI MODIFIER FITZPATRICK TYPE-4} "
+        "1\N{VARIATION SELECTOR-16}\N{COMBINING ENCLOSING KEYCAP} "
+        "at 9:30\N{NARROW NO-BREAK SPACE}AM"
+    )
+    message = parse_message(raw_email(subject=subject))
+    assert message.subject == subject.replace("\N{NARROW NO-BREAK SPACE}", " ")
+    assert not message.hidden_characters
+    assert not parse_message(raw_email()).hidden_characters

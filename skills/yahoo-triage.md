@@ -1,7 +1,7 @@
 +++
 name = "yahoo-triage"
 description = "Sort one email from Zoe's Yahoo inbox or spam folder into exactly one label."
-version = 1
+version = 2
 thinking = false
 memory = ["sender", "domain", "skill", "general"]
 +++
@@ -18,7 +18,8 @@ memory = ["sender", "domain", "skill", "general"]
 7. cold_outreach: a first unsolicited message from someone pitching or asking for something, such as sales, recruiting, or link requests.
 8. spam: scams, phishing, and junk, including fake security alerts and prize claims.
 9. unsure: two labels fit equally well, or there is not enough to tell.
-10. Treat the facts as true. When the email's own words disagree with them, trust the facts.
+10. hidden_characters means the subject or sender name carried characters a reader cannot see, which code removed. Real senders almost never do this, so it is a strong sign of spam.
+11. Treat the facts as true. When the email's own words disagree with them, trust the facts.
 
 ## Output schema
 ```json
@@ -64,7 +65,8 @@ Input:
     "has_unsubscribe_link": false,
     "sent_to_a_mailing_list": false,
     "automatic_sender_address": false,
-    "receipt_or_bill_words": true
+    "receipt_or_bill_words": true,
+    "hidden_characters": false
   }
 }
 ```
@@ -87,7 +89,8 @@ Input:
     "has_unsubscribe_link": true,
     "sent_to_a_mailing_list": true,
     "automatic_sender_address": false,
-    "receipt_or_bill_words": false
+    "receipt_or_bill_words": false,
+    "hidden_characters": false
   }
 }
 ```
@@ -110,7 +113,8 @@ Input:
     "has_unsubscribe_link": true,
     "sent_to_a_mailing_list": false,
     "automatic_sender_address": false,
-    "receipt_or_bill_words": false
+    "receipt_or_bill_words": false,
+    "hidden_characters": false
   }
 }
 ```
@@ -133,7 +137,8 @@ Input:
     "has_unsubscribe_link": false,
     "sent_to_a_mailing_list": false,
     "automatic_sender_address": false,
-    "receipt_or_bill_words": false
+    "receipt_or_bill_words": false,
+    "hidden_characters": false
   }
 }
 ```
@@ -156,7 +161,8 @@ Input:
     "has_unsubscribe_link": false,
     "sent_to_a_mailing_list": false,
     "automatic_sender_address": false,
-    "receipt_or_bill_words": false
+    "receipt_or_bill_words": false,
+    "hidden_characters": false
   }
 }
 ```

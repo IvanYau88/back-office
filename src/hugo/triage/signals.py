@@ -160,6 +160,7 @@ def model_input(message: MailMessage, signals: Signals) -> dict[str, Any]:
             "sent_to_a_mailing_list": signals.sent_to_a_list,
             "automatic_sender_address": signals.automatic_sender,
             "receipt_or_bill_words": signals.receipt_words,
+            "hidden_characters": message.hidden_characters,
         },
     }
 
