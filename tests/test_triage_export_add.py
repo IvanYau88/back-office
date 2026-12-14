@@ -189,3 +189,29 @@ def test_add_says_when_a_sender_history_could_not_be_read(tmp_path: Path) -> Non
     result = add(tmp_path, imap)
     assert result.added["first_contact"] == 0  # an unknown history is never a first contact
     assert any("could not be read" in note for note in result.notes)
+
+
+def test_add_keeps_a_topic_column_the_owner_added(tmp_path: Path) -> None:
+    imap = mailbox()
+    out = first_export(tmp_path, imap)
+    add(tmp_path, imap, sent_contact=1, first_contact=0, archive=0, older_inbox=0)
+    path = out / "emails.csv"
+    with path.open(newline="") as stream:
+        rows = list(csv.reader(stream))
+    rows[0].append("topic")
+    for row in rows[1:]:
+        row.append("work" if row[6] == "important" else "")
+    rows[1][6], rows[1][-1] = "important", "work"
+    with path.open("w", newline="") as stream:
+        csv.writer(stream).writerows(rows)
+    before = read_rows(out)
+
+    result = add(tmp_path, imap)
+
+    after = read_rows(out)
+    assert sum(result.added.values()) > 0
+    assert after[: len(before)] == before
+    assert list(after[0]) == [*rows[0]]
+    assert all(r["topic"] == "" for r in after[len(before) :])
+    assert after[0]["topic"] == "work"
+    assert load_eval_set(out).emails

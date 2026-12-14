@@ -167,6 +167,22 @@ def test_the_eval_set_reads_excel_csv_and_skips_blank_labels(tmp_path: Path) -> 
     assert eval_set.emails[1].display_subject == "Contract due Friday"
 
 
+def test_an_extra_topic_column_is_kept_out_of_the_answer_key(tmp_path: Path) -> None:
+    write_eval_set(tmp_path, [BILL, BOSS])
+    before = answer_key_sha256(answer_key(load_eval_set(tmp_path)))
+    path = tmp_path / "emails.csv"
+    rows = list(csv.reader(io.StringIO(path.read_text(encoding="utf-8-sig"), newline="")))
+    rows[0].append("topic")
+    rows[1].append("")
+    rows[2].append("work")
+    table = io.StringIO()
+    csv.writer(table).writerows(rows)
+    path.write_text(table.getvalue(), encoding="utf-8")
+    eval_set = load_eval_set(tmp_path)
+    assert [e.expected for e in eval_set.emails] == ["receipts_bills", "important"]
+    assert answer_key_sha256(answer_key(eval_set)) == before
+
+
 def test_an_unknown_label_is_refused_with_its_row_id(tmp_path: Path) -> None:
     ids = write_eval_set(tmp_path, [BILL, Row(BOSS.raw, "urgent")])
     with pytest.raises(EvalError, match=rf"row 3 \({ids[1]}\): unknown label 'urgent'"):

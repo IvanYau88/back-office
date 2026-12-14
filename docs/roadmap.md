@@ -10,6 +10,12 @@ A short daily summary of what triage did and what needs you.
 Code collects the counts and the `needs_owner` items from `raw_log`.
 The model only writes the wording, and a failed model call falls back to a plain list, so the briefing never goes missing.
 
+## Topics for important mail
+
+Sort important mail by topic, such as recruiting, work, orders, and general, so the owner can see what kind of important mail is waiting.
+The owner's topics are already collected as data: an optional `topic` column in `data/eval/emails.csv`, filled in for important emails only, which the eval and `hugo mail export --add` keep but do not use.
+The topic would be a second narrow model decision, made only for mail already labelled important, as one enum answer from the owner's own topic list, with its own eval against that column.
+
 ## Reply Zero
 
 Track emails you owe a reply and emails where you are waiting on someone.
