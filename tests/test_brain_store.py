@@ -111,7 +111,7 @@ def test_an_item_reference_is_one_short_line(brain: Brain) -> None:
         brain.log(run, LogKind.ACTION, Actor.CODE, item_ref="m:1\nSubject: hi")
 
 
-def test_zoe_states_a_fact_and_it_is_approved_and_logged(brain: Brain) -> None:
+def test_the_owner_states_a_fact_and_it_is_approved_and_logged(brain: Brain) -> None:
     with brain.run("cli", dry_run=False) as run:
         fact_id = brain.state_fact(run, "  My  dentist is   Dr Lee. ", scope="General")
     (fact,) = brain.facts()
@@ -119,13 +119,13 @@ def test_zoe_states_a_fact_and_it_is_approved_and_logged(brain: Brain) -> None:
         fact_id,
         "My dentist is Dr Lee.",
         "general",
-        "zoe",
+        "owner",
         FactStatus.APPROVED,
     )
     change = log_rows(brain)[1]
     assert (change["kind"], change["actor"], change["item_ref"]) == (
         "memory_change",
-        "zoe",
+        "owner",
         f"fact:{fact_id}",
     )
 
@@ -213,24 +213,24 @@ def test_a_rule_that_could_hold_a_body_is_refused(brain: Brain) -> None:
             scope="general",
             produced_by="x",
             run_ids=[run.id],
-            rule={"body": "Dear Zoe"},
+            rule={"body": "Dear Sam"},
         )
 
 
-def test_only_zoe_promotes_and_only_a_candidate(brain: Brain) -> None:
+def test_only_the_owner_promotes_and_only_a_candidate(brain: Brain) -> None:
     run = brain.start_run("learn", dry_run=False)
     lesson_id = brain.add_candidate_lesson(
         run, "A lesson.", scope="general", produced_by="x", run_ids=[run.id]
     )
     for actor in (Actor.HUGO, Actor.CODE):
-        with pytest.raises(BrainError, match="only Zoe"):
+        with pytest.raises(BrainError, match="only the owner"):
             brain.promote_lesson(run, lesson_id, approved_by=actor)
     assert brain.lessons(statuses=(LessonStatus.PROMOTED,)) == []
-    brain.promote_lesson(run, lesson_id, approved_by=Actor.ZOE)
+    brain.promote_lesson(run, lesson_id, approved_by=Actor.OWNER)
     (lesson,) = brain.lessons(statuses=(LessonStatus.PROMOTED,))
     assert lesson.promoted_at is not None
     with pytest.raises(BrainError, match="not a candidate"):
-        brain.promote_lesson(run, lesson_id, approved_by=Actor.ZOE)
+        brain.promote_lesson(run, lesson_id, approved_by=Actor.OWNER)
 
 
 def test_firing_counts_and_logs_only_promoted_lessons(brain: Brain) -> None:
@@ -240,7 +240,7 @@ def test_firing_counts_and_logs_only_promoted_lessons(brain: Brain) -> None:
     )
     with pytest.raises(BrainError, match="not promoted"):
         brain.record_fired(run, [lesson_id], item_ref="m:1")
-    brain.promote_lesson(run, lesson_id, approved_by=Actor.ZOE)
+    brain.promote_lesson(run, lesson_id, approved_by=Actor.OWNER)
     brain.record_fired(run, [lesson_id, lesson_id], item_ref="m:1")
     brain.record_fired(run, [lesson_id], item_ref="m:2")
     (lesson,) = brain.lessons()
@@ -258,7 +258,7 @@ def test_episodes_are_short_dated_lines_with_valid_scopes(brain: Brain) -> None:
         brain.add_episode(
             run,
             "rescue",
-            "Zoe rescued mail from lee@clinic.example",
+            "The owner rescued mail from lee@clinic.example",
             scopes=["sender:Lee@Clinic.Example"],
             at="2026-12-01T09:00:00Z",
         )
@@ -270,14 +270,63 @@ def test_episodes_are_short_dated_lines_with_valid_scopes(brain: Brain) -> None:
     episodes = brain.episodes()
     assert [e.summary for e in episodes] == [
         "Triage labelled 40 emails",
-        "Zoe rescued mail from lee@clinic.example",
+        "The owner rescued mail from lee@clinic.example",
     ]
     assert episodes[1].scopes == ("sender:lee@clinic.example",)
 
 
 def test_adding_an_episode_is_logged(brain: Brain) -> None:
     with brain.run("yahoo-triage", dry_run=True) as run:
-        episode_id = brain.add_episode(run, "correction", "Zoe moved mail back to the inbox")
+        episode_id = brain.add_episode(run, "correction", "The owner moved mail back to the inbox")
     change = log_rows(brain)[1]
     assert (change["kind"], change["item_ref"]) == ("memory_change", f"episode:{episode_id}")
     assert json.loads(change["data"]) == {"change": "episode_added", "kind": "correction"}
+
+
+# --- the owner's profile ---------------------------------------------------------------------
+
+
+def test_the_owner_profile_is_empty_until_set_and_says_the_owner(brain: Brain) -> None:
+    profile = brain.owner()
+    assert (profile.display_name, profile.mail_address, profile.updated_at) == (None, None, None)
+    assert profile.label == "the owner"
+
+
+def test_setting_the_owner_profile_logs_which_fields_never_their_values(brain: Brain) -> None:
+    with brain.run("setup", dry_run=False) as run:
+        brain.set_owner(run, display_name="  Sam   Rivera ", mail_address=" Sam@Mail.Example ")
+    profile = brain.owner()
+    assert (profile.display_name, profile.mail_address) == ("Sam Rivera", "sam@mail.example")
+    assert profile.label == "Sam Rivera"
+    change = log_rows(brain)[1]
+    assert (change["kind"], change["actor"], change["item_ref"]) == (
+        "memory_change",
+        "owner",
+        "owner",
+    )
+    assert json.loads(change["data"]) == {
+        "change": "owner_profile_set",
+        "display_name": True,
+        "mail_address": True,
+    }
+    logged = " ".join(row["data"] for row in log_rows(brain)).lower()
+    assert "sam" not in logged
+    with brain.run("setup", dry_run=False) as run:
+        brain.set_owner(run, display_name=None, mail_address="sam@mail.example")
+    assert brain.owner().label == "the owner"
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["", "   ", "x" * 61, "Sam\N{ZERO WIDTH SPACE}", "Sam\x07", "{owner}", "<b>Sam</b>"],
+)
+def test_a_name_that_cannot_be_shown_safely_is_refused(brain: Brain, name: str) -> None:
+    with brain.run("setup", dry_run=False) as run, pytest.raises(BrainError):
+        brain.set_owner(run, display_name=name, mail_address=None)
+    assert brain.owner().display_name is None
+
+
+@pytest.mark.parametrize("address", ["sam", "sam@", "@mail.example", "sam @mail.example"])
+def test_an_address_that_is_not_one_is_refused(brain: Brain, address: str) -> None:
+    with brain.run("setup", dry_run=False) as run, pytest.raises(BrainError):
+        brain.set_owner(run, display_name="Sam", mail_address=address)

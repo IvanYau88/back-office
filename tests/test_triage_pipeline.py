@@ -93,8 +93,8 @@ def make_world(
     imap = FakeImap(live=live, fail_searches=fail_searches)
     imap.add(
         "Sent",
-        raw_email(sender="zoe@yahoo.example"),
-        sender="zoe@yahoo.example",
+        raw_email(sender="owner@yahoo.example"),
+        sender="owner@yahoo.example",
         to="sam@mail.example",
     )
     imap.add("INBOX", BILL, sender="billing@power.example")
@@ -142,7 +142,7 @@ def test_a_dry_run_labels_plans_and_changes_nothing(tmp_path: Path) -> None:
     )
     assert all("BODY.PEEK" in c for c in world.imap.commands if c.startswith("UID FETCH"))
     assert len(world.imap.folders["INBOX"]) == 4
-    assert report.summary() == "Triage dry run: 6 labelled, 4 would move, 0 need Zoe"
+    assert report.summary() == "Triage dry run: 6 labelled, 4 would move, 0 need the owner"
     assert len(world.ollama.chats) == 5
 
 
@@ -169,7 +169,7 @@ def test_the_model_sees_short_fields_and_facts_never_the_raw_email(tmp_path: Pat
         "subject": "Dinner Friday?",
         "snippet": "Are you free at 7?",
         "facts": {
-            "zoe_has_written_to_sender": True,
+            "owner_has_written_to_sender": True,
             "earlier_emails_from_sender": 0,
             "has_unsubscribe_link": False,
             "sent_to_a_mailing_list": False,
@@ -181,14 +181,15 @@ def test_the_model_sees_short_fields_and_facts_never_the_raw_email(tmp_path: Pat
     assert world.ollama.chats[0]["format"]["properties"]["label"]["enum"][-1] == "unsure"
 
 
-def test_cold_outreach_for_someone_zoe_wrote_to_is_sent_back(tmp_path: Path) -> None:
+def test_cold_outreach_for_someone_owner_wrote_to_is_sent_back(tmp_path: Path) -> None:
     answers = ["cold_outreach", "cold_outreach", "personal", "receipts_bills", "spam", "personal"]
     world = make_world(tmp_path, answers)
     report = world.run()
     assert by_subject(report)["Dinner Friday?"] == ("personal", None, "model")
     retry = world.ollama.chats[2]["messages"][-1]["content"]
     assert (
-        "cold_outreach is only for a first contact, but Zoe has written to this sender 1" in retry
+        "cold_outreach is only for a first contact, but the owner has written to this sender 1"
+        in retry
     )
 
 
@@ -198,10 +199,10 @@ def test_unknown_history_counts_as_known_contact(tmp_path: Path) -> None:
     world = make_world(tmp_path, [*answers, "personal"], fail_searches=True)
     report = world.run()
     pitch = next(e for e in report.emails if e.subject == "Quick question")
-    assert (pitch.status, pitch.label, pitch.planned_folder) == ("needs_zoe", None, None)
+    assert (pitch.status, pitch.label, pitch.planned_folder) == ("needs_owner", None, None)
     assert "history could not be read" in world.ollama.chats[2]["messages"][-1]["content"]
     assert by_subject(report)["Issue 112: winter plants"][2] == "model"
-    assert report.summary() == "Triage dry run: 5 labelled, 3 would move, 1 need Zoe"
+    assert report.summary() == "Triage dry run: 5 labelled, 3 would move, 1 need the owner"
 
 
 def test_a_promoted_rule_settles_the_label_without_the_model(tmp_path: Path) -> None:
@@ -215,7 +216,7 @@ def test_a_promoted_rule_settles_the_label_without_the_model(tmp_path: Path) -> 
             run_ids=[run.id],
             rule={"type": "sender_label", "label": "important"},
         )
-        world.brain.promote_lesson(run, lesson, approved_by=Actor.ZOE)
+        world.brain.promote_lesson(run, lesson, approved_by=Actor.OWNER)
     report = world.run()
     assert by_subject(report)["Your statement is ready"] == ("important", None, "code")
     assert len(world.ollama.chats) == 4
@@ -266,7 +267,7 @@ def test_sender_history_is_cached(tmp_path: Path) -> None:
 def test_a_live_run_moves_only_into_hugo_folders(tmp_path: Path) -> None:
     world = make_world(tmp_path, ANSWERS, live=True)
     report = world.run(live=True)
-    assert report.summary() == "Triage: 6 labelled, 4 moved, 0 need Zoe"
+    assert report.summary() == "Triage: 6 labelled, 4 moved, 0 need the owner"
     assert {name for name in world.imap.folders if name.startswith("Hugo")} == {
         "Hugo",
         "Hugo/Newsletters",
@@ -336,7 +337,7 @@ def _histories(world: World, senders: list[str]) -> dict[str, tuple[int | None, 
     found = sender_histories(
         world.brain, world.mail, world.mail.mailboxes(), messages, max_age=timedelta(days=7)
     )
-    return {a: (h.zoe_wrote_to, h.received) for a, h in found.items()}
+    return {a: (h.owner_wrote_to, h.received) for a, h in found.items()}
 
 
 def test_history_lookups_open_each_folder_once_however_many_senders(tmp_path: Path) -> None:
@@ -386,7 +387,7 @@ def test_a_failed_archive_search_makes_the_history_unknown(tmp_path: Path) -> No
 
 def test_history_cached_before_archive_counted_is_looked_up_again(tmp_path: Path) -> None:
     world = make_world(tmp_path, [])
-    save_sender_history(world.brain, "sam@mail.example", zoe_wrote_to=7, received=7)
+    save_sender_history(world.brain, "sam@mail.example", owner_wrote_to=7, received=7)
     world.brain.conn.execute("UPDATE senders SET history_version = 1")  # as migration 3 leaves it
     assert _histories(world, ["sam@mail.example"]) == {"sam@mail.example": (1, 1)}
 
@@ -419,3 +420,15 @@ def test_progress_is_reported_in_order(tmp_path: Path) -> None:
         LookingUpSenders(senders=5, cached=0),
     ]
     assert [type(e) for e in events[3:]] == [TriagedEmail] * 6
+
+
+def test_the_summary_and_episode_name_the_owner_once_they_gave_a_name(tmp_path: Path) -> None:
+    world = make_world(tmp_path, [*ANSWERS[:4], "{}", "{}", "{}"])
+    with world.brain.run("setup", dry_run=False) as run:
+        world.brain.set_owner(run, display_name="Sam", mail_address=None)
+    report = world.run()
+    assert report.summary().endswith("1 need Sam")
+    (episode, *_) = world.brain.episodes()
+    assert episode.summary == report.summary()
+    statuses = [row["status"] for row in world.brain.conn.execute("SELECT status FROM messages")]
+    assert "needs_owner" in statuses

@@ -9,7 +9,7 @@ import dataclasses
 from typing import Any, TextIO
 
 from hugo.brain.mirror import mirror_after_runs
-from hugo.brain.store import Brain
+from hugo.brain.store import Brain, OwnerProfile
 from hugo.config import AppConfig, Backend, ConfigError
 from hugo.evals.dataset import EvalError, EvalSet, load_eval_set
 from hugo.evals.gate import compare, gate
@@ -65,12 +65,14 @@ def add_eval_commands(groups: Any) -> None:
 def eval_run(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
     eval_set = load_eval_set(config.paths.eval_dir)
     model_config = _model_config(args, config)
-    skill = load_skill(config.paths.skills_dir, SKILL_NAME)
     think = None if args.think is None else args.think == "on"
     brain = Brain.open(
         config.paths.state_db, after_run=mirror_after_runs(config.paths.memory_mirror)
     )
     try:
+        profile = brain.owner()
+        owner = profile.label
+        skill = load_skill(config.paths.skills_dir, SKILL_NAME, owner=profile.display_name)
         model = ModelClient(
             make_backend(model_config),
             max_retries=config.limits.max_retries,
@@ -92,13 +94,13 @@ def eval_run(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
             name=args.name,
             think=think,
             keys=args.keys,
-            progress=lambda event: print(_progress(event), file=out, flush=True),
+            progress=lambda event: print(_progress(event, owner), file=out, flush=True),
         )
     finally:
         brain.close()
     path = save_run(config.paths.eval_dir, record)
     print("", file=out)
-    for line in run_report(record, _display(eval_set)):
+    for line in run_report(record, _display(eval_set), owner):
         print(line, file=out)
     print(f"\nsaved {path}", file=out)
     return 0
@@ -107,7 +109,8 @@ def eval_run(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
 def eval_compare(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
     a = load_run(config.paths.eval_dir, args.a)
     b = load_run(config.paths.eval_dir, args.b)
-    for line in compare_report(compare(a, b), _display_if_any(config)):
+    owner = _owner(config).label
+    for line in compare_report(compare(a, b), _display_if_any(config), owner):
         print(line, file=out)
     return 0
 
@@ -115,9 +118,10 @@ def eval_compare(args: argparse.Namespace, config: AppConfig, out: TextIO) -> in
 def eval_baseline_set(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
     record = set_baseline(config.paths.eval_dir, args.run)
     m = record["metrics"]
+    owner = _owner(config).label
     print(
         f"baseline is now {record['id']} {record['name']}: {m['correct']}/{m['emails']} right, "
-        f"{m['missed_important']} important missed, {m['hidden_from_zoe']} hidden from Zoe",
+        f"{m['missed_important']} important missed, {m['hidden_from_owner']} hidden from {owner}",
         file=out,
     )
     return 0
@@ -146,12 +150,20 @@ def _model_config(args: argparse.Namespace, config: AppConfig) -> Any:
         raise EvalError(f"--base-url: {exc}") from None
 
 
-def _progress(event: EmailScored) -> str:
+def _owner(config: AppConfig) -> OwnerProfile:
+    brain = Brain.open(config.paths.state_db)
+    try:
+        return brain.owner()
+    finally:
+        brain.close()
+
+
+def _progress(event: EmailScored, owner: str) -> str:
     result = event.result
     answer = result["label"] or result["status"]
     mark = "ok " if result["label"] == result["expected"] else "XX "
     return (
-        f"{event.index:>3}/{event.total} {mark} Zoe {result['expected']:14} Hugo {answer:14} "
+        f"{event.index:>3}/{event.total} {mark} {owner} {result['expected']:14} Hugo {answer:14} "
         f"{result['decided_by']:5} {result['seconds']:5.1f}s"
     )
 

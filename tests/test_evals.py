@@ -10,9 +10,10 @@ from typing import Any
 
 import pytest
 
+from hugo import legacy
 from hugo.brain.mailstate import SenderHistory, messages
 from hugo.brain.store import Actor, Brain, LessonStatus
-from hugo.evals.dataset import EvalError, load_eval_set
+from hugo.evals.dataset import EvalError, legacy_fingerprints, load_eval_set
 from hugo.evals.gate import compare, gate
 from hugo.evals.metrics import compute_metrics
 from hugo.evals.report import confusion_table, label_table, run_report
@@ -203,7 +204,12 @@ def test_a_run_scores_every_labelled_email_the_production_way(world: World) -> N
     assert results[4]["planned_folder"] == "Hugo/Rescued"  # personal found in spam
     assert results[0]["model_attempts"][0]["completion_tokens"] == 12
     m = record["metrics"]
-    assert (m["correct"], m["emails"], m["missed_important"], m["hidden_from_zoe"]) == (6, 6, 0, 0)
+    assert (m["correct"], m["emails"], m["missed_important"], m["hidden_from_owner"]) == (
+        6,
+        6,
+        0,
+        0,
+    )
     assert record["model"]["thinking"] is False
     assert record["skill"]["version"] == world.skill.version
     assert len(record["skill"]["sha256"]) == 64
@@ -231,7 +237,7 @@ def test_a_promoted_rule_settles_by_code_but_the_eval_never_counts_it_fired(worl
             run_ids=[run.id],
             rule={"type": "sender_label", "label": "important"},
         )
-        world.brain.promote_lesson(run, lesson, approved_by=Actor.ZOE)
+        world.brain.promote_lesson(run, lesson, approved_by=Actor.OWNER)
     record = world.run(["receipts_bills", "personal", "personal", "promo"])
     assert record["emails"][2]["decided_by"] == "code"
     assert record["memory"]["rule_lessons"] == [lesson]
@@ -254,31 +260,31 @@ def test_the_saved_run_is_owner_only_and_holds_no_email_text(world: World) -> No
 
 
 def test_missed_and_hidden_mail_are_counted(world: World) -> None:
-    # The bill is called spam (Hugo/Review, but Zoe need not see a bill), Sam's dinner is
+    # The bill is called spam (Hugo/Review, but the owner need not see a bill), Sam's dinner is
     # called a newsletter (wrong, not hidden), Lee's contract is called spam (missed, and
     # hidden in Hugo/Review), and Sam's photos in the spam folder are called promo, which
     # stays there: hidden too.
     record = world.run(["spam", "newsletter", "spam", "promo", "promo"])
     m = record["metrics"]
     assert (m["correct"], m["important"], m["missed_important"]) == (2, 1, 1)
-    assert (m["must_reach_zoe"], m["hidden_from_zoe"]) == (3, 2)
+    assert (m["must_reach_owner"], m["hidden_from_owner"]) == (3, 2)
     assert m["confusion"]["important"] == {"spam": 1}
     assert m["confusion"]["personal"] == {"newsletter": 1, "promo": 1}
 
 
 def test_an_answer_that_fails_every_check_in_the_spam_folder_is_hidden(world: World) -> None:
-    # Sam is a contact, so "spam" fails its check every time and the email needs Zoe, which
+    # Sam is a contact, so "spam" fails its check every time and the email needs the owner, which
     # leaves it in the spam folder.
     record = world.run(["receipts_bills", "personal", "important", "spam", "spam", "spam", "promo"])
     photos = record["emails"][4]
     assert (photos["status"], photos["failed_checks"], photos["planned_folder"]) == (
-        "needs_zoe",
+        "needs_owner",
         3,
         None,
     )
     m = record["metrics"]
-    assert (m["needs_zoe"], m["failed_checks"], m["hidden_from_zoe"]) == (1, 3, 1)
-    assert m["confusion"]["personal"] == {"personal": 1, "needs_zoe": 1}
+    assert (m["needs_owner"], m["failed_checks"], m["hidden_from_owner"]) == (1, 3, 1)
+    assert m["confusion"]["personal"] == {"personal": 1, "needs_owner": 1}
 
 
 def test_accuracy_has_a_wilson_interval_and_times_add_up() -> None:
@@ -303,8 +309,8 @@ def test_a_label_without_examples_or_predictions_is_never_a_perfect_score() -> N
 
 
 def test_the_confusion_matrix_has_a_row_per_label() -> None:
-    results = [_result("promo", "promo"), _result("spam", None, status="needs_zoe")]
-    lines = confusion_table(compute_metrics(results, 1.0)["confusion"])
+    results = [_result("promo", "promo"), _result("spam", None, status="needs_owner")]
+    lines = confusion_table(compute_metrics(results, 1.0)["confusion"], "the owner")
     assert "needs" in lines[1]
     spam = next(line for line in lines if line.startswith("spam"))
     assert spam.split() == ["spam", ".", ".", ".", ".", ".", ".", ".", "1", "1"]
@@ -371,7 +377,7 @@ WRONG_BILL = ["promo", "personal", "important", "personal", "promo"]
         (
             WRONG_BILL,
             ["receipts_bills", "personal", "important", "promo", "promo"],
-            "hidden_from_zoe",
+            "hidden_from_owner",
         ),
     ],
 )
@@ -422,7 +428,77 @@ def test_the_report_lists_wrong_important_and_personal_mail(world: World) -> Non
     record = world.run(["receipts_bills", "newsletter", "spam", "personal", "promo"])
     eval_set = load_eval_set(world.eval_dir)
     display = {e.id: (e.display_from, e.display_subject) for e in eval_set.emails}
-    text = "\n".join(run_report(record, display))
+    text = "\n".join(run_report(record, display, "Sam"))
     assert "important or personal emails Hugo got wrong: 2" in text
     assert "Contract due Friday" in text
     assert "Hugo/Review" in text
+
+
+# --- runs saved before the owner became a role -----------------------------------------------
+
+OLD_NAMES = {new: old for old, new in legacy.KEYS.items()}
+OLD_VALUES = {new: old for old, new in legacy.VALUES.items()}
+
+
+def save_as_format_1(world: World, record: dict[str, Any], run_id: str) -> Path:
+    """`record` as Hugo saved runs before the rename: old names, and input hashes taken over
+    the old field names of `emails.jsonl` as it is now."""
+    old_hashes = {item_id: old for item_id, (old, _) in legacy_fingerprints(world.eval_dir).items()}
+    metrics = {OLD_NAMES.get(key, key): value for key, value in record["metrics"].items()}
+    metrics["confusion"] = {
+        label: {OLD_NAMES.get(key, key): n for key, n in row.items()}
+        for label, row in record["metrics"]["confusion"].items()
+    }
+    old = {
+        **record,
+        "format": 1,
+        "id": run_id,
+        "emails": [
+            {
+                **email,
+                "status": OLD_VALUES.get(email["status"], email["status"]),
+                "input_sha256": old_hashes[email["id"]],
+            }
+            for email in record["emails"]
+        ],
+        "metrics": metrics,
+    }
+    path = world.eval_dir / "runs" / f"{run_id}.json"
+    path.write_text(json.dumps(old), encoding="utf-8")
+    return path
+
+
+NEEDS_OWNER_ON_PROMO = ["receipts_bills", "personal", "important", "personal", "x", "x", "x"]
+
+
+def test_a_format_1_run_is_read_with_todays_names_and_never_rewritten(world: World) -> None:
+    current = world.run(NEEDS_OWNER_ON_PROMO)
+    path = save_as_format_1(world, current, "run-old")
+    on_disk = path.read_bytes()
+    assert legacy.OLD_NEEDS_OWNER in on_disk.decode()
+    loaded = load_run(world.eval_dir, "run-old")
+    assert loaded["metrics"] == current["metrics"]
+    assert [e["status"] for e in loaded["emails"]] == [e["status"] for e in current["emails"]]
+    assert [e["input_sha256"] for e in loaded["emails"]] == [
+        e["input_sha256"] for e in current["emails"]
+    ]
+    assert "needs" in "\n".join(run_report(loaded, {}, "the owner"))
+    assert path.read_bytes() == on_disk
+
+
+def test_the_gate_and_compare_accept_a_format_1_baseline_on_the_same_inputs(
+    world: World,
+) -> None:
+    save_as_format_1(world, world.run(RIGHT), "run-old")
+    set_baseline(world.eval_dir, "run-old")
+    baseline = baseline_run(world.eval_dir)
+    candidate = world.run(RIGHT)
+    assert gate(baseline, candidate).passed
+    assert compare(baseline, candidate).changed == ()
+
+
+def test_a_format_1_run_on_another_input_is_still_refused(world: World) -> None:
+    save_as_format_1(world, world.run(RIGHT), "run-old")
+    write_eval_set(world.eval_dir, [*ROWS[:-1], Row(PROMO.raw, "promo", received=40)])
+    with pytest.raises(EvalError, match="1 email\\(s\\) with a different model input"):
+        gate(load_run(world.eval_dir, "run-old"), world.run(RIGHT))

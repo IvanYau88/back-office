@@ -80,16 +80,16 @@ def test_a_bad_answer_is_retried_with_its_exact_problems(
     assert failed == [("check_failed", "code", {"attempt": 1, "problems": 1})]
 
 
-def test_after_two_retries_the_item_needs_zoe(tmp_path: Path, skill: Skill, brain: Brain) -> None:
+def test_after_two_retries_the_item_needs_owner(tmp_path: Path, skill: Skill, brain: Brain) -> None:
     fake = FakeOllama(answers=["not json", '{"label": "x"}', '{"label": "y"}'])
     with brain.run("sorter", dry_run=True) as run:
         decision = client(fake, brain, tmp_path).decide(run, skill, EMAIL, item_ref="m:9")
-    assert decision.status is DecisionStatus.NEEDS_ZOE
+    assert decision.status is DecisionStatus.NEEDS_OWNER
     assert decision.output is None
     assert len(decision.attempts) == 3
     assert decision.failed_checks == 3
     assert "not valid JSON" in decision.attempts[0].problems[0]
-    needs = [k for k in log_kinds(brain) if k[0] == "needs_zoe"]
+    needs = [k for k in log_kinds(brain) if k[0] == "needs_owner"]
     assert needs[0][2]["attempts"] == 3
     assert fake.answers == []
 
@@ -98,7 +98,7 @@ def test_max_retries_zero_means_one_attempt(tmp_path: Path, skill: Skill, brain:
     fake = FakeOllama(answers=['{"label": "x"}'])
     with brain.run("sorter", dry_run=True) as run:
         decision = client(fake, brain, tmp_path, max_retries=0).decide(run, skill, EMAIL)
-    assert decision.status is DecisionStatus.NEEDS_ZOE
+    assert decision.status is DecisionStatus.NEEDS_OWNER
     assert len(fake.chats) == 1
 
 
@@ -242,19 +242,19 @@ def test_an_input_holding_its_own_boundary_is_refused_before_the_model(
     with brain.run("sorter", dry_run=True) as run:
         decision = client(fake, brain, tmp_path).decide(run, skill, hostile, item_ref="m:9")
     assert fake.chats == []
-    assert decision.status is DecisionStatus.NEEDS_ZOE
+    assert decision.status is DecisionStatus.NEEDS_OWNER
     assert decision.attempts == ()
     assert "its own data boundary" in decision.problems[0]
     kinds = [row["kind"] for row in brain.conn.execute("SELECT kind FROM raw_log ORDER BY id")]
     assert "check_failed" in kinds
-    assert "needs_zoe" in kinds
+    assert "needs_owner" in kinds
 
 
 def test_the_trace_records_the_decision_without_bodies_or_thinking(
     tmp_path: Path, skill: Skill, brain: Brain
 ) -> None:
     fake = FakeOllama(answers=['{"label": "x"}', '{"label": "promo"}'])
-    long_email = {**EMAIL, "snippet": "Dear Zoe " * 1000}
+    long_email = {**EMAIL, "snippet": "Dear Sam " * 1000}
     with brain.run("sorter", dry_run=True) as run:
         client(fake, brain, tmp_path).decide(run, skill, long_email, item_ref="m:7")
     path = tmp_path / "traces" / f"{run.id}.jsonl"
@@ -301,10 +301,10 @@ def test_a_long_free_text_output_is_logged_by_its_keys_only(tmp_path: Path, brai
     assert decided["output_keys"] == ["label", "note"]
 
 
-def test_actor_zoe_is_never_used_for_a_model_decision(
+def test_the_owner_actor_is_never_used_for_a_model_decision(
     tmp_path: Path, skill: Skill, brain: Brain
 ) -> None:
     fake = FakeOllama(answers=['{"label": "promo"}'])
     with brain.run("sorter", dry_run=True) as run:
         client(fake, brain, tmp_path).decide(run, skill, EMAIL)
-    assert all(actor != Actor.ZOE for _, actor, _ in log_kinds(brain))
+    assert all(actor != Actor.OWNER for _, actor, _ in log_kinds(brain))

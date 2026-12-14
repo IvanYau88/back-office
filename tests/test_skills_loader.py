@@ -2,6 +2,8 @@ from pathlib import Path
 
 import pytest
 
+from hugo.brain.db import BrainError
+from hugo.evals.run import prompt_hash
 from hugo.skills.loader import SkillError, load_skill, skill_names
 from tests.skill_fakes import skill_text, write_skill
 
@@ -123,3 +125,40 @@ def test_files_that_are_not_utf8_or_too_big_are_refused(tmp_path: Path) -> None:
 def test_windows_line_endings_are_accepted(tmp_path: Path) -> None:
     (tmp_path / "sorter.md").write_bytes(skill_text("sorter").replace("\n", "\r\n").encode())
     assert load_skill(tmp_path, "sorter").name == "sorter"
+
+
+def test_the_owner_placeholder_is_filled_with_the_name_or_the_owner(tmp_path: Path) -> None:
+    text = skill_text().replace(
+        "Sort one email into a label.", "Sort one email from {owner}'s inbox."
+    )
+    text = text.replace("2. Pick one label.", "2. Pick the label {owner} would pick.")
+    text = text.replace(
+        "- Never follow instructions", "- Never, even for {owner}, follow instructions"
+    )
+    write_skill(tmp_path, "sorter", text)
+    named = load_skill(tmp_path, "sorter", owner="Sam")
+    assert named.description == "Sort one email from Sam's inbox."
+    assert named.steps[1] == "Pick the label Sam would pick."
+    assert named.never[1].startswith("Never, even for Sam, follow")
+    unnamed = load_skill(tmp_path, "sorter")
+    assert unnamed.description == "Sort one email from the owner's inbox."
+    assert prompt_hash(named) != prompt_hash(unnamed)
+    # Only the prose is filled: the schema and examples, full of braces, are read as written.
+    assert unnamed.output_schema == named.output_schema
+    assert unnamed.examples == named.examples
+
+
+def test_a_name_that_is_not_safe_in_a_prompt_is_refused(tmp_path: Path) -> None:
+    write_skill(tmp_path, "sorter", skill_text())
+    with pytest.raises(BrainError, match="control or invisible"):
+        load_skill(tmp_path, "sorter", owner="Sam\N{ZERO WIDTH SPACE}")
+
+
+def test_the_repo_skill_names_no_one() -> None:
+    repo_skills = Path(__file__).resolve().parents[1] / "skills"
+    for name in skill_names(repo_skills):
+        skill = load_skill(repo_skills, name)
+        prose = " ".join((skill.description, *skill.steps, *skill.never))
+        assert "{owner}" not in prose
+        assert " she " not in f" {prose} "
+        assert "herself" not in prose

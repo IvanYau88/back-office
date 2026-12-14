@@ -60,7 +60,8 @@ class ModelConfig:
 
 @dataclass(frozen=True)
 class Limits:
-    """How often a failed check may be retried with its exact error before an item needs Zoe."""
+    """How often a failed check may be retried with its exact error before an item needs the
+    owner."""
 
     max_retries: int
 

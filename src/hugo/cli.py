@@ -31,6 +31,7 @@ from hugo.model.prompt import BoundaryKeyError, load_boundary_key
 from hugo.model.selfcheck import run_selfcheck
 from hugo.model.trace import TraceWriter
 from hugo.secrets_env import SecretsError, yahoo_account
+from hugo.setup import ConsoleTerminal, SetupError, run_setup, show_profile
 from hugo.skills.loader import SkillError, load_skill, skill_names
 from hugo.triage.export import ExportError, export_for_labelling, label_help
 from hugo.triage.pipeline import (
@@ -53,6 +54,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--config", type=Path, default=DEFAULT_CONFIG, help="config file (default: ./hugo.toml)"
     )
     groups = parser.add_subparsers(dest="group", required=True)
+
+    setup = groups.add_parser(
+        "setup", help="first run: your name and Yahoo login, asked in this terminal"
+    )
+    setup.add_argument("--show", action="store_true", help="print the saved profile only")
+    setup.set_defaults(handler=_setup)
 
     brain = groups.add_parser("brain", help="the state.db file").add_subparsers(
         dest="action", required=True
@@ -172,6 +179,7 @@ def main(argv: Sequence[str] | None = None, out: TextIO | None = None) -> int:
         ExportError,
         BoundaryKeyError,
         EvalError,
+        SetupError,
     ) as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 1
@@ -181,6 +189,12 @@ def _open(config: AppConfig) -> Brain:
     return Brain.open(
         config.paths.state_db, after_run=mirror_after_runs(config.paths.memory_mirror)
     )
+
+
+def _setup(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
+    if args.show:
+        return show_profile(config, out)
+    return run_setup(config, out, ConsoleTerminal())
 
 
 def _brain_init(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
@@ -315,9 +329,9 @@ def _mirror(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
 
 
 def _recall(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
-    skill = load_skill(config.paths.skills_dir, args.skill)
     brain = _open(config)
     try:
+        skill = load_skill(config.paths.skills_dir, args.skill, owner=brain.owner().display_name)
         result = recall(brain, skill, sender=args.sender)
     finally:
         brain.close()
@@ -536,9 +550,9 @@ def _triage(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
     spam_limit = args.spam_limit if args.spam_limit is not None else config.triage.spam_limit
     if inbox_limit < 1 or spam_limit < 0:
         raise MailPolicyError("--limit must be at least 1 and --spam-limit at least 0")
-    skill = load_skill(config.paths.skills_dir, SKILL_NAME)
     brain = _open(config)
     try:
+        skill = load_skill(config.paths.skills_dir, SKILL_NAME, owner=brain.owner().display_name)
         model = ModelClient(
             make_backend(config.model),
             max_retries=config.limits.max_retries,

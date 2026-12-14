@@ -1,4 +1,4 @@
-"""`hugo mail export`: recent emails for Zoe to label, and what the model will see for each.
+"""`hugo mail export`: recent emails for the owner to label, and what the model will see for each.
 
 It writes two files in `data/eval/`, both readable by their owner only:
 
@@ -11,7 +11,7 @@ It writes two files in `data/eval/`, both readable by their owner only:
 
 Reading is read-only: folders are opened with EXAMINE and messages fetched with BODY.PEEK.
 An existing export is never overwritten unless asked, and then it is kept as a backup first,
-because it may hold Zoe's labels.
+because it may hold the owner's labels.
 """
 
 import csv

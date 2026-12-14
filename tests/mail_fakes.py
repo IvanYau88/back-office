@@ -15,7 +15,7 @@ from typing import Any
 from hugo.mail.imap import Response
 from hugo.mail.policy import check_command
 
-USER = "zoe@yahoo.example"
+USER = "owner@yahoo.example"
 
 
 def raw_email(

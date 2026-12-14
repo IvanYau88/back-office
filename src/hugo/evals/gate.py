@@ -6,7 +6,7 @@ Both refuse runs that did not score the same labelled emails with the same input
 The gate passes only if, against the baseline, on the same emails:
 1. accuracy did not drop (compared as correct counts, so rounding cannot hide a drop);
 2. missed_important did not rise;
-3. hidden_from_zoe did not rise.
+3. hidden_from_owner did not rise.
 """
 
 from collections.abc import Mapping
@@ -75,12 +75,12 @@ def gate(baseline: Mapping[str, Any], candidate: Mapping[str, Any]) -> GateResul
             f"against {old['missed_important']}",
         ),
         Rule(
-            "hidden_from_zoe did not rise",
-            old["hidden_from_zoe"],
-            new["hidden_from_zoe"],
-            new["hidden_from_zoe"] <= old["hidden_from_zoe"],
-            f"{new['hidden_from_zoe']} of {new['must_reach_zoe']} important or personal emails "
-            f"hidden, against {old['hidden_from_zoe']}",
+            "hidden_from_owner did not rise",
+            old["hidden_from_owner"],
+            new["hidden_from_owner"],
+            new["hidden_from_owner"] <= old["hidden_from_owner"],
+            f"{new['hidden_from_owner']} of {new['must_reach_owner']} important or personal "
+            f"emails hidden, against {old['hidden_from_owner']}",
         ),
     )
     return GateResult(baseline["id"], candidate["id"], rules)

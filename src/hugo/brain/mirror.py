@@ -10,7 +10,7 @@ import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
-from hugo.brain.store import Brain, FactStatus, Lesson, LessonStatus, now_iso
+from hugo.brain.store import Actor, Brain, Fact, FactStatus, Lesson, LessonStatus, now_iso
 
 RECENT_EPISODES = 20
 RECENT_RUNS = 10
@@ -25,7 +25,8 @@ def render(brain: Brain) -> str:
         "Change memory with the `hugo` command.",
         "",
     ]
-    lines += _facts(brain)
+    owner = brain.owner().label
+    lines += _facts(brain, owner)
     lines += _lessons(brain, LessonStatus.PROMOTED, "Promoted lessons", "None yet.")
     lines += _lessons(
         brain,
@@ -62,18 +63,25 @@ def write_mirror(brain: Brain, path: Path) -> Path:
     return path
 
 
-def _facts(brain: Brain) -> list[str]:
+def _facts(brain: Brain, owner: str) -> list[str]:
     lines = ["## Facts", ""]
     approved = brain.facts(statuses=(FactStatus.APPROVED,))
     proposed = brain.facts(statuses=(FactStatus.PROPOSED,))
     if not approved and not proposed:
         return [*lines, "None yet.", ""]
     for fact in approved:
-        lines.append(f"- {fact.statement} (fact {fact.id}, {fact.scope}, from {fact.source})")
+        lines.append(
+            f"- {fact.statement} (fact {fact.id}, {fact.scope}, from {_source(fact, owner)})"
+        )
     if proposed:
         lines += ["", "Proposed by Hugo, waiting for approval:", ""]
         lines += [f"- {fact.statement} (fact {fact.id}, {fact.scope})" for fact in proposed]
     return [*lines, ""]
+
+
+def _source(fact: Fact, owner: str) -> str:
+    """Who a fact came from, for people: the owner by name, or Hugo."""
+    return owner if fact.source == Actor.OWNER else "Hugo"
 
 
 def _lessons(brain: Brain, status: LessonStatus, title: str, empty: str) -> list[str]:

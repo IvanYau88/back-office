@@ -5,7 +5,7 @@ This file is the project's committed home for project-intrinsic agent knowledge:
 - Setup, run, test, and layout commands are in `README.md`.
   CI runs the same lint, format, type, and offline test commands.
 - Hugo is one local agent on one local model (Ollama or llama-server, `gemma4:12b` by default).
-  It is built in stages, listed in `docs/stage0-survey.md`, with a stop for Zoe's approval after each one.
+  It is built in stages, listed in `docs/stage0-survey.md`, with a stop for the owner's approval after each one.
   Do not build later-stage features early, and keep `docs/roadmap.md` items out until their stage.
 - The code before the single-agent restart is at commit `eb3cded`.
   Retired modules can be restored from there instead of being rewritten.
@@ -20,9 +20,9 @@ This file is the project's committed home for project-intrinsic agent knowledge:
   - Every model call uses JSON-schema constrained output and makes one narrow decision.
     Code does everything else.
   - Work counts only after its checks pass.
-    A failed check is retried with its exact error at most `max_retries` times (2), and then the item is marked "needs Zoe".
+    A failed check is retried with its exact error at most `max_retries` times (2), and then the item is marked "needs owner" (`needs_owner`).
 - The brain (`src/hugo/brain/`) is `data/state.db`.
-  `raw_log` is append-only by SQLite trigger, and only Zoe promotes a lesson, which the schema also enforces; schema CHECKs use `IS`, because SQL lets a CHECK pass on NULL.
+  `raw_log` is append-only by SQLite trigger, and only the owner promotes a lesson, which the schema also enforces; schema CHECKs use `IS`, because SQL lets a CHECK pass on NULL.
   Every memory change goes through `Brain` inside a run and writes a `raw_log` entry.
   Log data passes `store.check_log_data`; never widen it to carry bodies or credentials.
   Schema changes are new numbered migrations in `brain/db.py`, never edits to an applied one.
@@ -35,6 +35,9 @@ This file is the project's committed home for project-intrinsic agent knowledge:
   Tests use `tests/mail_fakes.py` `FakeImap`, which runs the same check, and never reach Yahoo.
   The model sees `triage/signals.py` `model_input` only, never a raw email; `mail/message.py` strips hidden content first.
   Lint autofixes have turned `\u` escapes into literal invisible characters twice: write them as raw-string regex escapes or `\N{NAME}`.
+- Hugo is user-agnostic: code, stored values, prompts, docs, tests, and `hugo.toml` say "the owner" or `owner`, never a person's name.
+  The owner's name lives only in `state.db`'s `owner` table (`hugo setup`), and only text for people and skill `{owner}` placeholders show it.
+  `src/hugo/legacy.py` holds the old stored names, for migration 4 and old eval runs; never add a name anywhere else.
 - Never write the em dash character in any text.
   Long Markdown documents have one sentence per line.
 - Commits never carry an agent co-author line.

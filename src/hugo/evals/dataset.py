@@ -1,6 +1,7 @@
-"""The labelled eval set: Zoe's labels in `emails.csv`, joined by id to the exact model inputs.
+"""The labelled eval set: the owner's labels in `emails.csv`, joined by id to the exact model
+inputs.
 
-`emails.csv` is what Zoe edits, often in Excel, which adds a byte-order mark, so it is read as
+`emails.csv` is what the owner edits, often in Excel, which adds a byte-order mark, so it is read as
 `utf-8-sig`. A blank label skips that email. Any other label must be one of the triage labels,
 in any letter case; anything else is refused with its row id, as is a labelled id that has no
 model input. `emails.jsonl` holds, per email, the model input and the signals code decides
@@ -15,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from hugo import legacy
 from hugo.triage.export import CSV_NAME, INPUTS_NAME
 from hugo.triage.signals import LABELS, Signals, signals_from_record
 
@@ -26,7 +28,7 @@ class EvalError(Exception):
 @dataclass(frozen=True)
 class EvalEmail:
     id: str
-    expected: str  # Zoe's label
+    expected: str  # the owner's label
     in_spam: bool
     sender: str
     signals: Signals
@@ -86,6 +88,45 @@ def load_eval_set(eval_dir: Path) -> EvalSet:
     )
 
 
+def fingerprint(payload: Mapping[str, Any], signals: Mapping[str, Any]) -> str:
+    """The hash a run records for one email's input, so two runs can prove they saw the same."""
+    text = json.dumps(
+        {"input": payload, "signals": signals},
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def legacy_fingerprints(eval_dir: Path) -> dict[str, tuple[str, str]]:
+    """Per email id, its input hash under the field names of before `hugo.legacy`, and now.
+
+    A run saved before the rename hashed the same input with the old names. The pair lets
+    `run.load_run` accept that hash as this input, and only an exact match of it: an input
+    that changed in any other way still fails `check_comparable`.
+    """
+    try:
+        records = _inputs((eval_dir / INPUTS_NAME).read_bytes(), eval_dir / INPUTS_NAME)
+    except OSError, EvalError:
+        return {}
+    pairs: dict[str, tuple[str, str]] = {}
+    for item_id, record in records.items():
+        payload, signals = record.get("input"), record.get("signals")
+        if not isinstance(payload, dict) or not isinstance(signals, dict):
+            continue
+        facts = payload.get("facts")
+        old_payload = {**payload, "facts": _old_keys(facts)} if isinstance(facts, dict) else payload
+        old = fingerprint(old_payload, _old_keys(signals))
+        pairs[item_id] = (old, fingerprint(payload, signals))
+    return pairs
+
+
+def _old_keys(mapping: Mapping[str, Any]) -> dict[str, Any]:
+    old_names = {new: old for old, new in legacy.KEYS.items()}
+    return {old_names.get(key, key): value for key, value in mapping.items()}
+
+
 def _inputs(data: bytes, path: Path) -> dict[str, Mapping[str, Any]]:
     records: dict[str, Mapping[str, Any]] = {}
     for number, line in enumerate(data.decode("utf-8").splitlines(), 1):
@@ -114,12 +155,6 @@ def _email(record: Mapping[str, Any], label: str, row: Mapping[str, str], where:
     payload = record.get("input")
     if not isinstance(payload, dict) or signals.in_spam_folder != record.get("in_spam"):
         raise EvalError(f"{where}: its model input is malformed")
-    fingerprint = json.dumps(
-        {"input": payload, "signals": record["signals"]},
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    )
     return EvalEmail(
         id=str(record["id"]),
         expected=label,
@@ -127,7 +162,7 @@ def _email(record: Mapping[str, Any], label: str, row: Mapping[str, str], where:
         sender=str(record.get("sender") or ""),
         signals=signals,
         payload=payload,
-        input_sha256=hashlib.sha256(fingerprint.encode("utf-8")).hexdigest(),
+        input_sha256=fingerprint(payload, record["signals"]),
         display_from=row.get("from") or "",
         display_subject=row.get("subject") or "",
     )

@@ -269,8 +269,8 @@ def local_file(model_path: str) -> Path | None:
     llama-server may run on Windows while Hugo runs in WSL, so two Windows forms are mapped:
 
     - a drive path such as `C:\\models\\a.gguf`, looked for at `/mnt/c/models/a.gguf`;
-    - a path into this WSL distribution, such as `\\\\wsl.localhost\\Ubuntu\\home\\zoe\\a.gguf`
-      (or `\\\\wsl$\\...`), looked for at `/home/zoe/a.gguf`, but only when the distribution
+    - a path into this WSL distribution, such as `\\\\wsl.localhost\\Ubuntu\\home\\me\\a.gguf`
+      (or `\\\\wsl$\\...`), looked for at `/home/me/a.gguf`, but only when the distribution
       is the one Hugo runs in (`WSL_DISTRO_NAME`).
     """
     candidates = [Path(model_path)]

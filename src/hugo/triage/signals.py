@@ -3,14 +3,15 @@
 Order, as the Stage 0 survey set out:
 
 1. A promoted rule lesson for the sender or their domain settles the label. No model call.
-2. A known newsletter platform with an unsubscribe link and no mail from Zoe to the sender
+2. A known newsletter platform with an unsubscribe link and no mail from the owner to the
+   sender
    settles `newsletter`. No model call.
 3. Anything else goes to the model, with these facts beside the email, and code checks the
    answer against them:
-   - `cold_outreach` is only for a first contact: Zoe has never written to the sender and
+   - `cold_outreach` is only for a first contact: the owner has never written to the sender and
      nothing earlier came from them. If the history could not be read, it counts as known
      contact, because blocking a real person costs more than letting a pitch through.
-   - Mail from someone Zoe has written to is never `spam` or `cold_outreach`.
+   - Mail from someone the owner has written to is never `spam` or `cold_outreach`.
 
 Facts that cannot be read are reported as unknown, never guessed.
 """
@@ -56,7 +57,7 @@ RECEIPT_WORDS = (
 @dataclass(frozen=True)
 class Signals:
     in_spam_folder: bool
-    zoe_wrote_to: int | None
+    owner_wrote_to: int | None
     received_before: int | None
     list_unsubscribe: bool
     sent_to_a_list: bool
@@ -66,13 +67,13 @@ class Signals:
 
     @property
     def known_contact(self) -> bool:
-        """Zoe has written to the sender, or the history could not be read (fail safe)."""
-        return self.zoe_wrote_to is None or self.zoe_wrote_to > 0
+        """The owner has written to the sender, or the history could not be read (fail safe)."""
+        return self.owner_wrote_to is None or self.owner_wrote_to > 0
 
     @property
     def first_contact(self) -> bool:
         """Known for sure: no mail either way before this one."""
-        return self.zoe_wrote_to == 0 and self.received_before == 0
+        return self.owner_wrote_to == 0 and self.received_before == 0
 
 
 @dataclass(frozen=True)
@@ -93,11 +94,11 @@ def signals_from_record(record: Mapping[str, Any]) -> Signals:
     if set(record) != set(fields):
         missing, extra = sorted(set(fields) - set(record)), sorted(set(record) - set(fields))
         raise ValueError(f"signals fields differ: missing {missing}, unexpected {extra}")
-    for name in ("zoe_wrote_to", "received_before"):
+    for name in ("owner_wrote_to", "received_before"):
         value = record[name]
         if value is not None and (type(value) is not int or value < 0):
             raise ValueError(f"signals {name} must be a count or null, not {value!r}")
-    for name in set(fields) - {"zoe_wrote_to", "received_before"}:
+    for name in set(fields) - {"owner_wrote_to", "received_before"}:
         if type(record[name]) is not bool:
             raise ValueError(f"signals {name} must be true or false, not {record[name]!r}")
     return Signals(**record)
@@ -115,7 +116,7 @@ def signals_for(message: MailMessage, history: SenderHistory | None, *, in_spam:
     received = None if history is None else history.received
     return Signals(
         in_spam_folder=in_spam,
-        zoe_wrote_to=None if history is None else history.zoe_wrote_to,
+        owner_wrote_to=None if history is None else history.owner_wrote_to,
         # The count is of inbox mail, which includes this email unless it is in the spam folder.
         received_before=None if received is None else max(received - (0 if in_spam else 1), 0),
         list_unsubscribe=message.list_unsubscribe,
@@ -135,7 +136,7 @@ def settle(signals: Signals, recall: Recall | None) -> Settled | None:
     if (
         signals.newsletter_platform
         and signals.list_unsubscribe
-        and signals.zoe_wrote_to == 0
+        and signals.owner_wrote_to == 0
         and not signals.in_spam_folder
     ):
         return Settled("newsletter", "a newsletter platform with an unsubscribe link")
@@ -148,19 +149,20 @@ def label_checks(signals: Signals) -> list[Check]:
     def first_contact_only(output: Mapping[str, Any]) -> list[str]:
         if output.get("label") != "cold_outreach" or signals.first_contact:
             return []
-        if signals.zoe_wrote_to is None or signals.received_before is None:
+        if signals.owner_wrote_to is None or signals.received_before is None:
             why = "the sender's history could not be read, so it counts as known contact"
         else:
             why = (
-                f"Zoe has written to this sender {signals.zoe_wrote_to} time(s) and "
+                f"the owner has written to this sender {signals.owner_wrote_to} time(s) and "
                 f"{signals.received_before} earlier email(s) came from them"
             )
         return [f"cold_outreach is only for a first contact, but {why}"]
 
     def not_junk_from_a_contact(output: Mapping[str, Any]) -> list[str]:
-        if output.get("label") == "spam" and (signals.zoe_wrote_to or 0) > 0:
+        if output.get("label") == "spam" and (signals.owner_wrote_to or 0) > 0:
             return [
-                f"Zoe has written to this sender {signals.zoe_wrote_to} time(s), so it is not spam"
+                f"The owner has written to this sender {signals.owner_wrote_to} time(s), "
+                "so it is not spam"
             ]
         return []
 
@@ -178,7 +180,7 @@ def model_input(message: MailMessage, signals: Signals) -> dict[str, Any]:
         "subject": message.subject,
         "snippet": message.snippet,
         "facts": {
-            "zoe_has_written_to_sender": _known(signals.zoe_wrote_to, lambda n: n > 0),
+            "owner_has_written_to_sender": _known(signals.owner_wrote_to, lambda n: n > 0),
             "earlier_emails_from_sender": _known(signals.received_before, lambda n: n),
             "has_unsubscribe_link": signals.list_unsubscribe,
             "sent_to_a_mailing_list": signals.sent_to_a_list,

@@ -7,7 +7,7 @@ The notes on Inbox Zero come from the [Stage 0 survey](stage0-survey.md).
 ## Morning briefing
 
 A short daily summary of what triage did and what needs you.
-Code collects the counts and the "needs Zoe" items from `raw_log`.
+Code collects the counts and the `needs_owner` items from `raw_log`.
 The model only writes the wording, and a failed model call falls back to a plain list, so the briefing never goes missing.
 
 ## Reply Zero

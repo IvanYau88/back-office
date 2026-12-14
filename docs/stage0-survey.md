@@ -47,7 +47,7 @@ The test counts are test functions, not parametrized cases, so they are approxim
   Email text goes to the model between random delimiters and is never treated as instructions.
 - **Retry with the exact error** (`subagent.py`, `decide/core.py` `validate_answer`).
   The loop already sends a rejected answer back with its reason, at most `max_retries` times, which is 2.
-  This is the "retry twice, then needs Zoe" rule.
+  This is the "retry twice, then needs owner" rule.
 - **Logging rules** (`logs.py`, the triage write-call scan in `tests/test_triage_workflow.py`).
   Never log message text, model answers, or exception text, and enforce it with a test that scans the source.
 - **Eval discipline** (`evals/stats.py`, `results.py`, `regrade.py`).
@@ -236,7 +236,7 @@ How they work:
 
 What Hugo adopts:
 - Sender, subject, a short snippet, and the sender's history as the model's inputs, never the whole body.
-- An explicit "unsure" answer that leaves the email where it is and marks it "needs Zoe", instead of a forced guess.
+- An explicit "unsure" answer that leaves the email where it is and marks it "needs owner", instead of a forced guess.
 - 3 to 5 worked examples in the skill file, which Inbox Zero does not have and a small model needs more than a large one.
 - A larger deterministic pre-filter, checked before the model:
   - The `List-Unsubscribe` and `List-Id` headers.

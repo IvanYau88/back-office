@@ -9,12 +9,15 @@ What may be written is checked here, in code, before SQLite sees it:
   keys that would hold a body or a credential are refused, so a full email or a password
   cannot end up in the log by accident. `Secret` values are refused outright.
 - Scopes have one fixed shape (`scopes.check_scope`).
-- Only Zoe promotes a lesson. The schema refuses it otherwise, and so does this module.
+- Only the owner promotes a lesson. The schema refuses it otherwise, and so does this module.
+- The owner is a role. Their name, if they gave one, is only in the `owner` profile, and only
+  text for people shows it (`OwnerProfile.label`).
 """
 
 import json
 import secrets
 import sqlite3
+import unicodedata
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -29,6 +32,9 @@ from hugo.secret import Secret
 
 MAX_LOG_STRING = 200
 MAX_LOG_BYTES = 4_000
+OWNER_FALLBACK = "the owner"  # what text for people says when the owner gave no name
+MAX_OWNER_NAME = 60
+MAX_MAIL_ADDRESS = 254
 FORBIDDEN_LOG_KEYS = frozenset(
     {"body", "html", "text", "content", "raw", "password", "app_password", "secret", "token"}
 )
@@ -41,7 +47,7 @@ class LogKind(StrEnum):
     ACTION = "action"
     OUTCOME = "outcome"
     CHECK_FAILED = "check_failed"
-    NEEDS_ZOE = "needs_zoe"
+    NEEDS_OWNER = "needs_owner"
     CORRECTION = "correction"
     MEMORY_CHANGE = "memory_change"
     LESSON_FIRED = "lesson_fired"
@@ -50,7 +56,7 @@ class LogKind(StrEnum):
 class Actor(StrEnum):
     HUGO = "hugo"  # the model's decision
     CODE = "code"  # anything code did or decided
-    ZOE = "zoe"  # anything Zoe did, said, or approved
+    OWNER = "owner"  # anything the owner did, said, or approved
 
 
 class RunStatus(StrEnum):
@@ -114,6 +120,20 @@ class Lesson:
 
 
 @dataclass(frozen=True)
+class OwnerProfile:
+    """Whoever set up this install. Empty until `hugo setup` runs."""
+
+    display_name: str | None = None
+    mail_address: str | None = None  # personal: never logged
+    updated_at: str | None = None
+
+    @property
+    def label(self) -> str:
+        """How text for people names the owner: their name, or "the owner"."""
+        return self.display_name or OWNER_FALLBACK
+
+
+@dataclass(frozen=True)
 class Episode:
     id: int
     at: str
@@ -130,6 +150,27 @@ def now_iso() -> str:
 def new_run_id() -> str:
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
     return f"run-{stamp}-{secrets.token_hex(3)}"
+
+
+def check_owner_name(name: str) -> str:
+    """`name` as one tidy line, or `BrainError` if it cannot be the owner's display name."""
+    text = " ".join(name.split())
+    if not 1 <= len(text) <= MAX_OWNER_NAME:
+        raise BrainError(f"a name must be 1 to {MAX_OWNER_NAME} characters")
+    if any(unicodedata.category(char).startswith("C") or char in "{}<>`" for char in text):
+        raise BrainError("a name cannot hold control or invisible characters, or {}<>`")
+    return text
+
+
+def check_mail_address(address: str) -> str:
+    """`address` in lower case, or `BrainError` if it does not look like one email address."""
+    text = address.strip().lower()
+    local, at, domain = text.partition("@")
+    if not (at and local and "." in domain) or len(text) > MAX_MAIL_ADDRESS:
+        raise BrainError("that is not an email address")
+    if any(char.isspace() or unicodedata.category(char).startswith("C") for char in text):
+        raise BrainError("an email address cannot hold spaces or control characters")
+    return text
 
 
 def check_log_data(data: Mapping[str, Any]) -> str:
@@ -307,12 +348,12 @@ class Brain:
     # --- facts ---------------------------------------------------------------------------
 
     def state_fact(self, run: Run, statement: str, *, scope: str = "general") -> int:
-        """A fact Zoe states. It is approved as it is written."""
-        return self._add_fact(run, statement, scope, source="zoe", approved=True)
+        """A fact the owner states. It is approved as it is written."""
+        return self._add_fact(run, statement, scope, source=Actor.OWNER, approved=True)
 
     def propose_fact(self, run: Run, statement: str, *, scope: str = "general") -> int:
-        """A fact Hugo proposes. It is not used until Zoe approves it."""
-        return self._add_fact(run, statement, scope, source="hugo", approved=False)
+        """A fact Hugo proposes. It is not used until the owner approves it."""
+        return self._add_fact(run, statement, scope, source=Actor.HUGO, approved=False)
 
     def _add_fact(
         self, run: Run, statement: str, scope: str, *, source: str, approved: bool
@@ -328,7 +369,7 @@ class Brain:
                 (statement, scope, source, status, at, at if approved else None, run.id),
             )
             fact_id = int(cursor.lastrowid or 0)
-            actor = Actor.ZOE if source == "zoe" else Actor.HUGO
+            actor = Actor.OWNER if source == Actor.OWNER else Actor.HUGO
             self._log(
                 run,
                 LogKind.MEMORY_CHANGE,
@@ -362,7 +403,7 @@ class Brain:
             self._log(
                 run,
                 LogKind.MEMORY_CHANGE,
-                Actor.ZOE,
+                Actor.OWNER,
                 item_ref=f"fact:{fact_id}",
                 data={"change": f"fact_{status}"},
             )
@@ -384,6 +425,39 @@ class Brain:
             tuple(scopes),
         ).fetchall()
         return [_fact(row) for row in rows]
+
+    # --- the owner -----------------------------------------------------------------------
+
+    def owner(self) -> OwnerProfile:
+        """The owner's profile, or an empty one before `hugo setup`."""
+        row = self._conn.execute("SELECT * FROM owner WHERE id = 1").fetchone()
+        if row is None:
+            return OwnerProfile()
+        return OwnerProfile(row["display_name"], row["mail_address"], row["updated_at"])
+
+    def set_owner(self, run: Run, *, display_name: str | None, mail_address: str | None) -> None:
+        """Save the owner's profile. The log records which fields are set, never their values."""
+        name = None if display_name is None else check_owner_name(display_name)
+        address = None if mail_address is None else check_mail_address(mail_address)
+        with self._transaction():
+            self._conn.execute(
+                "INSERT INTO owner (id, display_name, mail_address, updated_at, run_id) "
+                "VALUES (1, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET "
+                "display_name = excluded.display_name, mail_address = excluded.mail_address, "
+                "updated_at = excluded.updated_at, run_id = excluded.run_id",
+                (name, address, now_iso(), run.id),
+            )
+            self._log(
+                run,
+                LogKind.MEMORY_CHANGE,
+                Actor.OWNER,
+                item_ref="owner",
+                data={
+                    "change": "owner_profile_set",
+                    "display_name": name is not None,
+                    "mail_address": address is not None,
+                },
+            )
 
     # --- lessons -------------------------------------------------------------------------
 
@@ -426,22 +500,22 @@ class Brain:
         return lesson_id
 
     def promote_lesson(self, run: Run, lesson_id: int, *, approved_by: Actor) -> None:
-        """Promote a candidate. Only Zoe can, and the schema refuses anyone else too."""
-        if approved_by is not Actor.ZOE:
-            raise BrainError("only Zoe promotes a lesson")
+        """Promote a candidate. Only the owner can, and the schema refuses anyone else too."""
+        if approved_by is not Actor.OWNER:
+            raise BrainError("only the owner promotes a lesson")
         with self._transaction():
             row = self._lesson_row(lesson_id)
             if row["status"] != LessonStatus.CANDIDATE:
                 raise BrainError(f"lesson {lesson_id} is {row['status']}, not a candidate")
             self._conn.execute(
-                "UPDATE lessons SET status = 'promoted', promoted_by = 'zoe', promoted_at = ? "
+                "UPDATE lessons SET status = 'promoted', promoted_by = 'owner', promoted_at = ? "
                 "WHERE id = ?",
                 (now_iso(), lesson_id),
             )
             self._log(
                 run,
                 LogKind.MEMORY_CHANGE,
-                Actor.ZOE,
+                Actor.OWNER,
                 item_ref=f"lesson:{lesson_id}",
                 data={"change": "lesson_promoted"},
             )
@@ -458,7 +532,7 @@ class Brain:
             self._log(
                 run,
                 LogKind.MEMORY_CHANGE,
-                Actor.ZOE,
+                Actor.OWNER,
                 item_ref=f"lesson:{lesson_id}",
                 data={"change": "lesson_retired"},
             )

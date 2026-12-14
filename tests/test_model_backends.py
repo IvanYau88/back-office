@@ -157,7 +157,7 @@ def test_a_windows_model_path_is_found_under_mnt(monkeypatch: pytest.MonkeyPatch
 
     monkeypatch.setattr(Path, "is_file", is_file)
     assert local_file("D:\\models\\gemma.gguf") == Path("/mnt/d/models/gemma.gguf")
-    assert local_file("/home/zoe/gemma.gguf") is None
+    assert local_file("/home/me/gemma.gguf") is None
 
 
 def test_the_llama_server_request_constrains_output_and_sets_thinking(tmp_path: Path) -> None:
@@ -206,16 +206,16 @@ def test_a_backend_needs_exactly_a_model_config() -> None:
 @pytest.mark.parametrize(
     "model_path",
     [
-        "\\\\wsl.localhost\\Ubuntu\\home\\zoe\\models\\inkling.gguf",
-        "\\\\wsl$\\Ubuntu\\home\\zoe\\models\\inkling.gguf",
+        "\\\\wsl.localhost\\Ubuntu\\home\\me\\models\\inkling.gguf",
+        "\\\\wsl$\\Ubuntu\\home\\me\\models\\inkling.gguf",
     ],
 )
 def test_a_path_into_this_wsl_distribution_is_found(
     monkeypatch: pytest.MonkeyPatch, model_path: str
 ) -> None:
     monkeypatch.setenv("WSL_DISTRO_NAME", "Ubuntu")
-    monkeypatch.setattr(Path, "is_file", lambda self: str(self) == "/home/zoe/models/inkling.gguf")
-    assert local_file(model_path) == Path("/home/zoe/models/inkling.gguf")
+    monkeypatch.setattr(Path, "is_file", lambda self: str(self) == "/home/me/models/inkling.gguf")
+    assert local_file(model_path) == Path("/home/me/models/inkling.gguf")
 
 
 def test_a_path_into_another_wsl_distribution_is_not_local(
@@ -223,9 +223,9 @@ def test_a_path_into_another_wsl_distribution_is_not_local(
 ) -> None:
     monkeypatch.setenv("WSL_DISTRO_NAME", "Ubuntu")
     monkeypatch.setattr(Path, "is_file", lambda self: str(self).startswith("/home/"))
-    assert local_file("\\\\wsl.localhost\\Debian\\home\\zoe\\a.gguf") is None
+    assert local_file("\\\\wsl.localhost\\Debian\\home\\me\\a.gguf") is None
     monkeypatch.delenv("WSL_DISTRO_NAME")
-    assert local_file("\\\\wsl.localhost\\Ubuntu\\home\\zoe\\a.gguf") is None
+    assert local_file("\\\\wsl.localhost\\Ubuntu\\home\\me\\a.gguf") is None
 
 
 def test_llama_server_reporting_a_wsl_path_is_verified(

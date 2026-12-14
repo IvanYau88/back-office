@@ -1,11 +1,12 @@
 """Plain-text tables for eval runs, comparisons, and the gate. Senders and subjects come from
-`emails.csv` at print time, because a saved run holds ids and decisions only."""
+`emails.csv` at print time, because a saved run holds ids and decisions only. `owner` is how
+the tables name whoever labelled the emails: the owner's name, or "the owner"."""
 
 from collections.abc import Mapping
 from typing import Any
 
 from hugo.evals.gate import Comparison, GateResult
-from hugo.evals.metrics import MUST_REACH_ZOE, LabelScore, is_correct, outcome
+from hugo.evals.metrics import MUST_REACH_OWNER, LabelScore, is_correct, outcome
 from hugo.triage.signals import LABELS, UNSURE
 
 type Display = Mapping[str, tuple[str, str]]  # id to (from, subject)
@@ -19,12 +20,12 @@ _SHORT = {
     "cold_outreach": "cold",
     "spam": "spam",
     UNSURE: "unsure",
-    "needs_zoe": "needs",
+    "needs_owner": "needs",
     "model_error": "error",
 }
 
 
-def run_report(record: Mapping[str, Any], display: Display) -> list[str]:
+def run_report(record: Mapping[str, Any], display: Display, owner: str) -> list[str]:
     m = record["metrics"]
     model, skill, git = record["model"], record["skill"], record["git"]
     memory = record["memory"]
@@ -43,10 +44,11 @@ def run_report(record: Mapping[str, Any], display: Display) -> list[str]:
         f"accuracy          {m['correct']}/{m['emails']} = {_pct(m['accuracy'])}  "
         f"(95% CI {_pct(m['accuracy_low'])} to {_pct(m['accuracy_high'])})",
         f"missed_important  {m['missed_important']} of {m['important']}",
-        f"hidden_from_zoe   {m['hidden_from_zoe']} of {m['must_reach_zoe']} important or personal",
+        f"hidden_from_owner {m['hidden_from_owner']} of {m['must_reach_owner']} important or "
+        "personal",
         f"decided           {m['decided_by_code']} by code, {m['decided_by_model']} by the model",
         f"failed checks     {m['failed_checks']} before retries",
-        f"needs_zoe         {m['needs_zoe']}",
+        f"needs_owner       {m['needs_owner']}",
         f"model errors      {m['model_errors']}",
         f"time              {m['total_seconds']:.1f}s for all emails, "
         f"{m['seconds_per_email']:.2f}s per email",
@@ -55,7 +57,7 @@ def run_report(record: Mapping[str, Any], display: Display) -> list[str]:
         "",
         *label_table(m["per_label"]),
         "",
-        *confusion_table(m["confusion"]),
+        *confusion_table(m["confusion"], owner),
     ]
     flips = record.get("flips")
     if flips:
@@ -70,13 +72,14 @@ def run_report(record: Mapping[str, Any], display: Display) -> list[str]:
             lines.append(
                 f"  {flip['outcome']} -> {', '.join(flip['others'])}  {sender[:30]}  {subject[:50]}"
             )
-    wrong = [r for r in record["emails"] if r["expected"] in MUST_REACH_ZOE and not is_correct(r)]
+    wrong = [r for r in record["emails"] if r["expected"] in MUST_REACH_OWNER and not is_correct(r)]
     lines += ["", f"important or personal emails Hugo got wrong: {len(wrong)}"]
     for r in wrong:
         sender, subject = display.get(r["id"], ("(not in emails.csv)", ""))
         where = r["planned_folder"] or ("stays in spam" if r["in_spam"] else "stays in inbox")
         lines.append(
-            f"  Zoe {r['expected']:9} Hugo {outcome(r):14} {where:22} {sender[:40]}  {subject[:60]}"
+            f"  {owner} {r['expected']:9} Hugo {outcome(r):14} {where:22} {sender[:40]}  "
+            f"{subject[:60]}"
         )
     return lines
 
@@ -101,15 +104,15 @@ def label_table(per_label: list[Mapping[str, Any]]) -> list[str]:
     return lines
 
 
-def confusion_table(confusion: Mapping[str, Mapping[str, int]]) -> list[str]:
+def confusion_table(confusion: Mapping[str, Mapping[str, int]], owner: str) -> list[str]:
     columns = [
         c
-        for c in (*LABELS, UNSURE, "needs_zoe", "model_error")
+        for c in (*LABELS, UNSURE, "needs_owner", "model_error")
         if c in LABELS or any(c in row for row in confusion.values())
     ]
-    corner = "Zoe \\ Hugo"
+    corner = "labels \\ Hugo"
     header = f"{corner:15}" + "".join(f"{_SHORT[c]:>7}" for c in columns) + f"{'total':>7}"
-    lines = ["confusion matrix: rows are Zoe's labels, columns are Hugo's answers", header]
+    lines = [f"confusion matrix: rows are {owner}'s labels, columns are Hugo's answers", header]
     for label in LABELS:
         row = confusion.get(label, {})
         cells = "".join(f"{row.get(c, 0) or '.':>7}" for c in columns)
@@ -117,7 +120,7 @@ def confusion_table(confusion: Mapping[str, Mapping[str, int]]) -> list[str]:
     return lines
 
 
-def compare_report(comparison: Comparison, display: Display) -> list[str]:
+def compare_report(comparison: Comparison, display: Display, owner: str) -> list[str]:
     a, b = comparison.a, comparison.b
     ma, mb = a["metrics"], b["metrics"]
     width = 30
@@ -136,12 +139,12 @@ def compare_report(comparison: Comparison, display: Display) -> list[str]:
             f"{mb['missed_important']} of {mb['important']}",
         ),
         row(
-            "hidden_from_zoe",
-            f"{ma['hidden_from_zoe']} of {ma['must_reach_zoe']}",
-            f"{mb['hidden_from_zoe']} of {mb['must_reach_zoe']}",
+            "hidden_from_owner",
+            f"{ma['hidden_from_owner']} of {ma['must_reach_owner']}",
+            f"{mb['hidden_from_owner']} of {mb['must_reach_owner']}",
         ),
         row("failed checks", str(ma["failed_checks"]), str(mb["failed_checks"])),
-        row("needs_zoe", str(ma["needs_zoe"]), str(mb["needs_zoe"])),
+        row("needs_owner", str(ma["needs_owner"]), str(mb["needs_owner"])),
         row("model errors", str(ma["model_errors"]), str(mb["model_errors"])),
         row(
             "seconds per email",
@@ -167,7 +170,7 @@ def compare_report(comparison: Comparison, display: Display) -> list[str]:
     for changed in comparison.changed:
         sender, subject = display.get(changed.id, ("(not in emails.csv)", ""))
         lines.append(
-            f"  Zoe {changed.expected:14} A {changed.a:14} B {changed.b:14} "
+            f"  {owner} {changed.expected:14} A {changed.a:14} B {changed.b:14} "
             f"{sender[:34]}  {subject[:50]}"
         )
     return lines

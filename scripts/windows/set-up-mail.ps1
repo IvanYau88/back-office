@@ -20,7 +20,7 @@ With -Check it only confirms it can reach Hugo's folder in WSL, and asks for not
 The WSL distribution that holds Hugo, such as Ubuntu.
 
 .PARAMETER RepoPath
-Hugo's folder inside WSL, as a Linux path with no spaces, such as /home/zoe/back-office.
+Hugo's folder inside WSL, as a Linux path with no spaces, such as /home/me/back-office.
 #>
 param(
     [Parameter(Mandatory = $true)] [string] $Distro,

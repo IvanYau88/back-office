@@ -30,21 +30,21 @@ def test_the_mirror_shows_memory_with_provenance(tmp_path: Path) -> None:
             produced_by="learn:corrections",
             run_ids=[run.id],
         )
-        brain.promote_lesson(run, lesson, approved_by=Actor.ZOE)
+        brain.promote_lesson(run, lesson, approved_by=Actor.OWNER)
         brain.record_fired(run, [lesson], item_ref="m:1")
         brain.add_candidate_lesson(
             run, "Promo from shop.", scope="domain:shop.example", produced_by="x", run_ids=[run.id]
         )
-        brain.add_episode(run, "rescue", "Zoe rescued mail from lee@clinic.example")
+        brain.add_episode(run, "rescue", "The owner rescued mail from lee@clinic.example")
     text = render(brain)
-    assert "- My dentist is Dr Lee. (fact 1, general, from zoe)" in text
+    assert "- My dentist is Dr Lee. (fact 1, general, from the owner)" in text
     assert "Proposed by Hugo, waiting for approval:" in text
     assert "- The school writes from school.example. (fact 2, general)" in text
     assert "- Mail from Lee is important." in text
     assert f"from learn:corrections, runs {run.id}, fired 1 time(s)" in text
     candidates = text.split("## Candidate lessons")[1].split("## Recent episodes")[0]
     assert "Promo from shop." in candidates
-    assert "Zoe rescued mail from lee@clinic.example" in text
+    assert "The owner rescued mail from lee@clinic.example" in text
     assert f"`{run.id}` cli, live, done" in text
 
 
@@ -67,3 +67,11 @@ def test_the_mirror_is_rebuilt_after_every_run(tmp_path: Path) -> None:
     with brain.run("cli", dry_run=False) as run:
         brain.state_fact(run, "Second fact.")
     assert "Second fact." in path.read_text()
+
+
+def test_the_mirror_names_the_owner_once_they_gave_a_name(tmp_path: Path) -> None:
+    brain = Brain.open(tmp_path / "state.db")
+    with brain.run("cli", dry_run=False) as run:
+        brain.state_fact(run, "My dentist is Dr Lee.")
+        brain.set_owner(run, display_name="Sam", mail_address=None)
+    assert "- My dentist is Dr Lee. (fact 1, general, from Sam)" in render(brain)

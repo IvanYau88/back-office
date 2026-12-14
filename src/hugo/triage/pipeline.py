@@ -8,16 +8,16 @@
 
 Where a label sends an email:
 
-| Found in    | Label                                  | Goes to                     |
-|-------------|----------------------------------------|-----------------------------|
-| inbox       | important, personal, unsure, needs Zoe | stays in the inbox          |
-| inbox       | receipts_bills                         | Hugo/Receipts               |
-| inbox       | newsletter                             | Hugo/Newsletters            |
-| inbox       | promo                                  | Hugo/Promo                  |
-| inbox       | cold_outreach                          | Hugo/Cold                   |
-| inbox       | spam                                   | Hugo/Review, never deleted  |
-| spam folder | important, personal, receipts_bills    | Hugo/Rescued                |
-| spam folder | any other label, needs Zoe             | stays where it is           |
+| Found in    | Label                                    | Goes to                    |
+|-------------|------------------------------------------|----------------------------|
+| inbox       | important, personal, unsure, needs owner | stays in the inbox         |
+| inbox       | receipts_bills                           | Hugo/Receipts              |
+| inbox       | newsletter                               | Hugo/Newsletters           |
+| inbox       | promo                                    | Hugo/Promo                 |
+| inbox       | cold_outreach                            | Hugo/Cold                  |
+| inbox       | spam                                     | Hugo/Review, never deleted |
+| spam folder | important, personal, receipts_bills      | Hugo/Rescued               |
+| spam folder | any other label, needs owner             | stays where it is          |
 
 The pipeline never prints. A caller that wants to show progress passes `progress`, which is
 called when a folder is read, when sender history is looked up, and as each email is decided.
@@ -40,7 +40,7 @@ from hugo.brain.mailstate import (
     sender_history,
 )
 from hugo.brain.retrieval import Recall, recall
-from hugo.brain.store import Actor, Brain, LogKind, Run
+from hugo.brain.store import OWNER_FALLBACK, Actor, Brain, LogKind, Run
 from hugo.mail.imap import Folder, Mailboxes, MailClient
 from hugo.mail.message import MailMessage, parse_message
 from hugo.model.client import Decision, DecisionStatus, ModelClient
@@ -58,8 +58,8 @@ INBOX_DESTINATIONS = {
     "spam": "Hugo/Review",
 }
 RESCUED = "Hugo/Rescued"
-# Only mail Zoe needs is worth taking out of the spam folder. Marketing, pitches, and anything
-# unsure stay there, where they cost her nothing.
+# Only mail the owner needs is worth taking out of the spam folder. Marketing, pitches, and
+# anything unsure stay there, where they cost the owner nothing.
 RESCUE_LABELS = frozenset({"important", "personal", "receipts_bills"})
 
 
@@ -72,7 +72,7 @@ class TriagedEmail:
     sender: str
     subject: str
     label: str | None
-    status: str  # labelled, needs_zoe, or model_error
+    status: str  # labelled, needs_owner, or model_error
     decided_by: str  # code, model, or none
     reason: str
     planned_folder: str | None
@@ -100,6 +100,7 @@ Progress = ReadingFolder | LookingUpSenders | TriagedEmail
 class TriageReport:
     run_id: str = ""
     live: bool = False
+    owner: str = OWNER_FALLBACK  # how the summary names the owner
     mailboxes: Mailboxes | None = None
     emails: list[TriagedEmail] = field(default_factory=list)
 
@@ -109,13 +110,13 @@ class TriageReport:
 
     def summary(self) -> str:
         labelled = sum(1 for e in self.emails if e.status == "labelled")
-        needs = sum(1 for e in self.emails if e.status == "needs_zoe")
+        needs = sum(1 for e in self.emails if e.status == "needs_owner")
         errors = sum(1 for e in self.emails if e.status == "model_error")
         planned = sum(1 for e in self.emails if e.planned_folder)
         moved = sum(1 for e in self.emails if e.moved)
         mode = "Triage" if self.live else "Triage dry run"
         moves = f"{moved} moved" if self.live else f"{planned} would move"
-        line = f"{mode}: {labelled} labelled, {moves}, {needs} need Zoe"
+        line = f"{mode}: {labelled} labelled, {moves}, {needs} need {self.owner}"
         return line + (f", {errors} model errors" if errors else "")
 
 
@@ -144,7 +145,7 @@ def run_triage(
         raise ValueError(f"run_triage needs the {SKILL_NAME} skill")
     if live and not mail.live:
         raise ValueError("a live run needs a mail client opened for a live run")
-    report = TriageReport(live=live)
+    report = TriageReport(live=live, owner=brain.owner().label)
     with brain.run(SKILL_NAME, dry_run=not live) as run:
         report.run_id = run.id
         model.verify_local()
@@ -213,7 +214,7 @@ class EmailDecision:
     """What Hugo decided for one email, by code or by the model, and where it would go."""
 
     label: str | None
-    status: str  # labelled, needs_zoe, or model_error
+    status: str  # labelled, needs_owner, or model_error
     decided_by: str  # code, model, or none
     reason: str
     planned_folder: str | None
@@ -271,8 +272,8 @@ def decide_email(
             label = str(model_decision.output["label"])
             status, decided_by = "labelled", "model"
             reason = f"model, {model_decision.failed_checks} failed check(s) before passing"
-        elif model_decision.status is DecisionStatus.NEEDS_ZOE:
-            label, status, decided_by = None, "needs_zoe", "none"
+        elif model_decision.status is DecisionStatus.NEEDS_OWNER:
+            label, status, decided_by = None, "needs_owner", "none"
             reason = "the answer failed its checks after every retry"
         else:
             label, status, decided_by = None, "model_error", "none"
@@ -402,7 +403,7 @@ def sender_histories(
         in_inbox, in_archive = inbox[address], archive[address]
         received = None if in_inbox is None or in_archive is None else in_inbox + in_archive
         found[address] = save_sender_history(
-            brain, address, zoe_wrote_to=wrote[address], received=received
+            brain, address, owner_wrote_to=wrote[address], received=received
         )
     return found
 

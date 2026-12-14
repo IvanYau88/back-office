@@ -69,7 +69,7 @@ def test_a_stated_fact_is_logged_listed_and_mirrored(tmp_path: Path, config: Pat
     assert "approved general  My dentist is Dr Lee." in listing
     code, log = hugo(config, "log")
     kinds = [line.split()[3:5] for line in log.splitlines()]
-    assert kinds == [["run_started", "code"], ["memory_change", "zoe"], ["run_finished", "code"]]
+    assert kinds == [["run_started", "code"], ["memory_change", "owner"], ["run_finished", "code"]]
     assert "My dentist is Dr Lee." in (tmp_path / "data" / "MEMORY.md").read_text()
     code, status = hugo(config, "brain", "status")
     assert "facts     1" in status
@@ -180,7 +180,7 @@ def test_model_check_fails_when_answers_stay_invalid(tmp_path: Path) -> None:
     fake = FakeOllama(answers=answers)
     code, out = hugo(model_check_config(tmp_path, fake), "model", "check", "--think")
     assert code == 1
-    assert "needs_zoe" in out
+    assert "needs_owner" in out
     assert "schema-valid answers 4/5" in out
     assert all(chat["think"] is True for chat in fake.chats)
 
@@ -201,7 +201,7 @@ def mail_setup(
     fake = FakeOllama(answers=[json.dumps({"label": a}) for a in answers])
     config = model_check_config(tmp_path, fake)
     env = tmp_path / ".env"
-    env.write_text("YAHOO_ADDRESS=zoe@yahoo.example\nYAHOO_APP_PASSWORD=abcd efgh\n")
+    env.write_text("YAHOO_ADDRESS=owner@yahoo.example\nYAHOO_APP_PASSWORD=abcd efgh\n")
     env.chmod(0o600)
     skills = tmp_path / "skills"
     skills.mkdir(exist_ok=True)
@@ -231,7 +231,7 @@ def test_triage_runs_dry_and_reports_each_email(
     assert code == 0
     assert "would go to Hugo/Receipts" in out
     assert "spam  spam" in out
-    assert "Triage dry run: 2 labelled, 1 would move, 0 need Zoe" in out
+    assert "Triage dry run: 2 labelled, 1 would move, 0 need the owner" in out
     assert opened[0].changes() == []
     assert "Triage dry run" in (tmp_path / "data" / "MEMORY.md").read_text()
 
@@ -249,7 +249,7 @@ def test_triage_prints_progress_in_order_while_it_runs(
         "sender history: 2 senders, 0 from the cache, 2 to look up",
         "inbox receipts_bills  model",
         "spam  spam            model",
-        "Triage dry run: 2 labelled, 1 would move, 0 need Zoe",
+        "Triage dry run: 2 labelled, 1 would move, 0 need the owner",
     ]
     positions = [next(i for i, line in enumerate(lines) if line.startswith(e)) for e in expected]
     assert positions == sorted(positions)

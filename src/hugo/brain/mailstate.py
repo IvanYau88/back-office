@@ -2,7 +2,8 @@
 
 This is a cache and a ledger, not memory: the model never sees it directly, and every decision
 it records is also in `raw_log`. Sender history feeds the deterministic signals, and the
-message ledger is how Stage 5 will notice Zoe moving mail back.
+message ledger is how Stage 5 will notice the owner moving mail
+back.
 """
 
 from dataclasses import dataclass
@@ -19,7 +20,7 @@ HISTORY_VERSION = 2
 @dataclass(frozen=True)
 class SenderHistory:
     address: str
-    zoe_wrote_to: int | None  # messages in Sent addressed to the sender; None if unknown
+    owner_wrote_to: int | None  # messages in Sent addressed to the sender; None if unknown
     received: int | None  # messages from the sender in the inbox and Archive; None if unknown
     checked_at: str
 
@@ -34,7 +35,7 @@ class MessageRecord:
     sender: str
     sent_at: str
     label: str | None
-    status: str  # labelled, needs_zoe, or model_error
+    status: str  # labelled, needs_owner, or model_error
     decided_by: str  # model, code, or none
     planned_folder: str | None
     moved_to: str | None
@@ -48,22 +49,22 @@ def sender_history(brain: Brain, address: str, *, max_age: timedelta) -> SenderH
     checked = datetime.fromisoformat(row["checked_at"].replace("Z", "+00:00"))
     if datetime.now(UTC) - checked > max_age:
         return None
-    return SenderHistory(row["address"], row["zoe_wrote_to"], row["received"], row["checked_at"])
+    return SenderHistory(row["address"], row["owner_wrote_to"], row["received"], row["checked_at"])
 
 
 def save_sender_history(
-    brain: Brain, address: str, *, zoe_wrote_to: int | None, received: int | None
+    brain: Brain, address: str, *, owner_wrote_to: int | None, received: int | None
 ) -> SenderHistory:
     checked_at = now_iso()
     domain = address.rsplit("@", 1)[-1]
     brain.conn.execute(
-        "INSERT INTO senders (address, domain, zoe_wrote_to, received, checked_at, "
+        "INSERT INTO senders (address, domain, owner_wrote_to, received, checked_at, "
         "history_version) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (address) DO UPDATE SET "
-        "zoe_wrote_to = excluded.zoe_wrote_to, received = excluded.received, "
+        "owner_wrote_to = excluded.owner_wrote_to, received = excluded.received, "
         "checked_at = excluded.checked_at, history_version = excluded.history_version",
-        (address, domain, zoe_wrote_to, received, checked_at, HISTORY_VERSION),
+        (address, domain, owner_wrote_to, received, checked_at, HISTORY_VERSION),
     )
-    return SenderHistory(address, zoe_wrote_to, received, checked_at)
+    return SenderHistory(address, owner_wrote_to, received, checked_at)
 
 
 def record_message(brain: Brain, run: Run, record: MessageRecord) -> None:

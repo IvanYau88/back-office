@@ -1,6 +1,7 @@
 # Hugo
 
 Hugo is a personal life-admin agent: one agent on one local model, running entirely on this desktop.
+It works for its owner, whoever sets up the install, and its code and docs name no one.
 Its first job is Yahoo Mail triage (see [Yahoo triage](#yahoo-triage)).
 No email content, memory, or credentials leave the machine, and there are no cloud model calls.
 
@@ -24,8 +25,34 @@ Pull the default model:
 ollama pull gemma4:12b-it-q4_K_M
 ```
 
-The model server and model, its loopback URL, the retry limit, and the data and skills folders live in `hugo.toml`.
-Secrets go in `.env`, which is gitignored; copy `.env.example` to start.
+### First run: `hugo setup`
+
+Run the setup first, in a terminal:
+
+```
+uv run hugo setup
+uv run hugo setup --show     # print the saved profile later
+```
+
+It asks for your name, then your Yahoo address and app password ([how to make one](#set-up-the-yahoo-account)), and:
+
+1. writes the address and password to `.env`, readable by you only, keeping any other lines there, and replacing a saved login only after asking;
+2. creates `data/state.db` and `data/MEMORY.md`, as `hugo brain init` does, and saves your profile there: your name and the address read back from `.env`;
+3. logs in read-only, as `hugo mail folders` does, to check the login;
+4. prints what it saved, without the password.
+
+The password is read without echo, so it never appears on screen, in a command line, in the shell history, or in a log.
+Setup refuses to run without a terminal, because then the password could not be hidden.
+Run it again at any time to change your name or replace the app password.
+
+Your name is personal, so it lives only in `data/state.db`, never in the repository or `hugo.toml`.
+Hugo uses it only in text for you, such as "2 need Sam", and in the triage prompt.
+Leave it blank and Hugo still works, and says "the owner" instead.
+
+### Where things live
+
+The model server and model, its loopback URL, the retry limit, and the data and skills folders live in `hugo.toml`, which is committed and names no one.
+Secrets go in `.env`, which is gitignored; `hugo setup` writes it, or copy `.env.example` to start.
 Personal data goes in `data/`, which is also gitignored.
 
 ## The brain
@@ -37,7 +64,7 @@ uv run hugo brain init       # create data/state.db and data/MEMORY.md
 uv run hugo brain status     # row counts and the latest runs
 ```
 
-It holds five kinds of record:
+It holds five kinds of memory record, and the owner's profile:
 
 - `raw_log`: every run, decision, action, outcome, and correction, in order.
   It is append-only: SQLite triggers refuse every change and every delete.
@@ -50,6 +77,11 @@ It holds five kinds of record:
   Only you can promote a lesson, and the database itself refuses any other promotion.
   A lesson is either a rule, which code applies before any model call, or guidance, which a prompt may include.
 - `runs`: one row per run, with its skill, whether it was a dry run, and how it ended.
+- `owner`: your name and mail address, as `hugo setup` saved them.
+  Setting it is logged like any other change, with which fields were set but never their values.
+
+Hugo's records call you by role, never by name: you are the actor `owner`, a fact you state has the source `owner`, and an email left for you has the status `needs_owner`.
+Databases from before that are rewritten by migration 4, which maps every old value, keeps every id, and logs one `memory_change` entry.
 
 Every change to memory happens inside a run and is written to `raw_log`, so the log explains how memory came to be what it is.
 After every run, `data/MEMORY.md` is rebuilt from the database so you can read what Hugo knows.
@@ -96,11 +128,11 @@ Every model call makes one narrow decision for one skill:
 
 1. The prompt holds the skill's steps, NEVER rules, and examples, the memory the retrieval gate allowed, and the input as untrusted data between markers.
    The markers carry a code made from the input with a secret key that Hugo creates once in `data/prompt.key`, readable by you only.
-   The same input always gets the same prompt, so the same answer, and an email cannot guess its code; one that contains its own code anyway is marked "needs Zoe" without a model call.
+   The same input always gets the same prompt, so the same answer, and an email cannot guess its code; one that contains its own code anyway is marked "needs owner" without a model call.
    If you delete the key, Hugo makes a new one, and borderline emails may then get different labels than before.
 2. The server constrains the answer to the skill's JSON schema (Ollama `format`, llama-server `response_format`).
 3. Code checks the answer: it must parse, match the schema, and pass any extra checks.
-4. A failed check goes back to the model with its exact problems, at most `max_retries` times (2), and then the item is marked "needs Zoe" and left as it is.
+4. A failed check goes back to the model with its exact problems, at most `max_retries` times (2), and then the item is marked "needs owner" and left as it is.
 5. A server error is recorded as a model error and never treated as an answer.
 
 Thinking is set per skill, in its `+++` block.
@@ -133,7 +165,9 @@ It never deletes, sends, replies, or unsubscribes.
 
 1. In Yahoo, open Account Info, then Account Security, and choose Generate app password.
    This is a separate password for Hugo, not your normal one, and you can revoke it there at any time.
-2. Copy `.env.example` to `.env`, fill in `YAHOO_ADDRESS` and `YAHOO_APP_PASSWORD`, and make it readable by you only:
+2. Run `uv run hugo setup` and paste the app password when it asks.
+
+To set `.env` by hand instead, copy `.env.example` to `.env`, fill in `YAHOO_ADDRESS` and `YAHOO_APP_PASSWORD`, and make it readable by you only:
 
 ```
 cp .env.example .env
@@ -162,18 +196,18 @@ uv run hugo triage           # a dry run: reads and labels, moves nothing
 ```
 
 Folders are found with LIST, never assumed: the spam folder is the one with the `\Junk` flag, or a folder named like Bulk, Spam, or Junk.
-Each email gets one label: important, personal, receipts_bills, newsletter, promo, cold_outreach, or spam, or it is left for you as unsure or "needs Zoe".
+Each email gets one label: important, personal, receipts_bills, newsletter, promo, cold_outreach, or spam, or it is left for you as unsure or "needs owner".
 
 | Found in | Label | Goes to |
 |---|---|---|
-| inbox | important, personal, unsure, needs Zoe | stays in the inbox |
+| inbox | important, personal, unsure, needs owner | stays in the inbox |
 | inbox | receipts_bills | Hugo/Receipts |
 | inbox | newsletter | Hugo/Newsletters |
 | inbox | promo | Hugo/Promo |
 | inbox | cold_outreach | Hugo/Cold |
 | inbox | spam | Hugo/Review, never deleted |
 | spam folder | important, personal, receipts_bills | Hugo/Rescued |
-| spam folder | any other label, needs Zoe | stays where it is |
+| spam folder | any other label, needs owner | stays where it is |
 
 A dry run prints each email's label and where it would go, and writes the decisions to the raw log, `data/MEMORY.md`, and a trace.
 Moving is off until you set `allow_moves = true` in `hugo.toml` and start the run with `--live`.
@@ -217,12 +251,14 @@ A run is saved in `data/eval/runs/<run id>.json`, readable by you only, with ids
 `--model`, `--backend`, `--base-url`, and `--think on|off` change the model for that run only; `hugo.toml` is never edited.
 `--keys N` also decides each model-decided email again under N random boundary keys and reports the emails whose answer flipped.
 
-The metrics are accuracy with a 95% Wilson interval, per-label precision and recall, a confusion matrix, check failures, needs-Zoe and model-error counts, and time and speed.
+The metrics are accuracy with a 95% Wilson interval, per-label precision and recall, a confusion matrix, check failures, `needs_owner` and model-error counts, and time and speed.
 Two numbers count the mistakes that keep mail from you:
-`missed_important` is important mail Hugo labelled anything else, and `hidden_from_zoe` is important or personal mail Hugo would move to Hugo/Review or leave in the spam folder.
+`missed_important` is important mail Hugo labelled anything else, and `hidden_from_owner` is important or personal mail Hugo would move to Hugo/Review or leave in the spam folder.
 
-The gate passes only if, against the baseline and on the same labelled emails, accuracy did not drop and neither `missed_important` nor `hidden_from_zoe` rose.
+The gate passes only if, against the baseline and on the same labelled emails, accuracy did not drop and neither `missed_important` nor `hidden_from_owner` rose.
 Runs on different emails, different labels, or different model inputs are refused instead of compared.
+Runs saved before the owner became a role are read with today's names, and the files are never rewritten.
+An input hash such a run recorded counts as today's input only when it matches that input exactly under the old field names.
 
 ## Skills
 
@@ -230,6 +266,7 @@ Each job is one Markdown file in `skills/`, loaded only when that job runs.
 A skill file has a TOML block between `+++` lines with its name, description, version, whether the model thinks, and which memory scopes it may use.
 Then it has four sections: numbered steps, an output schema as one JSON block, NEVER rules as bullets, and 3 to 5 examples with an input and an output each.
 Every example's output must match the schema.
+The description, steps, and NEVER rules may say `{owner}`, which is filled in with your name, or "the owner", as the skill loads, so the prompt and its hash are the filled text.
 The full format is in `src/hugo/skills/loader.py`.
 
 ```
@@ -267,10 +304,11 @@ src/hugo/
   model/http.py             the only code that connects to a model server
   model/backends.py         Ollama and llama-server, and the local-model check
   model/prompt.py           the messages for one decision
-  model/client.py           one checked decision, retries, needs Zoe
+  model/client.py           one checked decision, retries, needs owner
   model/trace.py            data/traces/<run id>.jsonl
   model/selfcheck.py        hugo model check
   secrets_env.py            read .env; values become Secret at once
+  setup.py                  hugo setup: the first run, in a terminal only
   mail/policy.py            the IMAP allow-list, checked on every command
   mail/imap.py              the only code that talks to the mail server
   mail/message.py           parse and clean one email
@@ -280,7 +318,8 @@ src/hugo/
   triage/export.py          hugo mail export
   secret.py                 a value that never prints, logs, or serializes
   brain/db.py               the state.db schema, its migrations, and its own rules
-  brain/store.py            runs, the raw log, episodes, facts, and lessons
+  brain/store.py            runs, the raw log, episodes, facts, lessons, and the owner
+  legacy.py                 the stored names from before the owner was a role
   brain/scopes.py           the one shape memory is filed under
   brain/retrieval.py        the retrieval gate
   brain/mirror.py           data/MEMORY.md

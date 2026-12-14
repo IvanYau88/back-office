@@ -34,7 +34,7 @@ def promoted(brain: Brain, run: Run, statement: str, scope: str, **rule: object)
         run_ids=[run.id],
         rule=dict(rule) if rule else None,
     )
-    brain.promote_lesson(run, lesson_id, approved_by=Actor.ZOE)
+    brain.promote_lesson(run, lesson_id, approved_by=Actor.OWNER)
     return lesson_id
 
 

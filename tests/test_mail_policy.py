@@ -11,7 +11,7 @@ from hugo.mail.policy import MailPolicyError, check_command, check_host, is_hugo
 
 READS = [
     ("CAPABILITY", ()),
-    ("LOGIN", ("zoe@yahoo.example", "secret")),
+    ("LOGIN", ("owner@yahoo.example", "secret")),
     ("LIST", ('""', "*")),
     ("EXAMINE", ('"INBOX"',)),
     ("NOOP", ()),

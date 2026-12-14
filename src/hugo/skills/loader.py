@@ -38,6 +38,12 @@ The block between the `+++` lines is TOML. `memory` lists the scope kinds the re
 may look up for this job (`brain.scopes.SCOPE_KINDS`); an empty list means the job never
 uses memory. Every example's output must match the output schema, and a file with fewer than
 3 or more than 5 examples is refused.
+
+The description, steps, and NEVER rules may say `{owner}`, which is filled in as the skill
+loads: with the owner's name when the caller gives one, else "the owner". So the prompt, and
+the prompt hash an eval records, are the filled text. Put `{owner}` mid-sentence, because it
+may read "the owner". Nothing else in the file is filled, and it is a plain replace, never
+`str.format`, so JSON braces are safe.
 """
 
 import json
@@ -52,10 +58,12 @@ from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
 
 from hugo.brain.scopes import SCOPE_KINDS
+from hugo.brain.store import OWNER_FALLBACK, check_owner_name
 
 MIN_EXAMPLES = 3
 MAX_EXAMPLES = 5
 MAX_SKILL_BYTES = 64_000
+OWNER_PLACEHOLDER = "{owner}"
 
 _NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 _FRONTMATTER = re.compile(r"\A\+\+\+\n(?P<meta>.*?)\n\+\+\+\n(?P<body>.*)\Z", re.S)
@@ -105,8 +113,9 @@ def skill_names(skills_dir: Path) -> list[str]:
     )
 
 
-def load_skill(skills_dir: Path, name: str) -> Skill:
-    """Read and check exactly `skills_dir/<name>.md`, and no other file."""
+def load_skill(skills_dir: Path, name: str, *, owner: str | None = None) -> Skill:
+    """Read and check exactly `skills_dir/<name>.md`, and no other file. `owner` is the owner's
+    display name for `{owner}`, or None for "the owner"."""
     if _NAME.fullmatch(name) is None:
         raise SkillError(f"{name!r} is not a skill name: lowercase letters, digits, and dashes")
     path = skills_dir / f"{name}.md"
@@ -120,10 +129,10 @@ def load_skill(skills_dir: Path, name: str) -> Skill:
         text = raw.decode("utf-8").replace("\r\n", "\n")
     except UnicodeDecodeError as exc:
         raise SkillError(f"skill {name} is not UTF-8") from exc
-    return parse_skill(text, path=path, expected_name=name)
+    return parse_skill(text, path=path, expected_name=name, owner=owner)
 
 
-def parse_skill(text: str, *, path: Path, expected_name: str) -> Skill:
+def parse_skill(text: str, *, path: Path, expected_name: str, owner: str | None = None) -> Skill:
     where = f"skill {expected_name}"
     match = _FRONTMATTER.match(text)
     if match is None:
@@ -133,15 +142,20 @@ def parse_skill(text: str, *, path: Path, expected_name: str) -> Skill:
         raise SkillError(f"{where}: its name is {meta['name']!r} but the file is {path.name}")
     sections = _sections(match.group("body"), where)
     schema = _schema(sections["Output schema"], where)
+    who = OWNER_FALLBACK if owner is None else check_owner_name(owner)
+
+    def fill(text: str) -> str:
+        return text.replace(OWNER_PLACEHOLDER, who)
+
     skill = Skill(
         name=meta["name"],
-        description=meta["description"],
+        description=fill(meta["description"]),
         version=meta["version"],
         thinking=meta["thinking"],
         memory=meta["memory"],
-        steps=_numbered(sections["Steps"], where),
+        steps=tuple(fill(step) for step in _numbered(sections["Steps"], where)),
         output_schema=schema,
-        never=_bullets(sections["NEVER"], where),
+        never=tuple(fill(rule) for rule in _bullets(sections["NEVER"], where)),
         examples=(),
         path=path,
     )

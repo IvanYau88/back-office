@@ -59,7 +59,10 @@ def test_the_export_has_an_empty_label_column_and_matching_model_inputs(tmp_path
     ]
     assert [i["id"] for i in inputs] == [r["id"] for r in rows]
     assert inputs[3]["input"]["found_in"] == "the spam folder"
-    assert set(inputs[0]["input"]["facts"]) >= {"zoe_has_written_to_sender", "has_unsubscribe_link"}
+    assert set(inputs[0]["input"]["facts"]) >= {
+        "owner_has_written_to_sender",
+        "has_unsubscribe_link",
+    }
     spam_signals = signals_from_record(inputs[3]["signals"])
     assert spam_signals.in_spam_folder
     assert spam_signals.received_before == inputs[3]["input"]["facts"]["earlier_emails_from_sender"]

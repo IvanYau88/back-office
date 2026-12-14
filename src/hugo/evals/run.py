@@ -9,6 +9,8 @@ change what Hugo learns from.
 A saved run, `data/eval/runs/<run id>.json` (owner-only), records what produced it (model,
 backend, thinking, skill name, version, and file hash, prompt hash, git commit, the facts and
 lessons the gate retrieved) and, per email, ids and decisions only: no sender, subject, or text.
+Runs saved in format 1, before the owner became a role, are read with `hugo.legacy`'s names
+mapped to today's; the files themselves are history and are never rewritten.
 
 With `keys`, every email the model decided is decided again under that many fresh random
 boundary keys, and an email whose answer changes under any of them is a flip. The extra keys
@@ -27,8 +29,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from hugo import legacy
 from hugo.brain.store import Actor, Brain, LogKind
-from hugo.evals.dataset import EvalEmail, EvalError, EvalSet
+from hugo.evals.dataset import EvalEmail, EvalError, EvalSet, legacy_fingerprints
 from hugo.evals.metrics import compute_metrics
 from hugo.model.client import ModelClient
 from hugo.model.prompt import build_messages
@@ -36,7 +39,8 @@ from hugo.secret import Secret
 from hugo.skills.loader import Skill
 from hugo.triage.pipeline import EmailDecision, decide_email
 
-RUN_FORMAT = 1
+RUN_FORMAT = 2
+READABLE_FORMATS = (1, RUN_FORMAT)
 RUNS_DIR = "runs"
 BASELINE_NAME = "baseline.json"
 
@@ -104,7 +108,7 @@ def run_eval(
                 "eval_emails": metrics["emails"],
                 "eval_correct": metrics["correct"],
                 "missed_important": metrics["missed_important"],
-                "hidden_from_zoe": metrics["hidden_from_zoe"],
+                "hidden_from_owner": metrics["hidden_from_owner"],
             },
         )
     record: dict[str, Any] = {
@@ -271,7 +275,7 @@ def load_run(eval_dir: Path, ref: str) -> dict[str, Any]:
     runs = eval_dir / RUNS_DIR
     by_id = runs / f"{ref}.json"
     if by_id.is_file():
-        return _read_run(by_id)
+        return _read_run(by_id, eval_dir)
     named = [r for r in all_runs(eval_dir) if r.get("name") == ref]
     if len(named) == 1:
         return named[0]
@@ -283,17 +287,68 @@ def load_run(eval_dir: Path, ref: str) -> dict[str, Any]:
 
 def all_runs(eval_dir: Path) -> list[dict[str, Any]]:
     runs = eval_dir / RUNS_DIR
-    return [_read_run(path) for path in sorted(runs.glob("*.json"))] if runs.is_dir() else []
+    if not runs.is_dir():
+        return []
+    return [_read_run(path, eval_dir) for path in sorted(runs.glob("*.json"))]
 
 
-def _read_run(path: Path) -> dict[str, Any]:
+def _read_run(path: Path, eval_dir: Path) -> dict[str, Any]:
     try:
         record = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise EvalError(f"cannot read eval run {path.name}: {exc}") from None
-    if not isinstance(record, dict) or record.get("format") != RUN_FORMAT:
+    if not isinstance(record, dict) or record.get("format") not in READABLE_FORMATS:
         raise EvalError(f"{path.name} is not an eval run this Hugo can read")
+    if record["format"] == 1:
+        return upgrade_format_1(record, legacy_fingerprints(eval_dir))
     return record
+
+
+def upgrade_format_1(
+    record: Mapping[str, Any], fingerprints: Mapping[str, tuple[str, str]]
+) -> dict[str, Any]:
+    """A format 1 run as today's code reads it, in memory only.
+
+    Statuses, outcomes, and metric keys get today's names. An email's input hash becomes
+    today's only when it is exactly the old-names hash of the input in `emails.jsonl`
+    (`dataset.legacy_fingerprints`), which proves the run saw the same input.
+    """
+
+    def value(item: Any) -> Any:
+        return legacy.VALUES.get(item, item) if isinstance(item, str) else item
+
+    def keys(mapping: Mapping[str, Any]) -> dict[str, Any]:
+        return {legacy.KEYS.get(key, key): item for key, item in mapping.items()}
+
+    emails = []
+    for email in record["emails"]:
+        old, new = fingerprints.get(email["id"], ("", ""))
+        same_input = old and email["input_sha256"] == old
+        emails.append(
+            {
+                **email,
+                "status": value(email["status"]),
+                "input_sha256": new if same_input else email["input_sha256"],
+            }
+        )
+    metrics = keys(record["metrics"])
+    metrics["confusion"] = {
+        label: keys(row) for label, row in record["metrics"]["confusion"].items()
+    }
+    upgraded: dict[str, Any] = {**record, "emails": emails, "metrics": metrics}
+    if record.get("flips"):
+        upgraded["flips"] = {
+            **record["flips"],
+            "flipped": [
+                {
+                    **flip,
+                    "outcome": value(flip["outcome"]),
+                    "others": [value(other) for other in flip["others"]],
+                }
+                for flip in record["flips"]["flipped"]
+            ],
+        }
+    return upgraded
 
 
 def set_baseline(eval_dir: Path, ref: str) -> dict[str, Any]:

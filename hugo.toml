@@ -15,7 +15,7 @@ connect_timeout_s = 5.0
 request_timeout_s = 300.0
 
 [limits]
-# A failed check is retried with its exact error at most this often, then the item needs Zoe.
+# A failed check is retried with its exact error at most this often, then the item needs the owner.
 max_retries = 2
 
 [paths]

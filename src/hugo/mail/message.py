@@ -89,7 +89,7 @@ class MailMessage:
 
     @property
     def bulk(self) -> bool:
-        """Any sign the mail was sent to a list rather than to Zoe alone."""
+        """Any sign the mail was sent to a list rather than to the owner alone."""
         return self.list_unsubscribe or self.list_id or self.bulk_precedence
 
     @property

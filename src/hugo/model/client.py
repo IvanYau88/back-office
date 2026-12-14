@@ -1,4 +1,5 @@
-"""One narrow model decision, checked by code, retried with its exact errors, then handed to Zoe.
+"""One narrow model decision, checked by code, retried with its exact errors, then handed to the
+owner.
 
 `ModelClient.decide` is the only way Hugo asks the model anything:
 
@@ -7,12 +8,12 @@
 2. The skill, the memory the retrieval gate allowed, and the input become messages
    (`prompt.py`), with the input between boundary markers keyed by the install's boundary key,
    and the server constrains the answer to the skill's output schema. An input that contains
-   its own boundary code is refused before any model call: it is `needs_zoe`, as a failed
+   its own boundary code is refused before any model call: it is `needs_owner`, as a failed
    check, and is not retried, because the same input would fail the same way.
 3. Code checks the answer: it must parse as JSON, match the schema, and pass every extra check
    the caller gives. Work counts only when all of them pass.
 4. A failed check is sent back with its exact problems, at most `max_retries` times. After
-   that the decision is `needs_zoe` and the caller must leave the item as it is.
+   that the decision is `needs_owner` and the caller must leave the item as it is.
 5. A server that cannot answer is `model_error`, never a guess. It is not retried.
 
 Every decision writes one trace line, and `raw_log` entries that hold ids, counts and
@@ -47,7 +48,7 @@ type Check = Callable[[Mapping[str, Any]], Sequence[str]]
 
 class DecisionStatus(StrEnum):
     OK = "ok"
-    NEEDS_ZOE = "needs_zoe"
+    NEEDS_OWNER = "needs_owner"
     MODEL_ERROR = "model_error"
 
 
@@ -65,7 +66,7 @@ class Decision:
     attempts: tuple[Attempt, ...]
     reason: str = ""  # for MODEL_ERROR: the error class and message, never the prompt
     wall_ms: float = 0.0
-    problems: tuple[str, ...] = field(default=())  # the last attempt's, for NEEDS_ZOE
+    problems: tuple[str, ...] = field(default=())  # the last attempt's, for NEEDS_OWNER
 
     @property
     def failed_checks(self) -> int:
@@ -128,7 +129,7 @@ class ModelClient:
         if contains_boundary(payload, delimiter):
             problem = "the input contains its own data boundary code, so it could end its block"
             self._log_check_failed(run, item_ref, 0, 1)  # attempt 0: before any model call
-            decision = Decision(DecisionStatus.NEEDS_ZOE, None, (), problems=(problem,))
+            decision = Decision(DecisionStatus.NEEDS_OWNER, None, (), problems=(problem,))
         else:
             decision = self._ask(
                 run,
@@ -191,7 +192,7 @@ class ModelClient:
             self._log_check_failed(run, item_ref, number, len(problems))
             messages = retry_messages(messages, reply.content, problems)
         return Decision(
-            DecisionStatus.NEEDS_ZOE, None, tuple(attempts), problems=attempts[-1].problems
+            DecisionStatus.NEEDS_OWNER, None, tuple(attempts), problems=attempts[-1].problems
         )
 
     # --- records ---------------------------------------------------------------------------
@@ -229,7 +230,9 @@ class ModelClient:
         if decision.status is DecisionStatus.MODEL_ERROR:
             data["error"] = decision.reason.split(":", 1)[0]
         kind = (
-            LogKind.NEEDS_ZOE if decision.status is DecisionStatus.NEEDS_ZOE else LogKind.DECISION
+            LogKind.NEEDS_OWNER
+            if decision.status is DecisionStatus.NEEDS_OWNER
+            else LogKind.DECISION
         )
         actor = Actor.HUGO if decision.status is DecisionStatus.OK else Actor.CODE
         self._brain.log(run, kind, actor, item_ref=item_ref, data=data)
