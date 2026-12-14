@@ -1,6 +1,7 @@
 """`hugo setup`: the first run, with a fake terminal and `FakeImap`, never a real login."""
 
 import io
+import secrets
 import stat
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -16,7 +17,8 @@ from hugo.setup import SetupError, run_setup, show_profile
 from tests.mail_fakes import FakeImap
 from tests.test_cli import CONFIG
 
-PASSWORD = "abcdefghijklmnop"
+# Made up per run, so no fixed value looks like a real credential.
+PASSWORD = secrets.token_hex(8)
 
 
 @dataclass
