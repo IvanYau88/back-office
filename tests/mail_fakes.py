@@ -62,12 +62,13 @@ class FakeImap:
     fail_searches: bool = False
 
     def __post_init__(self) -> None:
-        for name in ("INBOX", "Bulk", "Sent", "Draft"):
+        for name in ("INBOX", "Bulk", "Sent", "Draft", "Archive"):
             self.folders.setdefault(name, [])
         self.flags.setdefault("INBOX", ("\\HasNoChildren",))
         self.flags.setdefault("Bulk", ("\\HasNoChildren", "\\Junk"))
         self.flags.setdefault("Sent", ("\\HasNoChildren", "\\Sent"))
         self.flags.setdefault("Draft", ("\\HasNoChildren", "\\Drafts"))
+        self.flags.setdefault("Archive", ("\\HasNoChildren", "\\Archive"))
 
     def add(self, folder: str, raw: bytes, *, sender: str = "", to: str = USER) -> int:
         mails = self.folders.setdefault(folder, [])

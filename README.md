@@ -169,8 +169,8 @@ Each email gets one label: important, personal, receipts_bills, newsletter, prom
 | inbox | promo | Hugo/Promo |
 | inbox | cold_outreach | Hugo/Cold |
 | inbox | spam | Hugo/Review, never deleted |
-| spam folder | spam, unsure, needs Zoe | stays where it is |
-| spam folder | any other label | Hugo/Rescued |
+| spam folder | important, personal, receipts_bills | Hugo/Rescued |
+| spam folder | any other label, needs Zoe | stays where it is |
 
 A dry run prints each email's label and where it would go, and writes the decisions to the raw log, `data/MEMORY.md`, and a trace.
 Moving is off until you set `allow_moves = true` in `hugo.toml` and start the run with `--live`.

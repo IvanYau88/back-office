@@ -130,6 +130,12 @@ _MIGRATIONS: tuple[str, ...] = (
     CREATE INDEX messages_message_id ON messages (message_id);
     CREATE INDEX messages_sender ON messages (sender);
     """,
+    # 3: which way a sender's history was counted. Rows from before it count as version 1,
+    # which left out the Archive folder, so the cache treats them as stale.
+    """
+    ALTER TABLE senders ADD COLUMN history_version INTEGER NOT NULL DEFAULT 1
+        CHECK (history_version >= 1);
+    """,
 )
 
 SCHEMA_VERSION = len(_MIGRATIONS)

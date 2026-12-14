@@ -2,19 +2,29 @@
 
 import json
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
 
-from hugo.brain.mailstate import messages
+from hugo.brain.mailstate import messages, save_sender_history
 from hugo.brain.store import Actor, Brain, LessonStatus
 from hugo.mail.imap import MailClient, MailError
+from hugo.mail.message import parse_message
 from hugo.mail.policy import MailPolicyError
 from hugo.model.backends import make_backend
 from hugo.model.client import ModelClient
 from hugo.model.trace import TraceWriter, read_trace
 from hugo.skills.loader import Skill, load_skill
-from hugo.triage.pipeline import TriageReport, destination, run_triage
+from hugo.triage.pipeline import (
+    LookingUpSenders,
+    ReadingFolder,
+    TriagedEmail,
+    TriageReport,
+    destination,
+    run_triage,
+    sender_histories,
+)
 from tests.fakes import FakeOllama, model_config
 from tests.mail_fakes import FakeImap, raw_email
 
@@ -248,7 +258,7 @@ def test_sender_history_is_cached(tmp_path: Path) -> None:
     searches = sum(1 for c in world.imap.commands if c.startswith("UID SEARCH FROM"))
     world.run()
     again = sum(1 for c in world.imap.commands if c.startswith("UID SEARCH FROM"))
-    assert searches == 5
+    assert searches == 10  # 5 senders, each in the inbox and in Archive
     assert again == searches
 
 
@@ -297,10 +307,15 @@ def test_without_move_a_live_run_stops_before_changing_anything(tmp_path: Path) 
         ("promo", False, "Hugo/Promo"),
         ("cold_outreach", False, "Hugo/Cold"),
         ("spam", False, "Hugo/Review"),
+        ("important", True, "Hugo/Rescued"),
+        ("personal", True, "Hugo/Rescued"),
+        ("receipts_bills", True, "Hugo/Rescued"),
+        ("newsletter", True, None),
+        ("promo", True, None),
+        ("cold_outreach", True, None),
         ("spam", True, None),
         ("unsure", True, None),
-        ("personal", True, "Hugo/Rescued"),
-        ("promo", True, "Hugo/Rescued"),
+        (None, True, None),
         (None, False, None),
     ],
 )
@@ -313,3 +328,93 @@ def test_a_folder_without_uidvalidity_is_refused(tmp_path: Path) -> None:
     world.imap.response = lambda code: (code, [None])  # type: ignore[method-assign]
     with pytest.raises(MailError, match="no UIDVALIDITY"):
         world.run()
+
+
+def _histories(world: World, senders: list[str]) -> dict[str, tuple[int | None, int | None]]:
+    messages = [parse_message(raw_email(sender=f"P <{s}>")) for s in senders]
+    found = sender_histories(
+        world.brain, world.mail, world.mail.mailboxes(), messages, max_age=timedelta(days=7)
+    )
+    return {a: (h.zoe_wrote_to, h.received) for a, h in found.items()}
+
+
+def test_history_lookups_open_each_folder_once_however_many_senders(tmp_path: Path) -> None:
+    one = make_world(tmp_path / "one", [])
+    _histories(one, ["a@one.example"])
+    many = make_world(tmp_path / "many", [])
+    senders = [f"p{n}@many.example" for n in range(12)]
+    _histories(many, senders)
+
+    def opened(world: World) -> list[str]:
+        return [c for c in world.imap.commands if c.startswith("EXAMINE")]
+
+    assert opened(one) == opened(many) == ['EXAMINE "Sent"', 'EXAMINE "INBOX"', 'EXAMINE "Archive"']
+    searches = [c for c in many.imap.commands if c.startswith("UID SEARCH")]
+    assert len(searches) == 3 * len(senders)
+
+
+def test_archived_mail_counts_as_received(tmp_path: Path) -> None:
+    world = make_world(tmp_path, [])
+    world.imap.add("Archive", PITCH, sender="dana@growthco.example")
+    world.imap.add("Archive", PITCH, sender="dana@growthco.example")
+    found = _histories(world, ["dana@growthco.example", "sam@mail.example"])
+    # Sam's email in the spam folder is not counted: only the inbox and Archive are.
+    assert found == {"dana@growthco.example": (0, 3), "sam@mail.example": (1, 1)}
+
+
+def test_without_an_archive_folder_only_the_inbox_counts(tmp_path: Path) -> None:
+    world = make_world(tmp_path, [])
+    del world.imap.folders["Archive"]
+    assert world.mail.mailboxes().archive is None
+    assert _histories(world, ["dana@growthco.example"]) == {"dana@growthco.example": (0, 1)}
+
+
+def test_a_failed_archive_search_makes_the_history_unknown(tmp_path: Path) -> None:
+    world = make_world(tmp_path, [])
+    original = world.imap.uid
+
+    def failing_in_archive(command: str, *args: object) -> tuple[str, list[bytes]]:
+        if command == "SEARCH" and world.imap.selected == "Archive":
+            world.imap._accept("UID", command, *args)
+            return "NO", [b"search failed"]
+        return original(command, *args)
+
+    world.imap.uid = failing_in_archive  # type: ignore[method-assign]
+    assert _histories(world, ["sam@mail.example"]) == {"sam@mail.example": (1, None)}
+
+
+def test_history_cached_before_archive_counted_is_looked_up_again(tmp_path: Path) -> None:
+    world = make_world(tmp_path, [])
+    save_sender_history(world.brain, "sam@mail.example", zoe_wrote_to=7, received=7)
+    world.brain.conn.execute("UPDATE senders SET history_version = 1")  # as migration 3 leaves it
+    assert _histories(world, ["sam@mail.example"]) == {"sam@mail.example": (1, 1)}
+
+    def searches() -> int:
+        return sum(1 for c in world.imap.commands if c.startswith("UID SEARCH"))
+
+    before = searches()
+    assert before == 3
+    _histories(world, ["sam@mail.example"])
+    assert searches() == before  # fresh now, so served from the cache
+
+
+def test_progress_is_reported_in_order(tmp_path: Path) -> None:
+    world = make_world(tmp_path, ANSWERS)
+    events: list[object] = []
+    run_triage(
+        world.brain,
+        world.model,
+        world.mail,
+        world.skill,
+        inbox_limit=10,
+        spam_limit=10,
+        history_days=7,
+        live=False,
+        progress=events.append,
+    )
+    assert events[:3] == [
+        ReadingFolder("INBOX", False, 4),
+        ReadingFolder("Bulk", True, 2),
+        LookingUpSenders(senders=5, cached=0),
+    ]
+    assert [type(e) for e in events[3:]] == [TriagedEmail] * 6

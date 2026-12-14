@@ -1,7 +1,8 @@
 """The yahoo-triage run: read, label, plan where each email goes, and move only when live.
 
     LIST folders --> for the inbox and the spam folder: open read-only, fetch the newest
-    --> sender history (cached, else looked up with IMAP searches)
+    --> sender history (cached, else looked up in batches: Sent once for every TO search,
+        then the inbox and Archive once each for every FROM search)
     --> for each email: code settles it, or the model decides and code checks the answer
     --> plan its folder --> in a live run only: move it into Hugo/<folder>
 
@@ -15,14 +16,18 @@ Where a label sends an email:
 | inbox       | promo                                  | Hugo/Promo                  |
 | inbox       | cold_outreach                          | Hugo/Cold                   |
 | inbox       | spam                                   | Hugo/Review, never deleted  |
-| spam folder | spam, unsure, needs Zoe                | stays where it is           |
-| spam folder | any other label                        | Hugo/Rescued                |
+| spam folder | important, personal, receipts_bills    | Hugo/Rescued                |
+| spam folder | any other label, needs Zoe             | stays where it is           |
+
+The pipeline never prints. A caller that wants to show progress passes `progress`, which is
+called when a folder is read, when sender history is looked up, and as each email is decided.
 
 A dry run opens folders read-only and moves nothing. A live run needs `allow_moves = true`
 in `hugo.toml`, `--live` on the command line, and a server that offers MOVE.
 """
 
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import timedelta
 
@@ -51,6 +56,9 @@ INBOX_DESTINATIONS = {
     "spam": "Hugo/Review",
 }
 RESCUED = "Hugo/Rescued"
+# Only mail Zoe needs is worth taking out of the spam folder. Marketing, pitches, and anything
+# unsure stay there, where they cost her nothing.
+RESCUE_LABELS = frozenset({"important", "personal", "receipts_bills"})
 
 
 @dataclass(frozen=True)
@@ -68,6 +76,22 @@ class TriagedEmail:
     planned_folder: str | None
     moved: bool
     seconds: float
+
+
+@dataclass(frozen=True)
+class ReadingFolder:
+    folder: str
+    in_spam: bool
+    emails: int
+
+
+@dataclass(frozen=True)
+class LookingUpSenders:
+    senders: int
+    cached: int
+
+
+Progress = ReadingFolder | LookingUpSenders | TriagedEmail
 
 
 @dataclass
@@ -98,7 +122,7 @@ def destination(label: str | None, *, in_spam: bool) -> str | None:
     if label is None or label == UNSURE:
         return None
     if in_spam:
-        return None if label == "spam" else RESCUED
+        return RESCUED if label in RESCUE_LABELS else None
     return INBOX_DESTINATIONS.get(label)
 
 
@@ -112,6 +136,7 @@ def run_triage(
     spam_limit: int,
     history_days: int,
     live: bool,
+    progress: Callable[[Progress], None] | None = None,
 ) -> TriageReport:
     if skill.name != SKILL_NAME:
         raise ValueError(f"run_triage needs the {SKILL_NAME} skill")
@@ -129,10 +154,17 @@ def run_triage(
         fetched: list[tuple[Folder, bool, int, int, MailMessage]] = []
         for folder, limit, in_spam in batches:
             uidvalidity = mail.open(folder.name)
-            for item in mail.fetch(mail.recent_uids(limit)):
+            uids = mail.recent_uids(limit)
+            _tell(progress, ReadingFolder(folder.name, in_spam, len(uids)))
+            for item in mail.fetch(uids):
                 fetched.append((folder, in_spam, uidvalidity, item.uid, parse_message(item.raw)))
         histories = sender_histories(
-            brain, mail, boxes, [m for *_, m in fetched], max_age=timedelta(days=history_days)
+            brain,
+            mail,
+            boxes,
+            [m for *_, m in fetched],
+            max_age=timedelta(days=history_days),
+            progress=progress,
         )
         existing = mail.folders() if live else []
         for folder, in_spam, uidvalidity, uid, message in fetched:
@@ -169,6 +201,7 @@ def run_triage(
                     moved_to=email.planned_folder if email.moved else None,
                 ),
             )
+            _tell(progress, email)
         brain.add_episode(run, "triage", report.summary())
     return report
 
@@ -275,17 +308,42 @@ def sender_histories(
     messages: list[MailMessage],
     *,
     max_age: timedelta,
+    progress: Callable[[Progress], None] | None = None,
 ) -> dict[str, SenderHistory]:
-    """Each sender's history, from the cache or looked up once per sender this run."""
+    """Each sender's history, from the cache or looked up for every uncached sender at once.
+
+    Each folder is opened once for all the lookups, never once per sender. `received` counts
+    mail from the sender in the inbox and the Archive folder. If any search for a sender fails,
+    that part of its history is unknown (None), which counts as known contact.
+    """
+    addresses = list(dict.fromkeys(m.sender_address for m in messages if m.sender_address))
     found: dict[str, SenderHistory] = {}
-    for address in dict.fromkeys(m.sender_address for m in messages if m.sender_address):
+    for address in addresses:
         cached = sender_history(brain, address, max_age=max_age)
         if cached is not None:
             found[address] = cached
-            continue
-        wrote = (
-            mail.count_matching(boxes.sent.name, "TO", address) if boxes.sent is not None else None
+    missing = [address for address in addresses if address not in found]
+    _tell(progress, LookingUpSenders(senders=len(addresses), cached=len(found)))
+    if not missing:
+        return found
+    unknown: dict[str, int | None] = dict.fromkeys(missing)
+    wrote = mail.count_each(boxes.sent.name, "TO", missing) if boxes.sent else unknown
+    inbox = mail.count_each(boxes.inbox.name, "FROM", missing)
+    # No Archive folder means nothing was archived, so it adds nothing.
+    archive = (
+        mail.count_each(boxes.archive.name, "FROM", missing)
+        if boxes.archive
+        else dict.fromkeys(missing, 0)
+    )
+    for address in missing:
+        in_inbox, in_archive = inbox[address], archive[address]
+        received = None if in_inbox is None or in_archive is None else in_inbox + in_archive
+        found[address] = save_sender_history(
+            brain, address, zoe_wrote_to=wrote[address], received=received
         )
-        received = mail.count_matching(boxes.inbox.name, "FROM", address)
-        found[address] = save_sender_history(brain, address, zoe_wrote_to=wrote, received=received)
     return found
+
+
+def _tell(progress: Callable[[Progress], None] | None, event: Progress) -> None:
+    if progress is not None:
+        progress(event)

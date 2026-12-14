@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from hugo.brain.db import SCHEMA_VERSION, BrainError, connect
+from hugo.brain.db import _MIGRATIONS, SCHEMA_VERSION, BrainError, connect
 
 
 def open_db(tmp_path: Path) -> sqlite3.Connection:
@@ -134,3 +134,21 @@ def test_a_new_brain_is_readable_by_its_owner_only(tmp_path: Path) -> None:
     connect(tmp_path / "data" / "state.db").execute("SELECT 1")
     assert (tmp_path / "data").stat().st_mode & 0o777 == 0o700
     assert (tmp_path / "data" / "state.db").stat().st_mode & 0o777 == 0o600
+
+
+def test_sender_history_cached_before_migration_3_is_marked_stale(tmp_path: Path) -> None:
+    path = tmp_path / "state.db"
+    conn = sqlite3.connect(path, isolation_level=None)
+    for script in _MIGRATIONS[:2]:
+        conn.executescript(script)
+    conn.execute("PRAGMA user_version = 2")
+    conn.execute(
+        "INSERT INTO senders (address, domain, zoe_wrote_to, received, checked_at) "
+        "VALUES ('sam@mail.example', 'mail.example', 1, 4, '2026-12-12T00:00:00Z')"
+    )
+    conn.close()
+    conn = connect(path)
+    row = conn.execute("SELECT received, history_version FROM senders").fetchone()
+    assert tuple(row) == (4, 1)
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("UPDATE senders SET history_version = 0")

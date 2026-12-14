@@ -34,6 +34,7 @@ _UID = re.compile(rb"UID (\d+)")
 _SAFE_ADDRESS = re.compile(r"[a-z0-9._%+'-]{1,64}@[a-z0-9-]+(\.[a-z0-9-]+)+")
 _JUNK_NAMES = ("bulk", "bulk mail", "spam", "junk", "junk e-mail", "junk email")
 _SENT_NAMES = ("sent", "sent items", "sent mail", "sent messages")
+_ARCHIVE_NAMES = ("archive",)
 
 
 class MailError(Exception):
@@ -87,6 +88,8 @@ class Mailboxes:
     junk: Folder | None
     sent: Folder | None
     junk_found_by: str  # "special-use flag", "name", or "not found"
+    archive: Folder | None
+    archive_found_by: str  # "special-use flag", "name", or "not found"
 
 
 @dataclass(frozen=True)
@@ -160,7 +163,15 @@ class MailClient:
             raise MailError("the server lists no INBOX")
         junk, junk_how = _find(folders, "\\Junk", _JUNK_NAMES)
         sent, _ = _find(folders, "\\Sent", _SENT_NAMES)
-        return Mailboxes(inbox=inbox, junk=junk, sent=sent, junk_found_by=junk_how)
+        archive, archive_how = _find(folders, "\\Archive", _ARCHIVE_NAMES)
+        return Mailboxes(
+            inbox=inbox,
+            junk=junk,
+            sent=sent,
+            junk_found_by=junk_how,
+            archive=archive,
+            archive_found_by=archive_how,
+        )
 
     def open(self, folder: str) -> int:
         """Open `folder`, read-only in a dry run, and return its UIDVALIDITY."""
@@ -228,23 +239,31 @@ class MailClient:
         order = {uid: index for index, uid in enumerate(uids)}
         return sorted(found, key=lambda mail: order.get(mail.uid, len(order)))
 
-    def count_matching(self, folder: str, key: str, address: str) -> int | None:
-        """How many messages in `folder` have `address` in the FROM or TO header.
+    def count_each(self, folder: str, key: str, addresses: Sequence[str]) -> dict[str, int | None]:
+        """How many messages in `folder` have each address in the FROM or TO header.
 
-        None when the address cannot be searched safely or the search fails, so the caller
-        treats the history as unknown.
+        The folder is opened once for all of them. An address that cannot be searched safely,
+        a search that fails, or a folder that will not open gives None, so the caller treats
+        that history as unknown.
         """
-        if key not in ("FROM", "TO") or _SAFE_ADDRESS.fullmatch(address) is None:
-            return None
+        counts: dict[str, int | None] = dict.fromkeys(addresses)
+        if key not in ("FROM", "TO") or not addresses:
+            return counts
         try:
             if self._selected is None or self._selected[0] != folder:
                 self.open(folder)
-            typ, data = self._call(self._conn.uid, "SEARCH", key, f'"{address}"')
         except MailError:
-            return None
-        if typ != "OK":
-            return None
-        return len(b" ".join(d for d in data if isinstance(d, bytes)).split())
+            return counts
+        for address in counts:
+            if _SAFE_ADDRESS.fullmatch(address) is None:
+                continue
+            try:
+                typ, data = self._call(self._conn.uid, "SEARCH", key, f'"{address}"')
+            except MailError:
+                continue
+            if typ == "OK":
+                counts[address] = len(b" ".join(d for d in data if isinstance(d, bytes)).split())
+        return counts
 
     def move(self, uid: int, folder: str) -> None:
         """Move one message into a Hugo/ folder. Live runs only, on a server that offers MOVE."""

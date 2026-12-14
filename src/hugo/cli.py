@@ -30,7 +30,13 @@ from hugo.model.trace import TraceWriter
 from hugo.secrets_env import SecretsError, yahoo_account
 from hugo.skills.loader import SkillError, load_skill, skill_names
 from hugo.triage.export import ExportError, export_for_labelling, label_help
-from hugo.triage.pipeline import SKILL_NAME, run_triage
+from hugo.triage.pipeline import (
+    SKILL_NAME,
+    LookingUpSenders,
+    Progress,
+    ReadingFolder,
+    run_triage,
+)
 
 DEFAULT_CONFIG = Path("hugo.toml")
 CLI_SKILL = "cli"
@@ -446,11 +452,17 @@ def _mail_folders(args: argparse.Namespace, config: AppConfig, out: TextIO) -> i
         flags = " ".join(folder.flags)
         print(f"{folder.name:30} {flags}", file=out)
     print("", file=out)
-    print(f"inbox  {boxes.inbox.name}", file=out)
-    junk = boxes.junk.name if boxes.junk else "none found"
-    print(f"spam   {junk} (found by {boxes.junk_found_by})", file=out)
-    print(f"sent   {boxes.sent.name if boxes.sent else 'none found'}", file=out)
-    print(f"MOVE   {'offered' if can_move else 'not offered, so live runs cannot move'}", file=out)
+    print(f"inbox   {boxes.inbox.name}", file=out)
+    junk = f"{boxes.junk.name} (found by {boxes.junk_found_by})" if boxes.junk else "none found"
+    print(f"spam    {junk}", file=out)
+    print(f"sent    {boxes.sent.name if boxes.sent else 'none found'}", file=out)
+    archive = (
+        f"{boxes.archive.name} (found by {boxes.archive_found_by})"
+        if boxes.archive
+        else "none found"
+    )
+    print(f"archive {archive}", file=out)
+    print(f"MOVE    {'offered' if can_move else 'not offered, so live runs cannot move'}", file=out)
     return 0
 
 
@@ -479,6 +491,35 @@ def _mail_export(args: argparse.Namespace, config: AppConfig, out: TextIO) -> in
         print(f"the previous export is kept at {result.backup}", file=out)
     print(label_help(), file=out)
     return 0
+
+
+def _progress_line(event: Progress) -> str:
+    """One line for a triage progress event. Never a snippet: only who, what, and where."""
+    if isinstance(event, ReadingFolder):
+        kind = "spam folder" if event.in_spam else "inbox"
+        return f"reading {kind} {event.folder}: {_count(event.emails, 'email')}"
+    if isinstance(event, LookingUpSenders):
+        lookups = event.senders - event.cached
+        return (
+            f"sender history: {_count(event.senders, 'sender')}, {event.cached} from the cache, "
+            f"{lookups} to look up"
+        )
+    where = "spam " if event.in_spam else "inbox"
+    outcome = event.label or event.status
+    target = event.planned_folder or "stays"
+    if event.moved:
+        target = f"moved to {event.planned_folder}"
+    elif event.planned_folder:
+        target = f"would go to {event.planned_folder}"
+    subject = event.subject if len(event.subject) <= 50 else event.subject[:47] + "..."
+    return (
+        f"{where} {outcome:15} {event.decided_by:5} {event.seconds:5.1f}s  {target:32} "
+        f"{event.sender[:30]:30} {subject}"
+    )
+
+
+def _count(n: int, noun: str) -> str:
+    return f"{n} {noun}" if n == 1 else f"{n} {noun}s"
 
 
 def _triage(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
@@ -511,25 +552,12 @@ def _triage(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
                 spam_limit=spam_limit,
                 history_days=config.triage.history_days,
                 live=args.live,
+                progress=lambda event: print(_progress_line(event), file=out, flush=True),
             )
         finally:
             mail.close()
     finally:
         brain.close()
-    for email in report.emails:
-        where = "spam " if email.in_spam else "inbox"
-        outcome = email.label or email.status
-        target = email.planned_folder or "stays"
-        if email.planned_folder and not report.live:
-            target = f"would go to {email.planned_folder}"
-        elif email.moved:
-            target = f"moved to {email.planned_folder}"
-        subject = email.subject if len(email.subject) <= 50 else email.subject[:47] + "..."
-        print(
-            f"{where} {outcome:15} {email.decided_by:5} {email.seconds:5.1f}s  {target:32} "
-            f"{email.sender[:30]:30} {subject}",
-            file=out,
-        )
     print("", file=out)
     print(report.summary(), file=out)
     print(f"run {report.run_id}", file=out)

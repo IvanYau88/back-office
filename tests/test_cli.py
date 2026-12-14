@@ -235,6 +235,26 @@ def test_triage_runs_dry_and_reports_each_email(
     assert "Triage dry run" in (tmp_path / "data" / "MEMORY.md").read_text()
 
 
+def test_triage_prints_progress_in_order_while_it_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config, _ = mail_setup(tmp_path, monkeypatch, ["receipts_bills", "spam"])
+    code, out = hugo(config, "triage")
+    assert code == 0
+    lines = out.splitlines()
+    expected = [
+        "reading inbox INBOX: 1 email",
+        "reading spam folder Bulk: 1 email",
+        "sender history: 2 senders, 0 from the cache, 2 to look up",
+        "inbox receipts_bills  model",
+        "spam  spam            model",
+        "Triage dry run: 2 labelled, 1 would move, 0 need Zoe",
+    ]
+    positions = [next(i for i, line in enumerate(lines) if line.startswith(e)) for e in expected]
+    assert positions == sorted(positions)
+    assert "Amount due" not in out  # never a snippet
+
+
 def test_triage_live_is_refused_until_moves_are_allowed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -250,9 +270,10 @@ def test_mail_folders_shows_what_triage_reads(
     config, _ = mail_setup(tmp_path, monkeypatch, [])
     code, out = hugo(config, "mail", "folders")
     assert code == 0
-    assert "spam   Bulk (found by special-use flag)" in out
-    assert "sent   Sent" in out
-    assert "MOVE   offered" in out
+    assert "spam    Bulk (found by special-use flag)" in out
+    assert "sent    Sent" in out
+    assert "archive Archive (found by special-use flag)" in out
+    assert "MOVE    offered" in out
 
 
 def test_mail_export_writes_the_labelling_file_once(
