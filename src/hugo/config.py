@@ -1,0 +1,339 @@
+"""Load and validate the single config file, `hugo.toml`.
+
+It holds no secrets: those live in `.env`. Paths in it resolve against the file's own folder.
+"""
+
+import tomllib
+from dataclasses import dataclass
+from enum import StrEnum
+from pathlib import Path
+from typing import Any, cast
+from urllib.parse import urlsplit
+
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+# What each accepted host name connects to: a literal address, so no name lookup happens later.
+_LOOPBACK_LITERALS = {"127.0.0.1": "127.0.0.1", "localhost": "127.0.0.1", "::1": "::1"}
+
+
+class ConfigError(Exception):
+    """The config file is missing, malformed, or unsafe."""
+
+
+class Backend(StrEnum):
+    """Which local model server Hugo talks to. Both must run on this machine."""
+
+    OLLAMA = "ollama"
+    LLAMA_SERVER = "llama-server"  # llama.cpp's server, through its OpenAI-compatible API
+
+
+class ThinkingControl(StrEnum):
+    """How llama-server is told to think or not; it depends on the model's chat template."""
+
+    ENABLE_THINKING = "enable_thinking"  # a true/false template flag, as Qwen and Gemma use
+    REASONING_EFFORT = "reasoning_effort"  # an effort level, as Inkling 2 uses
+
+
+type Effort = str | float
+
+
+@dataclass(frozen=True)
+class ModelConfig:
+    """The model server and model. Whether to think is chosen per skill; how to say it to
+    llama-server is `thinking_control`, with the efforts to send for off and on."""
+
+    backend: Backend
+    name: str
+    base_url: str
+    num_ctx: int
+    temperature: float
+    connect_timeout_s: float
+    request_timeout_s: float
+    thinking_control: ThinkingControl = ThinkingControl.ENABLE_THINKING
+    reasoning_effort_off: Effort = "none"
+    reasoning_effort_on: Effort = "high"
+
+    def __post_init__(self) -> None:
+        # Checked on every ModelConfig, however it is made, because the model client sends
+        # whole prompts, mail included, to this URL.
+        check_loopback_url(self.base_url)
+
+
+@dataclass(frozen=True)
+class Limits:
+    """How often a failed check may be retried with its exact error before an item needs the
+    owner."""
+
+    max_retries: int
+
+
+@dataclass(frozen=True)
+class MailConfig:
+    """The mail server. The address and app password are secrets, so they live in `.env`."""
+
+    host: str
+    timeout_s: float
+
+
+@dataclass(frozen=True)
+class TriageConfig:
+    inbox_limit: int  # newest inbox messages read per run
+    spam_limit: int  # newest spam-folder messages read per run
+    history_days: int  # how long a sender's looked-up history is reused
+    allow_moves: bool  # a live run may move mail only when this is true
+
+
+@dataclass(frozen=True)
+class PathsConfig:
+    """`data_dir` is gitignored and holds everything personal. `skills_dir` is in the repo.
+
+    `env_file` holds secrets and must be readable by its owner only."""
+
+    data_dir: Path
+    skills_dir: Path
+    env_file: Path
+
+    @property
+    def state_db(self) -> Path:
+        return self.data_dir / "state.db"
+
+    @property
+    def memory_mirror(self) -> Path:
+        return self.data_dir / "MEMORY.md"
+
+    @property
+    def boundary_key(self) -> Path:
+        return self.data_dir / "prompt.key"
+
+    @property
+    def traces_dir(self) -> Path:
+        return self.data_dir / "traces"
+
+    @property
+    def eval_dir(self) -> Path:
+        return self.data_dir / "eval"
+
+
+@dataclass(frozen=True)
+class AppConfig:
+    model: ModelConfig
+    limits: Limits
+    paths: PathsConfig
+    mail: MailConfig
+    triage: TriageConfig
+
+
+_KNOWN_KEYS: dict[str, frozenset[str]] = {
+    "model": frozenset(
+        {
+            "backend",
+            "name",
+            "base_url",
+            "num_ctx",
+            "temperature",
+            "connect_timeout_s",
+            "request_timeout_s",
+            "thinking_control",
+            "reasoning_effort_off",
+            "reasoning_effort_on",
+        }
+    ),
+    "limits": frozenset({"max_retries"}),
+    "paths": frozenset({"data_dir", "skills_dir", "env_file"}),
+    "mail": frozenset({"host", "timeout_s"}),
+    "triage": frozenset({"inbox_limit", "spam_limit", "history_days", "allow_moves"}),
+}
+
+
+def load_config(path: Path) -> AppConfig:
+    try:
+        raw = tomllib.loads(path.read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise ConfigError(f"cannot read config {path}: {exc}") from exc
+    except tomllib.TOMLDecodeError as exc:
+        raise ConfigError(f"invalid TOML in {path}: {exc}") from exc
+    return parse_config(raw, base_dir=path.resolve().parent)
+
+
+def parse_config(raw: dict[str, Any], *, base_dir: Path) -> AppConfig:
+    unknown = set(raw) - set(_KNOWN_KEYS)
+    if unknown:
+        raise ConfigError(f"unknown top-level keys: {sorted(unknown)}")
+    model = _section(raw, "model")
+    limits = _section(raw, "limits")
+    paths = _section(raw, "paths")
+    mail = _section(raw, "mail")
+    triage = _section(raw, "triage")
+    return AppConfig(
+        model=ModelConfig(
+            backend=_backend(model),
+            name=_str(model, "name", "model"),
+            base_url=check_loopback_url(_str(model, "base_url", "model")),
+            num_ctx=_pos_int(model, "num_ctx", "model"),
+            temperature=_float(model, "temperature", "model", minimum=0.0),
+            connect_timeout_s=_float(model, "connect_timeout_s", "model", positive=True),
+            request_timeout_s=_float(model, "request_timeout_s", "model", positive=True),
+            **_thinking(model),
+        ),
+        limits=Limits(max_retries=_pos_int(limits, "max_retries", "limits", allow_zero=True)),
+        paths=PathsConfig(
+            data_dir=_path(paths, "data_dir", "paths", base_dir),
+            skills_dir=_path(paths, "skills_dir", "paths", base_dir),
+            env_file=_path(paths, "env_file", "paths", base_dir),
+        ),
+        mail=MailConfig(
+            host=_str(mail, "host", "mail"),
+            timeout_s=_float(mail, "timeout_s", "mail", positive=True),
+        ),
+        triage=TriageConfig(
+            inbox_limit=_pos_int(triage, "inbox_limit", "triage"),
+            spam_limit=_pos_int(triage, "spam_limit", "triage", allow_zero=True),
+            history_days=_pos_int(triage, "history_days", "triage"),
+            allow_moves=_bool(triage, "allow_moves", "triage"),
+        ),
+    )
+
+
+def _thinking(section: dict[str, Any]) -> dict[str, Any]:
+    """The optional thinking keys of [model]. Missing keys keep their defaults."""
+    found: dict[str, Any] = {}
+    if "thinking_control" in section:
+        value = section["thinking_control"]
+        try:
+            found["thinking_control"] = ThinkingControl(value)
+        except ValueError:
+            choices = ", ".join(control.value for control in ThinkingControl)
+            raise ConfigError(f"[model] thinking_control must be one of {choices}") from None
+        if (
+            found["thinking_control"] is ThinkingControl.REASONING_EFFORT
+            and section.get("backend") != Backend.LLAMA_SERVER
+        ):
+            raise ConfigError("[model] thinking_control = reasoning_effort is for llama-server")
+    for key in ("reasoning_effort_off", "reasoning_effort_on"):
+        if key in section:
+            found[key] = _effort(section[key], key)
+    return found
+
+
+def _effort(value: object, key: str) -> Effort:
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    if isinstance(value, int | float) and not isinstance(value, bool) and 0.0 <= value <= 0.99:
+        return float(value)
+    raise ConfigError(f"[model] {key} must be a level name or a number from 0.0 to 0.99")
+
+
+def _backend(section: dict[str, Any]) -> Backend:
+    value = _str(section, "backend", "model")
+    try:
+        return Backend(value)
+    except ValueError:
+        choices = ", ".join(backend.value for backend in Backend)
+        raise ConfigError(f"[model] backend must be one of {choices}, got {value!r}") from None
+
+
+def _section(raw: dict[str, Any], key: str) -> dict[str, Any]:
+    value = raw.get(key)
+    if not isinstance(value, dict):
+        raise ConfigError(f"missing section [{key}]")
+    unknown = set(value) - _KNOWN_KEYS[key]
+    if unknown:
+        raise ConfigError(f"unknown keys in [{key}]: {sorted(unknown)}")
+    return value
+
+
+def _get(section: dict[str, Any], key: str, where: str) -> Any:
+    if key not in section:
+        raise ConfigError(f"missing [{where}] {key}")
+    return section[key]
+
+
+def _str(section: dict[str, Any], key: str, where: str) -> str:
+    value = _get(section, key, where)
+    if not isinstance(value, str) or not value.strip():
+        raise ConfigError(f"[{where}] {key} must be a non-empty string")
+    return value
+
+
+def _bool(section: dict[str, Any], key: str, where: str) -> bool:
+    value = _get(section, key, where)
+    if not isinstance(value, bool):
+        raise ConfigError(f"[{where}] {key} must be true or false")
+    return value
+
+
+def _pos_int(section: dict[str, Any], key: str, where: str, *, allow_zero: bool = False) -> int:
+    value = _get(section, key, where)
+    floor = 0 if allow_zero else 1
+    if isinstance(value, bool) or not isinstance(value, int) or value < floor:
+        raise ConfigError(f"[{where}] {key} must be an integer >= {floor}")
+    return value
+
+
+def _float(
+    section: dict[str, Any],
+    key: str,
+    where: str,
+    *,
+    minimum: float = 0.0,
+    positive: bool = False,
+) -> float:
+    value = _get(section, key, where)
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise ConfigError(f"[{where}] {key} must be a number")
+    number = float(value)
+    if (positive and number <= 0) or number < minimum:
+        raise ConfigError(f"[{where}] {key} is out of range")
+    return number
+
+
+def _path(section: dict[str, Any], key: str, where: str, base_dir: Path) -> Path:
+    path = Path(_str(section, key, where)).expanduser()
+    return path if path.is_absolute() else (base_dir / path).resolve()
+
+
+@dataclass(frozen=True)
+class LoopbackAddress:
+    """Where a request to the model connects: a literal loopback address and a port.
+
+    It is the value `loopback_address` checked, and the code that connects uses exactly its
+    `host` and `port`, so what was checked is what is connected to. Both are plain `str` and
+    `int`, never a subclass that could answer differently the next time it is read.
+    """
+
+    host: str
+    port: int
+
+    def __post_init__(self) -> None:
+        if type(self.host) is not str or self.host not in _LOOPBACK_LITERALS.values():
+            raise ConfigError("a model address must be a literal loopback address")
+        if type(self.port) is not int or not 0 < self.port < 65_536:
+            raise ConfigError("a model address must have a port from 1 to 65535")
+
+
+def loopback_address(url: object) -> LoopbackAddress:
+    """The one address `url` may connect to, or `ConfigError` if it is not an http loopback URL.
+
+    Nothing leaves this machine, so the model endpoint must be a loopback address. `url` must
+    be exactly a `str`: a subclass could say one thing to this check and another to the code
+    that connects. It is parsed once, here, and `localhost` becomes `127.0.0.1`.
+    """
+    if type(url) is not str:
+        raise ConfigError(f"[model] base_url must be an http loopback URL, got {url!r}")
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+        host = _LOOPBACK_LITERALS.get(parts.hostname or "") if parts.scheme == "http" else None
+    except ValueError:
+        host = port = None
+    if host is None:
+        raise ConfigError(
+            f"[model] base_url must be an http loopback URL (127.0.0.1, localhost or ::1) "
+            f"with a valid port, got {url!r}"
+        )
+    return LoopbackAddress(host, 80 if port is None else int(port))
+
+
+def check_loopback_url(url: object) -> str:
+    """`url` without a trailing slash, if it is an http loopback URL (`loopback_address`)."""
+    loopback_address(url)
+    return cast(str, url).rstrip("/")

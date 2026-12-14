@@ -1,0 +1,34 @@
+# The one config file. It holds no secrets: those live in .env.
+# Relative paths resolve against this file's directory.
+
+[model]
+# ollama, or llama-server (llama.cpp's OpenAI-compatible server). Either must run on this machine,
+# and Hugo checks before each run that the model is a local file, never a cloud model.
+backend = "ollama"
+name = "gemma4:12b-it-q4_K_M"
+# Must be an http loopback URL, so no model call can leave this machine. `localhost` connects to
+# 127.0.0.1 only, never ::1, so for an Ollama that listens only on IPv6 write "http://[::1]:11434".
+base_url = "http://127.0.0.1:11434"
+num_ctx = 8192  # with llama-server, the server's own context (-c) must be at least this
+temperature = 0.0
+connect_timeout_s = 5.0
+request_timeout_s = 300.0
+
+[limits]
+# A failed check is retried with its exact error at most this often, then the item needs the owner.
+max_retries = 2
+
+[paths]
+data_dir = "data"      # gitignored: state.db, MEMORY.md, traces, eval labels
+skills_dir = "skills"  # in the repo: one markdown file per job
+env_file = ".env"      # gitignored secrets, owner-only: YAHOO_ADDRESS and YAHOO_APP_PASSWORD
+
+[mail]
+host = "imap.mail.yahoo.com"  # must also be on the allow-list in src/hugo/mail/policy.py
+timeout_s = 30.0
+
+[triage]
+inbox_limit = 50     # newest inbox messages read per run
+spam_limit = 20      # newest spam-folder messages read per run
+history_days = 7     # reuse a sender's looked-up history for this long
+allow_moves = false  # nothing is moved until this is true and the run is started with --live

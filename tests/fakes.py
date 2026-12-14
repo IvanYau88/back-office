@@ -1,207 +1,195 @@
-"""Test doubles: a scripted model adapter and helpers to build config and replies."""
+"""Test doubles: config, and fake model servers below our HTTP code, at `http.client`.
+
+`conftest.py` routes `http.client.HTTPConnection` to a fake registered on a loopback port, so
+every line of `hugo.model` runs in tests and nothing above the socket is replaced.
+"""
 
 import http.client
 import io
 import json
-from collections.abc import Callable, Sequence
-from dataclasses import replace
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from back_office.adapter import (
-    AdapterError,
-    ChatResult,
-    LoadedModel,
-    Message,
-    ModelInfo,
-    ToolCall,
-    ToolSpec,
-)
-from back_office.config import (
+from hugo.config import (
     AppConfig,
-    GmailAppMode,
-    GmailConfig,
+    Backend,
     Limits,
+    MailConfig,
     ModelConfig,
     PathsConfig,
-    ReadTextFileConfig,
+    TriageConfig,
 )
+from hugo.secret import Secret
 
-DEFAULT_LIMITS = Limits(
-    max_steps=8,
-    token_budget=10_000,
-    max_retries=2,
-    max_repeated_calls=1,
-)
+type Handler = Callable[[str, str, dict[str, Any] | None], dict[str, Any]]
+"""Answers (method, path, JSON body or None) with a decoded JSON reply."""
 
-
-def make_config(
-    tmp_path: Path, *, limits: Limits = DEFAULT_LIMITS, root: Path | None = None
-) -> AppConfig:
-    docs = root or tmp_path / "docs"
-    docs.mkdir(exist_ok=True)
-    return AppConfig(
-        model=ModelConfig(
-            name="fake-model",
-            base_url="http://127.0.0.1:11434",
-            num_ctx=4096,
-            temperature=0.0,
-            think=False,
-            connect_timeout_s=1.0,
-            request_timeout_s=1.0,
-        ),
-        limits=limits,
-        paths=PathsConfig(state_dir=tmp_path / "state", log_path=tmp_path / "logs" / "steps.jsonl"),
-        read_text_file=ReadTextFileConfig(root=docs, max_file_bytes=10_000, max_return_bytes=2_000),
-        gmail=make_gmail_config(tmp_path),
-    )
-
-
-def make_gmail_config(tmp_path: Path, *, mode: GmailAppMode = GmailAppMode.TESTING) -> GmailConfig:
-    return GmailConfig(secrets_dir=tmp_path / "secrets", app_mode=mode)
-
-
-def reply(
-    content: str = "",
-    calls: Sequence[tuple[str, Any]] = (),
-    *,
-    tokens: int = 10,
-) -> ChatResult:
-    return ChatResult(
-        content=content,
-        tool_calls=tuple(ToolCall(name, args) for name, args in calls),
-        thinking="",
-        prompt_tokens=tokens,
-        completion_tokens=0,
-        duration_ms=1.0,
-        model="fake-model",
-    )
-
-
-def final_answer(summary: str, source: str, quote: str, details: str = "Details.") -> ChatResult:
-    body = {
-        "summary": summary,
-        "details": details,
-        "evidence": [{"source": source, "quote": quote}],
-    }
-    return reply(json.dumps(body))
-
-
-class ScriptedAdapter:
-    """Replays a fixed list of replies and records every request it receives."""
-
-    model = "fake-model"
-
-    def __init__(self, replies: Sequence[ChatResult | Exception]) -> None:
-        self._replies = list(replies)
-        self.requests: list[tuple[list[Message], tuple[str, ...]]] = []
-
-    def chat(self, messages: Sequence[Message], tools: Sequence[ToolSpec]) -> ChatResult:
-        self.requests.append(([dict(m) for m in messages], tuple(t.name for t in tools)))
-        if not self._replies:
-            raise AssertionError("the model was called more often than the test scripted")
-        item = self._replies.pop(0)
-        if isinstance(item, Exception):
-            raise item
-        return item
-
-
-class FakeHost:
-    """An eval host: answers chat with `respond` and fakes Ollama's model management."""
-
-    def __init__(
-        self,
-        name: str,
-        respond: Callable[[list[Message], tuple[str, ...]], ChatResult | Exception],
-        *,
-        capabilities: tuple[str, ...] = ("completion", "tools", "thinking"),
-        loaded: Sequence[LoadedModel] = (),
-        reachable: bool = True,
-    ) -> None:
-        self.model = name
-        self._respond = respond
-        self.capabilities = capabilities
-        self.resident: list[LoadedModel] = list(loaded)
-        self.reachable = reachable
-        self.unloaded: list[str] = []
-        self.chats = 0
-
-    def chat(self, messages: Sequence[Message], tools: Sequence[ToolSpec]) -> ChatResult:
-        self.chats += 1
-        item = self._respond([dict(m) for m in messages], tuple(t.name for t in tools))
-        if isinstance(item, Exception):
-            raise item
-        if not any(m.name == self.model for m in self.resident):
-            self.resident.append(LoadedModel(self.model, 1_000, 1_000))
-        return item
-
-    def server_version(self) -> str:
-        if not self.reachable:
-            raise AdapterError("cannot reach Ollama")
-        return "0.0.test"
-
-    def describe(self) -> ModelInfo:
-        return ModelInfo(
-            name=self.model,
-            family="fake",
-            parameter_size="1B",
-            quantization="Q4_K_M",
-            license="Apache License Version 2.0",
-            capabilities=self.capabilities,
-            disk_bytes=900,
-        )
-
-    def loaded(self) -> tuple[LoadedModel, ...]:
-        return tuple(self.resident)
-
-    def unload(self, name: str | None = None) -> None:
-        target = name or self.model
-        self.unloaded.append(target)
-        self.resident = [m for m in self.resident if m.name != target]
-
-
-# ---- a fake Ollama below the adapter, at http.client --------------------------------------------
-
-type OllamaHandler = Callable[[str, str, dict[str, Any] | None], dict[str, Any]]
-"""Answers (method, path, JSON body or None) the way Ollama would, with a decoded JSON reply."""
-
-FAKE_OLLAMA_PORTS: dict[int, OllamaHandler] = {}
-"""Loopback ports a fake Ollama answers on in this test. `conftest.py` routes
-`http.client.HTTPConnection` to `127.0.0.1:<port>` here and clears this after each test."""
+FAKE_PORTS: dict[int, Handler] = {}
+"""Loopback ports a fake answers on in this test. Cleared after each test by `conftest.py`."""
 
 _ports = iter(range(40_000, 60_000))
 _REAL_HTTP_CONNECTION = http.client.HTTPConnection
 
+MODEL_BYTES = 8_000_000_000
 
-def fake_ollama_port(handler: OllamaHandler) -> int:
-    """A loopback port no other fake uses, answered by `handler` for the rest of this test."""
+
+def fake_port(handler: Handler) -> int:
     port = next(_ports)
-    FAKE_OLLAMA_PORTS[port] = handler
+    FAKE_PORTS[port] = handler
     return port
 
 
-MODEL = ModelConfig(
-    name="fake-summarizer",
-    base_url="http://127.0.0.1:11434",
-    num_ctx=4096,
-    temperature=0.0,
-    think=False,
-    connect_timeout_s=1.0,
-    request_timeout_s=1.0,
-)
+def model_config(
+    handler: Handler,
+    *,
+    backend: Backend = Backend.OLLAMA,
+    name: str = "gemma4:12b-it-q4_K_M",
+    num_ctx: int = 4096,
+) -> ModelConfig:
+    return ModelConfig(
+        backend=backend,
+        name=name,
+        base_url=f"http://127.0.0.1:{fake_port(handler)}",
+        num_ctx=num_ctx,
+        temperature=0.0,
+        connect_timeout_s=1.0,
+        request_timeout_s=1.0,
+    )
 
 
-def fake_ollama_config(handler: OllamaHandler, name: str = MODEL.name) -> ModelConfig:
-    """A model config named `name` whose loopback `base_url` is answered by `handler`."""
-    return replace(MODEL, name=name, base_url=f"http://127.0.0.1:{fake_ollama_port(handler)}")
+def make_config(tmp_path: Path, *, max_retries: int = 2) -> AppConfig:
+    return AppConfig(
+        model=ModelConfig(
+            backend=Backend.OLLAMA,
+            name="fake-model",
+            base_url="http://127.0.0.1:11434",
+            num_ctx=4096,
+            temperature=0.0,
+            connect_timeout_s=1.0,
+            request_timeout_s=1.0,
+        ),
+        limits=Limits(max_retries=max_retries),
+        paths=PathsConfig(
+            data_dir=tmp_path / "data",
+            skills_dir=tmp_path / "skills",
+            env_file=tmp_path / ".env",
+        ),
+        mail=MailConfig(host="imap.mail.yahoo.com", timeout_s=5.0),
+        triage=TriageConfig(inbox_limit=10, spam_limit=5, history_days=7, allow_moves=False),
+    )
 
 
-def chat_reply(content: str) -> dict[str, Any]:
-    """An Ollama /api/chat answer whose message is `content`."""
-    return {"message": {"role": "assistant", "content": content}, "done": True}
+@dataclass
+class FakeOllama:
+    """An Ollama that serves `name`, answering chat with the scripted contents in order.
+
+    A scripted item that is a dict is sent as the whole reply, such as `{"error": "..."}`.
+    """
+
+    name: str = "gemma4:12b-it-q4_K_M"
+    size: int = MODEL_BYTES
+    capabilities: tuple[str, ...] = ("completion", "thinking")
+    show_extra: dict[str, Any] = field(default_factory=dict)
+    answers: list[str | dict[str, Any]] = field(default_factory=list)
+    requests: list[tuple[str, str, dict[str, Any] | None]] = field(default_factory=list)
+
+    def __call__(self, method: str, path: str, body: dict[str, Any] | None) -> dict[str, Any]:
+        self.requests.append((method, path, body))
+        if path == "/api/show":
+            if body is None or body.get("model") != self.name:
+                return {"error": f"model '{body and body.get('model')}' not found"}
+            return {
+                "details": {
+                    "family": "gemma4",
+                    "parameter_size": "11.9B",
+                    "quantization_level": "Q4_K_M",
+                },
+                "capabilities": list(self.capabilities),
+                **self.show_extra,
+            }
+        if path == "/api/tags":
+            return {"models": [{"name": self.name, "model": self.name, "size": self.size}]}
+        if path == "/api/chat":
+            if not self.answers:
+                raise AssertionError("the model was asked more often than the test scripted")
+            item = self.answers.pop(0)
+            if isinstance(item, dict):
+                return item
+            return {
+                "message": {"role": "assistant", "content": item, "thinking": ""},
+                "done": True,
+                "prompt_eval_count": 600,
+                "prompt_eval_duration": 400_000_000,
+                "eval_count": 12,
+                "eval_duration": 200_000_000,
+                "load_duration": 5_000_000,
+            }
+        return {"error": f"unexpected path {path}"}
+
+    @property
+    def chats(self) -> list[dict[str, Any]]:
+        return [body for _, path, body in self.requests if path == "/api/chat" and body]
 
 
-class _FakeOllamaResponse:
+@dataclass
+class FakeLlamaServer:
+    """A llama-server serving the file at `model_path`, answering chat in order."""
+
+    model_path: str
+    n_ctx: int = 8192
+    alias: str | None = None
+    thinking: str = ""  # reasoning_content sent with every answer
+    answers: list[str | dict[str, Any]] = field(default_factory=list)
+    requests: list[tuple[str, str, dict[str, Any] | None]] = field(default_factory=list)
+
+    def __call__(self, method: str, path: str, body: dict[str, Any] | None) -> dict[str, Any]:
+        self.requests.append((method, path, body))
+        if path == "/props":
+            return {
+                "model_path": self.model_path,
+                "default_generation_settings": {"n_ctx": self.n_ctx},
+            }
+        if path == "/v1/models":
+            name = self.alias or Path(self.model_path.replace("\\", "/")).name
+            return {"object": "list", "data": [{"id": name, "object": "model"}]}
+        if path == "/tokenize":
+            content = str((body or {}).get("content") or "")
+            return {"tokens": list(range(len(content.split())))}
+        if path == "/v1/chat/completions":
+            if not self.answers:
+                raise AssertionError("the model was asked more often than the test scripted")
+            item = self.answers.pop(0)
+            if isinstance(item, dict):
+                return item
+            return {
+                "choices": [
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "content": item,
+                            "reasoning_content": self.thinking,
+                        },
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {"prompt_tokens": 600, "completion_tokens": 12},
+                "timings": {
+                    "prompt_n": 600,
+                    "prompt_ms": 300.0,
+                    "predicted_n": 12,
+                    "predicted_ms": 150.0,
+                },
+            }
+        return {"error": {"message": f"unexpected path {path}", "type": "not_found"}}
+
+    @property
+    def chats(self) -> list[dict[str, Any]]:
+        return [b for _, path, b in self.requests if path == "/v1/chat/completions" and b]
+
+
+class _FakeResponse:
     def __init__(self, status: int, body: bytes) -> None:
         self.status = status
         self._body = io.BytesIO(body)
@@ -210,14 +198,14 @@ class _FakeOllamaResponse:
         return self._body.read(amount)
 
 
-class _FakeOllamaConnection:
-    """Just the part of `HTTPConnection` that `adapter.py` `_send` uses. Opens no socket."""
+class _FakeConnection:
+    """Just the part of `HTTPConnection` that `hugo.model.http` uses. Opens no socket."""
 
     sock = None
 
-    def __init__(self, handler: OllamaHandler) -> None:
+    def __init__(self, handler: Handler) -> None:
         self._handler = handler
-        self._response: _FakeOllamaResponse | None = None
+        self._response: _FakeResponse | None = None
 
     def connect(self) -> None:
         pass
@@ -227,9 +215,10 @@ class _FakeOllamaConnection:
     ) -> None:
         decoded = None if body is None else json.loads(body)
         answer = self._handler(method, path, decoded)
-        self._response = _FakeOllamaResponse(200, json.dumps(answer).encode("utf-8"))
+        status = 500 if "error" in answer else 200
+        self._response = _FakeResponse(status, json.dumps(answer).encode("utf-8"))
 
-    def getresponse(self) -> _FakeOllamaResponse:
+    def getresponse(self) -> _FakeResponse:
         assert self._response is not None
         return self._response
 
@@ -238,10 +227,13 @@ class _FakeOllamaConnection:
 
 
 def http_connection(host: str, port: int | None = None, **kwargs: Any) -> Any:
-    """Stands in for `http.client.HTTPConnection`: a registered loopback port gets its fake
-    Ollama, and anything else gets the real class, so integration and browser tests still
-    reach real servers."""
-    handler = FAKE_OLLAMA_PORTS.get(port or 80)
+    """Stands in for `http.client.HTTPConnection`: a registered loopback port gets its fake,
+    and anything else gets the real class, so integration tests still reach a real server."""
+    handler = FAKE_PORTS.get(port or 80)
     if host == "127.0.0.1" and handler is not None:
-        return _FakeOllamaConnection(handler)
+        return _FakeConnection(handler)
     return _REAL_HTTP_CONNECTION(host, port, **kwargs)
+
+
+# A fixed boundary key for tests, so their prompts are repeatable. Never a real install's key.
+TEST_KEY = Secret("5e" * 32)

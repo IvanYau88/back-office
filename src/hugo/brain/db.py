@@ -1,0 +1,398 @@
+"""The brain's SQLite file, `data/state.db`: its schema and how it is opened.
+
+The schema enforces the rules that must not depend on the code that calls it:
+
+- `raw_log` is append-only. Triggers refuse every UPDATE and DELETE on it.
+- A lesson can only be promoted by the owner. Checks use `IS`, because SQL lets a CHECK pass on
+  NULL.
+- Every JSON column holds valid JSON, and every table is STRICT, so a wrong type is refused.
+
+Migrations are numbered and run in order inside one transaction each, and
+`PRAGMA user_version` records the last one applied. An applied migration is never edited:
+a change is a new one. Foreign keys are off while migrations run, as SQLite's table rebuild
+procedure needs, and each migration must leave `PRAGMA foreign_key_check` clean to commit.
+"""
+
+import sqlite3
+from pathlib import Path
+
+from hugo.legacy import KEYS, OLD_NEEDS_OWNER, OLD_OWNER
+
+_NOW = "strftime('%Y-%m-%dT%H:%M:%SZ', 'now')"
+
+
+def _keep_sequence(table: str) -> str:
+    """Carry `table`'s AUTOINCREMENT counter to `new_<table>`, so no id is ever reused."""
+    return f"""
+    DELETE FROM sqlite_sequence WHERE name = 'new_{table}';
+    INSERT INTO sqlite_sequence (name, seq)
+        SELECT 'new_{table}', seq FROM sqlite_sequence WHERE name = '{table}';
+    """
+
+
+def _rename_log_key(old: str, new: str) -> str:
+    """Rename one top-level key in `new_raw_log.data`, keeping its value and JSON type."""
+    return f"""
+    UPDATE new_raw_log SET data = json_remove(json_set(data, '$.{new}', json(data -> '$.{old}')),
+        '$.{old}')
+        WHERE json_type(data, '$.{old}') IS NOT NULL;
+    """
+
+
+# 4: the owner is a role, not a name. raw_log, facts, lessons, and messages are rebuilt with
+# CHECKs for the new values and every row is copied with its id, mapped by `hugo.legacy`.
+# raw_log's append-only triggers are recreated in the same transaction, and one memory_change
+# entry, in a run of its own, records the migration when there was anything to migrate.
+_ROLE_MIGRATION = (
+    f"""
+    CREATE TABLE new_raw_log (
+        id       INTEGER PRIMARY KEY AUTOINCREMENT,
+        at       TEXT NOT NULL,
+        run_id   TEXT NOT NULL REFERENCES runs (id),
+        kind     TEXT NOT NULL CHECK (kind IN (
+                     'run_started', 'run_finished', 'decision', 'action', 'outcome',
+                     'check_failed', 'needs_owner', 'correction', 'memory_change',
+                     'lesson_fired')),
+        actor    TEXT NOT NULL CHECK (actor IN ('hugo', 'code', 'owner')),
+        skill    TEXT,
+        item_ref TEXT,
+        data     TEXT NOT NULL DEFAULT '{{}}' CHECK (json_valid(data))
+    ) STRICT;
+    INSERT INTO new_raw_log (id, at, run_id, kind, actor, skill, item_ref, data)
+        SELECT id, at, run_id,
+               CASE kind WHEN '{OLD_NEEDS_OWNER}' THEN 'needs_owner' ELSE kind END,
+               CASE actor WHEN '{OLD_OWNER}' THEN 'owner' ELSE actor END,
+               skill, item_ref, data
+        FROM raw_log ORDER BY id;
+    UPDATE new_raw_log SET data = json_set(data, '$.status', 'needs_owner')
+        WHERE json_extract(data, '$.status') IS '{OLD_NEEDS_OWNER}';
+    """
+    + "".join(_rename_log_key(old, new) for old, new in KEYS.items())
+    + _keep_sequence("raw_log")
+    + f"""
+    DROP TABLE raw_log;
+    ALTER TABLE new_raw_log RENAME TO raw_log;
+    CREATE INDEX raw_log_run ON raw_log (run_id);
+    CREATE INDEX raw_log_item ON raw_log (item_ref);
+    CREATE TRIGGER raw_log_no_update BEFORE UPDATE ON raw_log
+    BEGIN SELECT RAISE(ABORT, 'raw_log is append-only'); END;
+    CREATE TRIGGER raw_log_no_delete BEFORE DELETE ON raw_log
+    BEGIN SELECT RAISE(ABORT, 'raw_log is append-only'); END;
+
+    CREATE TABLE new_facts (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        statement   TEXT NOT NULL CHECK (length(statement) BETWEEN 1 AND 500),
+        scope       TEXT NOT NULL,
+        source      TEXT NOT NULL CHECK (source IN ('owner', 'hugo')),
+        status      TEXT NOT NULL CHECK (status IN ('proposed', 'approved', 'retired')),
+        created_at  TEXT NOT NULL,
+        approved_at TEXT,
+        retired_at  TEXT,
+        run_id      TEXT NOT NULL REFERENCES runs (id),
+        CHECK (status != 'approved' OR approved_at IS NOT NULL),
+        CHECK (status != 'retired' OR retired_at IS NOT NULL)
+    ) STRICT;
+    INSERT INTO new_facts (id, statement, scope, source, status, created_at, approved_at,
+                           retired_at, run_id)
+        SELECT id, statement, scope,
+               CASE source WHEN '{OLD_OWNER}' THEN 'owner' ELSE source END,
+               status, created_at, approved_at, retired_at, run_id
+        FROM facts ORDER BY id;
+    """
+    + _keep_sequence("facts")
+    + f"""
+    DROP TABLE facts;
+    ALTER TABLE new_facts RENAME TO facts;
+    CREATE INDEX facts_scope ON facts (scope, status);
+
+    CREATE TABLE new_lessons (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        statement     TEXT NOT NULL CHECK (length(statement) BETWEEN 1 AND 500),
+        scope         TEXT NOT NULL,
+        kind          TEXT NOT NULL CHECK (kind IN ('rule', 'guidance')),
+        rule          TEXT CHECK (rule IS NULL OR json_valid(rule)),
+        status        TEXT NOT NULL CHECK (status IN ('candidate', 'promoted', 'retired')),
+        produced_by   TEXT NOT NULL,
+        created_at    TEXT NOT NULL,
+        promoted_at   TEXT,
+        promoted_by   TEXT,
+        retired_at    TEXT,
+        fired_count   INTEGER NOT NULL DEFAULT 0 CHECK (fired_count >= 0),
+        last_fired_at TEXT,
+        CHECK ((kind = 'rule') = (rule IS NOT NULL)),
+        CHECK (status != 'promoted' OR (promoted_by IS 'owner' AND promoted_at IS NOT NULL)),
+        CHECK (status != 'retired' OR retired_at IS NOT NULL)
+    ) STRICT;
+    INSERT INTO new_lessons (id, statement, scope, kind, rule, status, produced_by, created_at,
+                             promoted_at, promoted_by, retired_at, fired_count, last_fired_at)
+        SELECT id, statement, scope, kind, rule, status,
+               CASE produced_by WHEN '{OLD_OWNER}' THEN 'owner' ELSE produced_by END,
+               created_at, promoted_at,
+               CASE promoted_by WHEN '{OLD_OWNER}' THEN 'owner' ELSE promoted_by END,
+               retired_at, fired_count, last_fired_at
+        FROM lessons ORDER BY id;
+    """
+    + _keep_sequence("lessons")
+    + f"""
+    DROP TABLE lessons;
+    ALTER TABLE new_lessons RENAME TO lessons;
+    CREATE INDEX lessons_scope ON lessons (scope, status);
+
+    CREATE TABLE new_messages (
+        id             INTEGER PRIMARY KEY AUTOINCREMENT,
+        account        TEXT NOT NULL,
+        folder         TEXT NOT NULL,
+        uidvalidity    INTEGER NOT NULL,
+        uid            INTEGER NOT NULL,
+        message_id     TEXT NOT NULL DEFAULT '',
+        in_reply_to    TEXT NOT NULL DEFAULT '',
+        sender         TEXT NOT NULL DEFAULT '',
+        sent_at        TEXT NOT NULL DEFAULT '',
+        label          TEXT,
+        status         TEXT NOT NULL CHECK (status IN ('labelled', 'needs_owner', 'model_error')),
+        decided_by     TEXT NOT NULL CHECK (decided_by IN ('model', 'code', 'none')),
+        planned_folder TEXT,
+        moved_to       TEXT,
+        run_id         TEXT NOT NULL REFERENCES runs (id),
+        updated_at     TEXT NOT NULL,
+        UNIQUE (account, folder, uidvalidity, uid)
+    ) STRICT;
+    INSERT INTO new_messages (id, account, folder, uidvalidity, uid, message_id, in_reply_to,
+                              sender, sent_at, label, status, decided_by, planned_folder,
+                              moved_to, run_id, updated_at)
+        SELECT id, account, folder, uidvalidity, uid, message_id, in_reply_to, sender, sent_at,
+               label, CASE status WHEN '{OLD_NEEDS_OWNER}' THEN 'needs_owner' ELSE status END,
+               decided_by, planned_folder, moved_to, run_id, updated_at
+        FROM messages ORDER BY id;
+    """
+    + _keep_sequence("messages")
+    + f"""
+    DROP TABLE messages;
+    ALTER TABLE new_messages RENAME TO messages;
+    CREATE INDEX messages_message_id ON messages (message_id);
+    CREATE INDEX messages_sender ON messages (sender);
+
+    ALTER TABLE senders RENAME COLUMN {OLD_OWNER}_wrote_to TO owner_wrote_to;
+
+    INSERT INTO runs (id, skill, dry_run, started_at, finished_at, status)
+        SELECT 'run-migration-4', 'migration', 0, {_NOW}, {_NOW}, 'done'
+        WHERE EXISTS (SELECT 1 FROM runs);
+    INSERT INTO raw_log (at, run_id, kind, actor, skill, item_ref, data)
+        SELECT {_NOW}, id, 'memory_change', 'code', 'migration', 'schema:4',
+               json_object('change', 'roles_renamed', 'schema_version', 4,
+                           'raw_log', (SELECT count(*) FROM raw_log),
+                           'facts', (SELECT count(*) FROM facts),
+                           'lessons', (SELECT count(*) FROM lessons),
+                           'messages', (SELECT count(*) FROM messages))
+        FROM runs WHERE id = 'run-migration-4';
+    """
+)
+
+_MIGRATIONS: tuple[str, ...] = (
+    # 1: the first schema.
+    """
+    CREATE TABLE runs (
+        id          TEXT PRIMARY KEY,
+        skill       TEXT NOT NULL,
+        dry_run     INTEGER NOT NULL CHECK (dry_run IN (0, 1)),
+        started_at  TEXT NOT NULL,
+        finished_at TEXT,
+        status      TEXT NOT NULL CHECK (status IN ('running', 'done', 'failed'))
+    ) STRICT;
+
+    CREATE TABLE raw_log (
+        id       INTEGER PRIMARY KEY AUTOINCREMENT,
+        at       TEXT NOT NULL,
+        run_id   TEXT NOT NULL REFERENCES runs (id),
+        kind     TEXT NOT NULL CHECK (kind IN (
+                     'run_started', 'run_finished', 'decision', 'action', 'outcome',
+                     'check_failed', 'needs_zoe', 'correction', 'memory_change',
+                     'lesson_fired')),
+        actor    TEXT NOT NULL CHECK (actor IN ('hugo', 'code', 'zoe')),
+        skill    TEXT,
+        item_ref TEXT,
+        data     TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(data))
+    ) STRICT;
+    CREATE INDEX raw_log_run ON raw_log (run_id);
+    CREATE INDEX raw_log_item ON raw_log (item_ref);
+
+    CREATE TRIGGER raw_log_no_update BEFORE UPDATE ON raw_log
+    BEGIN SELECT RAISE(ABORT, 'raw_log is append-only'); END;
+    CREATE TRIGGER raw_log_no_delete BEFORE DELETE ON raw_log
+    BEGIN SELECT RAISE(ABORT, 'raw_log is append-only'); END;
+
+    CREATE TABLE episodes (
+        id      INTEGER PRIMARY KEY AUTOINCREMENT,
+        at      TEXT NOT NULL,
+        kind    TEXT NOT NULL,
+        summary TEXT NOT NULL CHECK (length(summary) BETWEEN 1 AND 300),
+        scopes  TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(scopes)),
+        run_id  TEXT NOT NULL REFERENCES runs (id),
+        log_id  INTEGER REFERENCES raw_log (id)
+    ) STRICT;
+    CREATE INDEX episodes_at ON episodes (at);
+
+    CREATE TABLE facts (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        statement   TEXT NOT NULL CHECK (length(statement) BETWEEN 1 AND 500),
+        scope       TEXT NOT NULL,
+        source      TEXT NOT NULL CHECK (source IN ('zoe', 'hugo')),
+        status      TEXT NOT NULL CHECK (status IN ('proposed', 'approved', 'retired')),
+        created_at  TEXT NOT NULL,
+        approved_at TEXT,
+        retired_at  TEXT,
+        run_id      TEXT NOT NULL REFERENCES runs (id),
+        CHECK (status != 'approved' OR approved_at IS NOT NULL),
+        CHECK (status != 'retired' OR retired_at IS NOT NULL)
+    ) STRICT;
+    CREATE INDEX facts_scope ON facts (scope, status);
+
+    CREATE TABLE lessons (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        statement     TEXT NOT NULL CHECK (length(statement) BETWEEN 1 AND 500),
+        scope         TEXT NOT NULL,
+        kind          TEXT NOT NULL CHECK (kind IN ('rule', 'guidance')),
+        rule          TEXT CHECK (rule IS NULL OR json_valid(rule)),
+        status        TEXT NOT NULL CHECK (status IN ('candidate', 'promoted', 'retired')),
+        produced_by   TEXT NOT NULL,
+        created_at    TEXT NOT NULL,
+        promoted_at   TEXT,
+        promoted_by   TEXT,
+        retired_at    TEXT,
+        fired_count   INTEGER NOT NULL DEFAULT 0 CHECK (fired_count >= 0),
+        last_fired_at TEXT,
+        CHECK ((kind = 'rule') = (rule IS NOT NULL)),
+        CHECK (status != 'promoted' OR (promoted_by IS 'zoe' AND promoted_at IS NOT NULL)),
+        CHECK (status != 'retired' OR retired_at IS NOT NULL)
+    ) STRICT;
+    CREATE INDEX lessons_scope ON lessons (scope, status);
+
+    CREATE TABLE lesson_runs (
+        lesson_id INTEGER NOT NULL REFERENCES lessons (id),
+        run_id    TEXT NOT NULL REFERENCES runs (id),
+        PRIMARY KEY (lesson_id, run_id)
+    ) STRICT;
+    """,
+    # 2: mail triage. Operational state, not memory: the history is in raw_log.
+    """
+    CREATE TABLE senders (
+        address      TEXT PRIMARY KEY,
+        domain       TEXT NOT NULL,
+        zoe_wrote_to INTEGER CHECK (zoe_wrote_to IS NULL OR zoe_wrote_to >= 0),
+        received     INTEGER CHECK (received IS NULL OR received >= 0),
+        checked_at   TEXT NOT NULL
+    ) STRICT;
+
+    CREATE TABLE messages (
+        id             INTEGER PRIMARY KEY AUTOINCREMENT,
+        account        TEXT NOT NULL,
+        folder         TEXT NOT NULL,
+        uidvalidity    INTEGER NOT NULL,
+        uid            INTEGER NOT NULL,
+        message_id     TEXT NOT NULL DEFAULT '',
+        in_reply_to    TEXT NOT NULL DEFAULT '',
+        sender         TEXT NOT NULL DEFAULT '',
+        sent_at        TEXT NOT NULL DEFAULT '',
+        label          TEXT,
+        status         TEXT NOT NULL CHECK (status IN ('labelled', 'needs_zoe', 'model_error')),
+        decided_by     TEXT NOT NULL CHECK (decided_by IN ('model', 'code', 'none')),
+        planned_folder TEXT,
+        moved_to       TEXT,
+        run_id         TEXT NOT NULL REFERENCES runs (id),
+        updated_at     TEXT NOT NULL,
+        UNIQUE (account, folder, uidvalidity, uid)
+    ) STRICT;
+    CREATE INDEX messages_message_id ON messages (message_id);
+    CREATE INDEX messages_sender ON messages (sender);
+    """,
+    # 3: which way a sender's history was counted. Rows from before it count as version 1,
+    # which left out the Archive folder, so the cache treats them as stale.
+    """
+    ALTER TABLE senders ADD COLUMN history_version INTEGER NOT NULL DEFAULT 1
+        CHECK (history_version >= 1);
+    """,
+    _ROLE_MIGRATION,
+    # 5: the owner's profile, one row at most. It lives here, in data/, never in the repo.
+    """
+    CREATE TABLE owner (
+        id           INTEGER PRIMARY KEY CHECK (id IS 1),
+        display_name TEXT CHECK (display_name IS NULL OR length(display_name) BETWEEN 1 AND 60),
+        mail_address TEXT CHECK (mail_address IS NULL OR length(mail_address) BETWEEN 3 AND 254),
+        updated_at   TEXT NOT NULL,
+        run_id       TEXT NOT NULL REFERENCES runs (id)
+    ) STRICT;
+    """,
+)
+
+SCHEMA_VERSION = len(_MIGRATIONS)
+
+
+class BrainError(Exception):
+    """The brain file cannot be opened, is newer than this code, or refused a change."""
+
+
+def connect(path: Path) -> sqlite3.Connection:
+    """Open `path`, creating it and its folder if needed, and bring the schema up to date.
+
+    A new folder and a new file are readable by their owner only, because they hold personal
+    data. SQLite gives its `-wal` and `-shm` files the database file's permissions.
+    """
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if not path.exists():
+        path.touch(mode=0o600)
+    conn = sqlite3.connect(path, isolation_level=None, check_same_thread=True)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA journal_mode = WAL")
+    conn.execute("PRAGMA busy_timeout = 5000")
+    migrate(conn)
+    return conn
+
+
+def migrate(conn: sqlite3.Connection, *, target: int = SCHEMA_VERSION) -> int:
+    """Apply every migration newer than the file's `user_version`, up to `target`, which only
+    tests set lower. Returns the new version."""
+    version = int(conn.execute("PRAGMA user_version").fetchone()[0])
+    if version > SCHEMA_VERSION:
+        raise BrainError(
+            f"state.db is at schema version {version}, newer than this code ({SCHEMA_VERSION})"
+        )
+    if version >= target:
+        return version
+    # SQLite ignores this pragma inside a transaction, so it is set around them.
+    foreign_keys = bool(conn.execute("PRAGMA foreign_keys").fetchone()[0])
+    conn.execute("PRAGMA foreign_keys = OFF")
+    try:
+        for number in range(version + 1, target + 1):
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                for statement in _split(_MIGRATIONS[number - 1]):
+                    conn.execute(statement)
+                broken = conn.execute("PRAGMA foreign_key_check").fetchall()
+                if broken:
+                    raise BrainError(
+                        f"migration {number} would leave {len(broken)} broken reference(s)"
+                    )
+                conn.execute(f"PRAGMA user_version = {number}")
+                conn.execute("COMMIT")
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise
+    finally:
+        conn.execute(f"PRAGMA foreign_keys = {'ON' if foreign_keys else 'OFF'}")
+    return target
+
+
+def _split(script: str) -> list[str]:
+    """The statements of one migration, keeping each trigger body whole."""
+    statements: list[str] = []
+    current: list[str] = []
+    for line in script.strip().splitlines():
+        current.append(line)
+        candidate = "\n".join(current).strip()
+        if candidate.endswith(";") and sqlite3.complete_statement(candidate):
+            statements.append(candidate)
+            current = []
+    if "\n".join(current).strip():
+        raise BrainError("a migration ends with an incomplete statement")
+    return statements

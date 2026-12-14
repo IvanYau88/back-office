@@ -2,12 +2,11 @@
 .env
 .env.*
 !.env.example
-# The Gmail OAuth client file and tokens (see [gmail] in back-office.toml).
+# Credentials from before the restart, such as the old Gmail sign-in files, stay local too.
 secrets/
-
-# Runtime output stays local.
-state/
+# Personal data and runtime output stay on this machine.
 data/
+state/
 logs/
 *.log
 *.jsonl
