@@ -44,6 +44,14 @@ _DRAWS_NOTHING = re.compile(r"[\U000E0000-\U000E0FFF\uFE00-\uFE0F\u034F\u17B4\u1
 # and "$10<medium mathematical space>00", to slip past filters, so between two visible
 # characters they are removed. Wider odd spaces are used as real word gaps and stay spaces.
 _SPLITTER = re.compile(r"(?<=\S)[\u2006\u2008\u2009\u200A\u205F]+(?=\S)")
+# Direction marks and isolates that keep mixed-direction text in order. Senders such as
+# Amazon wrap product names in an isolate pair, so they are removed but are no sign of spam.
+# The overrides, which reverse how text is shown, are not here: they still count as hidden.
+_DIRECTION_FORMATTING = frozenset(
+    "\N{LEFT-TO-RIGHT MARK}\N{RIGHT-TO-LEFT MARK}\N{ARABIC LETTER MARK}"
+    "\N{LEFT-TO-RIGHT ISOLATE}\N{RIGHT-TO-LEFT ISOLATE}\N{FIRST STRONG ISOLATE}"
+    "\N{POP DIRECTIONAL ISOLATE}"
+)
 # Hangul fillers draw as a blank gap, and spam uses them in place of spaces.
 _BLANK_LETTERS = re.compile(r"[\u3164\uFFA0]")
 # Emoji need two of the characters removed above to draw right, so they stay where an emoji
@@ -128,7 +136,10 @@ def clean_text(text: str) -> str:
 
 
 def strip_hidden(text: str) -> tuple[str, int]:
-    """`text` without characters a reader cannot see, whitespace collapsed, and how many went."""
+    """`text` without characters a reader cannot see, whitespace collapsed, and how many went.
+
+    Direction marks and isolates are removed but not counted: they order text, never hide it.
+    """
     unsplit = _BLANK_LETTERS.sub(" ", _SPLITTER.sub("", text))
     kept: list[str] = []
     for index, ch in enumerate(unsplit):
@@ -136,6 +147,7 @@ def strip_hidden(text: str) -> tuple[str, int]:
         if _visible(ch, kept[-1] if kept else "", after):
             kept.append(ch)
     removed = len(text) - len(kept) + len(_BLANK_LETTERS.findall(text))
+    removed -= sum(1 for ch in text if ch in _DIRECTION_FORMATTING)
     return " ".join("".join(kept).split()), removed
 
 

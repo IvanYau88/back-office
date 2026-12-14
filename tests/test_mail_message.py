@@ -169,3 +169,21 @@ def test_clean_mail_is_not_flagged_and_emoji_survive() -> None:
     assert message.subject == subject.replace("\N{NARROW NO-BREAK SPACE}", " ")
     assert not message.hidden_characters
     assert not parse_message(raw_email()).hidden_characters
+
+
+def test_direction_isolates_are_removed_but_are_no_sign_of_spam() -> None:
+    # Amazon wraps product names in an isolate pair, as in "Shipped: 1 <LRI>Hair Care<PDI> item".
+    subject = (
+        "Shipped: 1 \N{LEFT-TO-RIGHT ISOLATE}Hair Care\N{POP DIRECTIONAL ISOLATE} item "
+        "\N{RIGHT-TO-LEFT MARK}"
+    )
+    message = parse_message(raw_email(subject=subject))
+    assert message.subject == "Shipped: 1 Hair Care item"
+    assert not message.hidden_characters
+
+
+def test_a_direction_override_still_counts_as_hidden() -> None:
+    subject = "Invoice \N{RIGHT-TO-LEFT OVERRIDE}fdp.exe\N{POP DIRECTIONAL FORMATTING}"
+    message = parse_message(raw_email(subject=subject))
+    assert "\N{RIGHT-TO-LEFT OVERRIDE}" not in message.subject
+    assert message.hidden_characters
