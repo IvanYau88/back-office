@@ -199,12 +199,17 @@ class MailClient:
 
     # --- messages ------------------------------------------------------------------------
 
-    def recent_uids(self, limit: int) -> list[int]:
-        """The `limit` newest message UIDs in the open folder, newest first."""
+    def recent_uids(self, limit: int, *, below: int | None = None) -> list[int]:
+        """The `limit` newest message UIDs in the open folder, newest first.
+
+        With `below`, only UIDs lower than it: mail that arrived before that message.
+        """
         typ, data = self._call(self._conn.uid, "SEARCH", "ALL")
         if typ != "OK":
             raise MailError("the server refused a search")
         uids = [int(u) for u in b" ".join(d for d in data if isinstance(d, bytes)).split()]
+        if below is not None:
+            uids = [uid for uid in uids if uid < below]
         return sorted(uids, reverse=True)[:limit]
 
     def fetch(self, uids: Sequence[int]) -> list[FetchedMail]:
@@ -246,15 +251,25 @@ class MailClient:
         a search that fails, or a folder that will not open gives None, so the caller treats
         that history as unknown.
         """
-        counts: dict[str, int | None] = dict.fromkeys(addresses)
+        found = self.search_each(folder, key, addresses)
+        return {address: None if uids is None else len(uids) for address, uids in found.items()}
+
+    def search_each(
+        self, folder: str, key: str, addresses: Sequence[str]
+    ) -> dict[str, list[int] | None]:
+        """The UIDs in `folder` with each address in the FROM or TO header, newest first.
+
+        As `count_each`: one open for all of them, and None where the search could not be made.
+        """
+        found: dict[str, list[int] | None] = dict.fromkeys(addresses)
         if key not in ("FROM", "TO") or not addresses:
-            return counts
+            return found
         try:
             if self._selected is None or self._selected[0] != folder:
                 self.open(folder)
         except MailError:
-            return counts
-        for address in counts:
+            return found
+        for address in found:
             if _SAFE_ADDRESS.fullmatch(address) is None:
                 continue
             try:
@@ -262,8 +277,9 @@ class MailClient:
             except MailError:
                 continue
             if typ == "OK":
-                counts[address] = len(b" ".join(d for d in data if isinstance(d, bytes)).split())
-        return counts
+                uids = b" ".join(d for d in data if isinstance(d, bytes)).split()
+                found[address] = sorted((int(u) for u in uids), reverse=True)
+        return found
 
     def move(self, uid: int, folder: str) -> None:
         """Move one message into a Hugo/ folder. Live runs only, on a server that offers MOVE."""

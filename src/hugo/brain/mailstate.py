@@ -42,9 +42,15 @@ class MessageRecord:
 
 
 def sender_history(brain: Brain, address: str, *, max_age: timedelta) -> SenderHistory | None:
-    """The cached history for `address`, if it was checked within `max_age`."""
+    """The cached history for `address`, if it was checked within `max_age`.
+
+    A history with an unknown part, from a search that failed, is never served from the cache:
+    the failure may have been a dropped connection, so the next run looks it up again.
+    """
     row = brain.conn.execute("SELECT * FROM senders WHERE address = ?", (address,)).fetchone()
     if row is None or row["history_version"] != HISTORY_VERSION:
+        return None
+    if row["owner_wrote_to"] is None or row["received"] is None:
         return None
     checked = datetime.fromisoformat(row["checked_at"].replace("Z", "+00:00"))
     if datetime.now(UTC) - checked > max_age:

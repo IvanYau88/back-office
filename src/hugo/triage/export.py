@@ -31,7 +31,13 @@ from hugo.triage.signals import LABELS, model_input, signals_for, signals_record
 CSV_NAME = "emails.csv"
 INPUTS_NAME = "emails.jsonl"
 CSV_SNIPPET_CHARS = 300
-CSV_COLUMNS = ("id", "found_in", "date", "from", "subject", "snippet", "label")
+CSV_COLUMNS = ("id", "found_in", "date", "from", "subject", "snippet", "label", "source")
+# How a row was picked. `hugo mail export` takes the newest mail; `--add` takes the others.
+RECENT = "recent"
+SENT_CONTACT = "sent_contact"  # from someone the owner has written to
+FIRST_CONTACT = "first_contact"  # a first email from a new sender, not sent to a list
+ARCHIVE = "archive"  # from the Archive folder
+OLDER_INBOX = "older_inbox"  # inbox mail from before the first export
 
 
 class ExportError(Exception):
@@ -99,6 +105,7 @@ def export_for_labelling(
                         payload["subject"],
                         payload["snippet"][:CSV_SNIPPET_CHARS],
                         "",
+                        RECENT,
                     ]
                 )
                 record = {
@@ -107,6 +114,8 @@ def export_for_labelling(
                     "sender": message.sender_address,
                     "signals": signals_record(signals),
                     "input": payload,
+                    "source": RECENT,
+                    "message_id": message.message_id.strip(),
                 }
                 inputs.write(json.dumps(record, ensure_ascii=False) + "\n")
         inbox = sum(1 for row in rows if not row[1])

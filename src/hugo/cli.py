@@ -34,6 +34,7 @@ from hugo.secrets_env import SecretsError, yahoo_account
 from hugo.setup import ConsoleTerminal, SetupError, run_setup, show_profile
 from hugo.skills.loader import SkillError, load_skill, skill_names
 from hugo.triage.export import ExportError, export_for_labelling, label_help
+from hugo.triage.export_add import Quotas, add_to_export
 from hugo.triage.pipeline import (
     SKILL_NAME,
     LookingUpSenders,
@@ -145,9 +146,26 @@ def _add_mail_commands(groups: Any) -> None:
     export = mail.add_parser("export", help="write recent emails to data/eval/ for labelling")
     export.add_argument("--inbox", type=int, default=80, help="newest inbox emails (default: 80)")
     export.add_argument("--spam", type=int, default=20, help="newest spam emails (default: 20)")
-    export.add_argument(
+    mode = export.add_mutually_exclusive_group()
+    mode.add_argument(
         "--force", action="store_true", help="replace an existing export, keeping a backup"
     )
+    mode.add_argument(
+        "--add",
+        action="store_true",
+        help="append emails the newest-first export misses; existing rows and labels stay",
+    )
+    quotas = Quotas()
+    for flag, default, what in (
+        ("--from-sent", quotas.sent_contact, "emails from people you have written to"),
+        ("--first-contact", quotas.first_contact, "first emails from new, non-list senders"),
+        ("--archive", quotas.archive, "emails from the Archive folder"),
+        ("--older-inbox", quotas.older_inbox, "inbox emails from before the set"),
+        ("--scan", quotas.scan, "messages to read from each folder to choose from"),
+    ):
+        export.add_argument(
+            flag, type=int, default=default, help=f"with --add: {what} (default: {default})"
+        )
     export.set_defaults(handler=_mail_export)
 
     triage = groups.add_parser("triage", help="label recent mail; a dry run unless --live")
@@ -494,6 +512,8 @@ def _mail_folders(args: argparse.Namespace, config: AppConfig, out: TextIO) -> i
 
 
 def _mail_export(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
+    if args.add:
+        return _mail_export_add(args, config, out)
     if args.inbox < 0 or args.spam < 0:
         raise ExportError("--inbox and --spam must be 0 or more")
     brain = _open(config)
@@ -516,6 +536,40 @@ def _mail_export(args: argparse.Namespace, config: AppConfig, out: TextIO) -> in
     print(f"model inputs  {result.inputs_path}", file=out)
     if result.backup is not None:
         print(f"the previous export is kept at {result.backup}", file=out)
+    print(label_help(), file=out)
+    return 0
+
+
+def _mail_export_add(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
+    quotas = Quotas(
+        sent_contact=args.from_sent,
+        first_contact=args.first_contact,
+        archive=args.archive,
+        older_inbox=args.older_inbox,
+        scan=args.scan,
+    )
+    quotas.check()
+    brain = _open(config)
+    mail = _mail(config, live=False)
+    try:
+        result = add_to_export(
+            brain,
+            mail,
+            config.paths.eval_dir,
+            quotas=quotas,
+            history_days=config.triage.history_days,
+        )
+    finally:
+        mail.close()
+        brain.close()
+    for source, count in result.added.items():
+        print(f"added {count:3} of {result.wanted[source]:3}  {source}", file=out)
+    print(f"skipped {result.skipped_known} already in the set", file=out)
+    for note in result.notes:
+        print(f"note: {note}", file=out)
+    if result.backups is not None:
+        print(f"backups kept at {result.backups[0]} and {result.backups[1]}", file=out)
+    print(f"label the new rows in {result.csv_path}", file=out)
     print(label_help(), file=out)
     return 0
 

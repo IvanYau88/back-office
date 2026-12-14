@@ -73,7 +73,7 @@ def test_the_export_has_an_empty_label_column_and_matching_model_inputs(tmp_path
 
 def test_an_existing_export_is_never_overwritten_by_accident(tmp_path: Path) -> None:
     path = export(tmp_path, mailbox())
-    path.write_text(path.read_text().replace(",\n", ",promo\n", 1))
+    path.write_text(path.read_text().replace(",,recent\n", ",promo,recent\n", 1))
     with pytest.raises(ExportError, match="may hold your labels"):
         export(tmp_path, mailbox())
     assert ",promo" in path.read_text()
@@ -81,7 +81,7 @@ def test_an_existing_export_is_never_overwritten_by_accident(tmp_path: Path) -> 
 
 def test_force_keeps_the_old_export_as_a_backup(tmp_path: Path) -> None:
     path = export(tmp_path, mailbox())
-    labelled = path.read_text().replace(",\n", ",promo\n", 1)
+    labelled = path.read_text().replace(",,recent\n", ",promo,recent\n", 1)
     path.write_text(labelled)
     export(tmp_path, mailbox(), force=True)
     backups = list((tmp_path / "eval").glob("emails.csv.bak-*"))

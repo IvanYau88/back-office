@@ -264,6 +264,17 @@ def test_sender_history_is_cached(tmp_path: Path) -> None:
     assert again == searches
 
 
+def test_a_history_from_a_failed_search_is_looked_up_again(tmp_path: Path) -> None:
+    world = make_world(tmp_path, ANSWERS * 3)
+    world.imap.fail_searches = True
+    world.run()
+    world.imap.fail_searches = False
+    before = sum(1 for c in world.imap.commands if c.startswith("UID SEARCH FROM"))
+    world.run()
+    after = sum(1 for c in world.imap.commands if c.startswith("UID SEARCH FROM"))
+    assert after - before == 10  # every sender again, in the inbox and in Archive
+
+
 def test_a_live_run_moves_only_into_hugo_folders(tmp_path: Path) -> None:
     world = make_world(tmp_path, ANSWERS, live=True)
     report = world.run(live=True)

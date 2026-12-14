@@ -240,10 +240,14 @@ Sender history comes from IMAP searches of the Sent folder, the inbox, and the A
 
 ```
 uv run hugo mail export      # about 100 recent emails: 80 from the inbox, 20 from spam
+uv run hugo mail export --add  # more: people you write to, first contacts, Archive, older inbox
 ```
 
 It writes `data/eval/emails.csv` with an empty `label` column for you to fill in with one of the labels above, and `data/eval/emails.jsonl` with exactly what the model will see for each email, so the eval can run offline.
 An existing export is never overwritten unless you pass `--force`, and then the old one is kept as a backup.
+`--add` appends emails the newest-first export misses, picked from headers and signals only: mail from people you have written to (`--from-sent`), first emails from new senders not sent to a list (`--first-contact`), the Archive folder (`--archive`), and inbox mail from before the set (`--older-inbox`).
+It never rewrites an existing row or label, backs both files up first, skips any email already in the set by id or Message-ID, and records how each row was picked in a `source` column.
+Yahoo ends a session after about five minutes, so keep `--scan` small and run `--add` more than once with different counts if needed; each pass skips what the last one added.
 
 ### Score Hugo against your labels, and the release gate
 
@@ -329,6 +333,7 @@ src/hugo/
   triage/signals.py         deterministic facts, code-settled labels, answer checks
   triage/pipeline.py        the triage run
   triage/export.py          hugo mail export
+  triage/export_add.py      hugo mail export --add
   secret.py                 a value that never prints, logs, or serializes
   brain/db.py               the state.db schema, its migrations, and its own rules
   brain/store.py            runs, the raw log, episodes, facts, lessons, and the owner
