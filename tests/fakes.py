@@ -21,6 +21,7 @@ from hugo.config import (
     PathsConfig,
     TriageConfig,
 )
+from hugo.secret import Secret
 
 type Handler = Callable[[str, str, dict[str, Any] | None], dict[str, Any]]
 """Answers (method, path, JSON body or None) with a decoded JSON reply."""
@@ -232,3 +233,7 @@ def http_connection(host: str, port: int | None = None, **kwargs: Any) -> Any:
     if host == "127.0.0.1" and handler is not None:
         return _FakeConnection(handler)
     return _REAL_HTTP_CONNECTION(host, port, **kwargs)
+
+
+# A fixed boundary key for tests, so their prompts are repeatable. Never a real install's key.
+TEST_KEY = Secret("5e" * 32)

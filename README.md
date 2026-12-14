@@ -94,7 +94,10 @@ Those are refused, as is a model that is not downloaded, an Ollama entry too sma
 
 Every model call makes one narrow decision for one skill:
 
-1. The prompt holds the skill's steps, NEVER rules, and examples, the memory the retrieval gate allowed, and the input as untrusted data between markers with a new random code each call.
+1. The prompt holds the skill's steps, NEVER rules, and examples, the memory the retrieval gate allowed, and the input as untrusted data between markers.
+   The markers carry a code made from the input with a secret key that Hugo creates once in `data/prompt.key`, readable by you only.
+   The same input always gets the same prompt, so the same answer, and an email cannot guess its code; one that contains its own code anyway is marked "needs Zoe" without a model call.
+   If you delete the key, Hugo makes a new one, and borderline emails may then get different labels than before.
 2. The server constrains the answer to the skill's JSON schema (Ollama `format`, llama-server `response_format`).
 3. Code checks the answer: it must parse, match the schema, and pass any extra checks.
 4. A failed check goes back to the model with its exact problems, at most `max_retries` times (2), and then the item is marked "needs Zoe" and left as it is.

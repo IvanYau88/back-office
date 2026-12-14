@@ -19,6 +19,7 @@ from hugo.model.client import DecisionStatus, ModelClient
 from hugo.model.http import LocalModelError, ModelError
 from hugo.model.selfcheck import run_selfcheck
 from hugo.model.trace import TraceWriter
+from tests.fakes import TEST_KEY
 
 pytestmark = pytest.mark.integration
 
@@ -29,6 +30,7 @@ def live_check(config: ModelConfig, tmp_path: Path, *, think: bool) -> None:
     client = ModelClient(
         make_backend(config),
         max_retries=2,
+        boundary_key=TEST_KEY,
         brain=Brain.open(tmp_path / "state.db"),
         traces=TraceWriter(tmp_path / "traces"),
     )

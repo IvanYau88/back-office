@@ -25,6 +25,7 @@ from hugo.mail.policy import MailPolicyError
 from hugo.model.backends import LlamaServerBackend, make_backend
 from hugo.model.client import DecisionStatus, ModelClient
 from hugo.model.http import ModelError
+from hugo.model.prompt import BoundaryKeyError, load_boundary_key
 from hugo.model.selfcheck import run_selfcheck
 from hugo.model.trace import TraceWriter
 from hugo.secrets_env import SecretsError, yahoo_account
@@ -166,6 +167,7 @@ def main(argv: Sequence[str] | None = None, out: TextIO | None = None) -> int:
         MailPolicyError,
         SecretsError,
         ExportError,
+        BoundaryKeyError,
     ) as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 1
@@ -359,6 +361,7 @@ def _model_check(args: argparse.Namespace, config: AppConfig, out: TextIO) -> in
         client = ModelClient(
             backend,
             max_retries=config.limits.max_retries,
+            boundary_key=load_boundary_key(config.paths.boundary_key),
             brain=brain,
             traces=traces,
         )
@@ -535,6 +538,7 @@ def _triage(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
         model = ModelClient(
             make_backend(config.model),
             max_retries=config.limits.max_retries,
+            boundary_key=load_boundary_key(config.paths.boundary_key),
             brain=brain,
             traces=TraceWriter(config.paths.traces_dir),
         )

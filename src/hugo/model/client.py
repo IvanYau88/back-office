@@ -5,7 +5,10 @@
 1. Before the first call, the backend proves the model is a local file (`verify_local`). A
    cloud or missing model stops the run with `LocalModelError`.
 2. The skill, the memory the retrieval gate allowed, and the input become messages
-   (`prompt.py`), and the server constrains the answer to the skill's output schema.
+   (`prompt.py`), with the input between boundary markers keyed by the install's boundary key,
+   and the server constrains the answer to the skill's output schema. An input that contains
+   its own boundary code is refused before any model call: it is `needs_zoe`, as a failed
+   check, and is not retried, because the same input would fail the same way.
 3. Code checks the answer: it must parse as JSON, match the schema, and pass every extra check
    the caller gives. Work counts only when all of them pass.
 4. A failed check is sent back with its exact problems, at most `max_retries` times. After
@@ -25,10 +28,17 @@ from typing import Any
 
 from hugo.brain.retrieval import Recall
 from hugo.brain.store import Actor, Brain, LogKind, Run, UnsafeLogDataError, check_log_data
-from hugo.model.backends import LocalModelInfo, ModelBackend, RawReply
+from hugo.model.backends import LocalModelInfo, Message, ModelBackend, RawReply
 from hugo.model.http import LocalModelError, ModelError
-from hugo.model.prompt import build_messages, cap_strings, new_delimiter, retry_messages
+from hugo.model.prompt import (
+    boundary,
+    build_messages,
+    cap_strings,
+    contains_boundary,
+    retry_messages,
+)
 from hugo.model.trace import MAX_TRACE_STRING, TraceWriter
+from hugo.secret import Secret
 from hugo.skills.loader import Skill
 
 type Check = Callable[[Mapping[str, Any]], Sequence[str]]
@@ -69,6 +79,7 @@ class ModelClient:
         backend: ModelBackend,
         *,
         max_retries: int,
+        boundary_key: Secret,
         brain: Brain | None = None,
         traces: TraceWriter | None = None,
     ) -> None:
@@ -76,6 +87,7 @@ class ModelClient:
             raise ValueError("max_retries must be 0 or more")
         self._backend = backend
         self._max_retries = max_retries
+        self._boundary_key = boundary_key
         self._brain = brain
         self._traces = traces
         self._info: LocalModelInfo | None = None
@@ -100,7 +112,10 @@ class ModelClient:
         checks: Sequence[Check] = (),
         item_ref: str | None = None,
         think: bool | None = None,
+        boundary_key: Secret | None = None,
     ) -> Decision:
+        """One checked decision. `boundary_key` replaces the install's key for this call only,
+        so a caller can rerun an input under other keys to see how stable its answer is."""
         info = self.verify_local()
         thinking = skill.thinking if think is None else think
         if thinking and info.supports_thinking is False:
@@ -108,36 +123,20 @@ class ModelClient:
                 f"{info.model} does not support thinking, but this call asks for it"
             )
         started = time.perf_counter()
-        messages = build_messages(skill, payload, recall=recall, delimiter=new_delimiter())
-        attempts: list[Attempt] = []
-        decision: Decision | None = None
-        for number in range(1, self._max_retries + 2):
-            try:
-                reply = self._backend.chat(messages, skill.output_schema, think=thinking)
-            except LocalModelError:
-                raise
-            except ModelError as exc:
-                attempts.append(Attempt(number, None, ()))
-                decision = Decision(
-                    DecisionStatus.MODEL_ERROR,
-                    None,
-                    tuple(attempts),
-                    reason=f"{type(exc).__name__}: {exc}",
-                )
-                break
-            output, problems = check_answer(skill, reply.content, checks)
-            attempts.append(Attempt(number, reply, tuple(problems)))
-            if not problems:
-                decision = Decision(DecisionStatus.OK, output, tuple(attempts))
-                break
-            self._log_check_failed(run, item_ref, number, len(problems))
-            messages = retry_messages(messages, reply.content, problems)
-        if decision is None:
-            decision = Decision(
-                DecisionStatus.NEEDS_ZOE,
-                None,
-                tuple(attempts),
-                problems=attempts[-1].problems,
+        delimiter = boundary(boundary_key or self._boundary_key, skill, payload)
+        messages = build_messages(skill, payload, recall=recall, delimiter=delimiter)
+        if contains_boundary(payload, delimiter):
+            problem = "the input contains its own data boundary code, so it could end its block"
+            self._log_check_failed(run, item_ref, 0, 1)  # attempt 0: before any model call
+            decision = Decision(DecisionStatus.NEEDS_ZOE, None, (), problems=(problem,))
+        else:
+            decision = self._ask(
+                run,
+                skill=skill,
+                messages=messages,
+                checks=checks,
+                item_ref=item_ref,
+                thinking=thinking,
             )
         decision = Decision(
             decision.status,
@@ -159,6 +158,41 @@ class ModelClient:
             decision=decision,
         )
         return decision
+
+    def _ask(
+        self,
+        run: Run,
+        *,
+        skill: Skill,
+        messages: list[Message],
+        checks: Sequence[Check],
+        item_ref: str | None,
+        thinking: bool,
+    ) -> Decision:
+        """Ask, check, and retry with the exact problems until an answer passes or retries end."""
+        attempts: list[Attempt] = []
+        for number in range(1, self._max_retries + 2):
+            try:
+                reply = self._backend.chat(messages, skill.output_schema, think=thinking)
+            except LocalModelError:
+                raise
+            except ModelError as exc:
+                attempts.append(Attempt(number, None, ()))
+                return Decision(
+                    DecisionStatus.MODEL_ERROR,
+                    None,
+                    tuple(attempts),
+                    reason=f"{type(exc).__name__}: {exc}",
+                )
+            output, problems = check_answer(skill, reply.content, checks)
+            attempts.append(Attempt(number, reply, tuple(problems)))
+            if not problems:
+                return Decision(DecisionStatus.OK, output, tuple(attempts))
+            self._log_check_failed(run, item_ref, number, len(problems))
+            messages = retry_messages(messages, reply.content, problems)
+        return Decision(
+            DecisionStatus.NEEDS_ZOE, None, tuple(attempts), problems=attempts[-1].problems
+        )
 
     # --- records ---------------------------------------------------------------------------
 

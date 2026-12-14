@@ -25,7 +25,7 @@ from hugo.triage.pipeline import (
     run_triage,
     sender_histories,
 )
-from tests.fakes import FakeOllama, model_config
+from tests.fakes import TEST_KEY, FakeOllama, model_config
 from tests.mail_fakes import FakeImap, raw_email
 
 REPO_SKILLS = Path(__file__).resolve().parents[1] / "skills"
@@ -108,6 +108,7 @@ def make_world(
     model = ModelClient(
         make_backend(model_config(ollama, name=ollama.name)),
         max_retries=2,
+        boundary_key=TEST_KEY,
         brain=brain,
         traces=TraceWriter(tmp_path / "traces"),
     )

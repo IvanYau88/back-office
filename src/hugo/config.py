@@ -100,6 +100,10 @@ class PathsConfig:
         return self.data_dir / "MEMORY.md"
 
     @property
+    def boundary_key(self) -> Path:
+        return self.data_dir / "prompt.key"
+
+    @property
     def traces_dir(self) -> Path:
         return self.data_dir / "traces"
 
