@@ -41,7 +41,7 @@ def hidden_from_owner(result: Mapping[str, Any]) -> bool:
     planned = result["planned_folder"]
     if planned is None:
         return bool(result["in_spam"])  # left in the spam folder
-    return planned != RESCUED  # moved out of the inbox into a Hugo/ folder
+    return bool(planned != RESCUED)  # moved out of the inbox into a Hugo/ folder
 
 
 @dataclass(frozen=True)
