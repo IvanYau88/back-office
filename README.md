@@ -137,6 +137,8 @@ cp .env.example .env
 chmod 600 .env
 ```
 
+Without a terminal, `scripts/windows/set-up-mail.ps1` does the same from a Windows sign-in box: put a shortcut to it on the desktop, double-click it, and it saves `.env` and checks the login.
+The password goes only from that box into `.env`, through a local pipe into WSL.
 Hugo refuses a `.env` that others can read.
 The password is only ever used for the IMAP login and never printed or logged.
 
