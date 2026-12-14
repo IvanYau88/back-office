@@ -42,8 +42,17 @@ It asks for your name, then your Yahoo address and app password ([how to make on
 4. prints what it saved, without the password.
 
 The password is read without echo, so it never appears on screen, in a command line, in the shell history, or in a log.
-Setup refuses to run without a terminal, because then the password could not be hidden.
+Setup refuses to ask questions without a terminal, because then the password could not be hidden.
 Run it again at any time to change your name or replace the app password.
+
+Where no one can answer questions, such as a remote session, two options make it ask nothing:
+
+```
+uv run hugo setup --name "Sam" --keep-env
+```
+
+`--name` sets your name, and `--keep-env` keeps the login already in `.env` exactly as it is, then checks it read-only.
+There is no option for the password, so it never reaches a command line or the shell history: save it once with a plain `hugo setup` in a terminal.
 
 Your name is personal, so it lives only in `data/state.db`, never in the repository or `hugo.toml`.
 Hugo uses it only in text for you, such as "2 need Sam", and in the triage prompt.

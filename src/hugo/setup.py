@@ -13,6 +13,11 @@ The password is read with `getpass`, so it is never echoed, never in argv or the
 history, and it travels as a `Secret` until it is written to `.env`. Without a terminal,
 `getpass` would fall back to reading a visible line, so setup refuses to run without one.
 `hugo setup --show` prints the profile and asks nothing.
+
+Two options let it run with no questions at all, for example over a remote session that
+cannot answer prompts: `--name NAME` sets the name without asking, and `--keep-env` keeps
+`.env` exactly as it is and only checks its login. With both, no terminal is needed. There is
+never an option for the password, so it never reaches argv or the shell history.
 """
 
 import getpass
@@ -76,14 +81,25 @@ class ConsoleTerminal:
         return getpass.getpass(prompt)
 
 
-def run_setup(config: AppConfig, out: TextIO, terminal: Terminal) -> int:
-    if not terminal.interactive:
+def run_setup(
+    config: AppConfig,
+    out: TextIO,
+    terminal: Terminal,
+    *,
+    name: str | None = None,
+    keep_env: bool = False,
+) -> int:
+    """Set up this install. `name` sets the owner's name without asking, and `keep_env` keeps
+    `.env` as it is without asking; with both, nothing is asked."""
+    if name is not None:
+        name = _checked(check_owner_name, name)
+    if not (name is not None and keep_env) and not terminal.interactive:
         raise SetupError(
-            "hugo setup asks for a password, so it only runs in a terminal: "
-            "run `uv run hugo setup` yourself"
+            "hugo setup asks questions, so without --name and --keep-env it only runs in a "
+            "terminal: run `uv run hugo setup` yourself"
         )
     try:
-        return _setup(config, out, terminal)
+        return _setup(config, out, terminal, name=name, keep_env=keep_env)
     except EOFError, KeyboardInterrupt:
         print("", file=out)
         raise SetupError("setup stopped before it finished; run it again to finish") from None
@@ -99,15 +115,23 @@ def show_profile(config: AppConfig, out: TextIO) -> int:
     return 0
 
 
-def _setup(config: AppConfig, out: TextIO, terminal: Terminal) -> int:
+def _setup(
+    config: AppConfig, out: TextIO, terminal: Terminal, *, name: str | None, keep_env: bool
+) -> int:
     print("Hugo setup. Nothing you type here leaves this machine.", file=out)
+    if keep_env:
+        account = _kept_account(config.paths.env_file)
     brain = Brain.open(
         config.paths.state_db, after_run=mirror_after_runs(config.paths.memory_mirror)
     )
     try:
         current = brain.owner()
-        name = _ask_name(terminal, current.display_name)
-        account = _account(config.paths.env_file, terminal, out)
+        if name is None:
+            name = _ask_name(terminal, current.display_name)
+        if keep_env:
+            print(f"Keeping the login saved in {config.paths.env_file}.", file=out)
+        else:
+            account = _account(config.paths.env_file, terminal, out)
         with brain.run(SETUP_SKILL, dry_run=False) as run:
             brain.set_owner(run, display_name=name, mail_address=account.address)
         write_mirror(brain, config.paths.memory_mirror)
@@ -159,6 +183,24 @@ def _account(env: Path, terminal: Terminal, out: TextIO) -> YahooAccount:
     assert address is not None
     write_env(env, address, password)
     return yahoo_account(env)
+
+
+def _kept_account(env: Path) -> YahooAccount:
+    """The login `--keep-env` keeps, checked before anything is saved."""
+    saved = _saved_account(env)
+    if saved is None:
+        raise SetupError(
+            f"--keep-env needs a Yahoo login in {env}, and there is none: "
+            "run `uv run hugo setup` in a terminal to save one"
+        )
+    return saved
+
+
+def _checked[T](check: Callable[[str], T], answer: str) -> T:
+    try:
+        return check(answer)
+    except BrainError as exc:
+        raise SetupError(str(exc)) from None
 
 
 def _saved_account(env: Path) -> YahooAccount | None:

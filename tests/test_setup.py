@@ -223,3 +223,83 @@ def test_the_cli_refuses_setup_without_a_terminal(
     code = main(["--config", str(config.paths.env_file.parent / "hugo.toml"), "setup"])
     assert code == 1
     assert "only runs in a terminal" in capsys.readouterr().err
+
+
+def saved_login(config: AppConfig) -> str:
+    env = config.paths.env_file
+    env.write_text(f"YAHOO_ADDRESS=sam@yahoo.example\nYAHOO_APP_PASSWORD={PASSWORD}\n")
+    env.chmod(0o600)
+    return env.read_text()
+
+
+def test_name_and_keep_env_set_up_without_a_terminal_or_a_question(
+    config: AppConfig, logins: Logins
+) -> None:
+    before = saved_login(config)
+    terminal = FakeTerminal([], interactive=False)
+    out = io.StringIO()
+    code = run_setup(config, out, terminal, name=" Sam ", keep_env=True)
+    assert code == 0
+    assert terminal.prompts == []
+    assert config.paths.env_file.read_text() == before
+    assert profile(config) == ("Sam", "sam@yahoo.example")
+    assert logins.accounts[0].app_password.reveal() == PASSWORD
+    assert "login         ok, read-only" in out.getvalue()
+    assert PASSWORD not in out.getvalue()
+
+
+def test_keep_env_with_no_saved_login_is_refused_before_anything_is_saved(
+    config: AppConfig, logins: Logins
+) -> None:
+    with pytest.raises(SetupError, match="--keep-env needs a Yahoo login"):
+        run_setup(
+            config, io.StringIO(), FakeTerminal([], interactive=False), name="Sam", keep_env=True
+        )
+    assert profile(config) == (None, None)
+    assert logins.accounts == []
+
+
+def test_keep_env_alone_still_asks_for_the_name_in_a_terminal(
+    config: AppConfig, logins: Logins
+) -> None:
+    saved_login(config)
+    terminal = FakeTerminal(["Sam"])
+    assert run_setup(config, io.StringIO(), terminal, keep_env=True) == 0
+    assert len(terminal.prompts) == 1
+    assert profile(config) == ("Sam", "sam@yahoo.example")
+    with pytest.raises(SetupError, match="only runs in a terminal"):
+        run_setup(config, io.StringIO(), FakeTerminal([], interactive=False), keep_env=True)
+
+
+def test_name_alone_still_needs_a_terminal_for_the_password(
+    config: AppConfig, logins: Logins
+) -> None:
+    with pytest.raises(SetupError, match="only runs in a terminal"):
+        run_setup(config, io.StringIO(), FakeTerminal([], interactive=False), name="Sam")
+    assert not config.paths.env_file.exists()
+
+
+def test_a_bad_name_option_is_refused(config: AppConfig, logins: Logins) -> None:
+    saved_login(config)
+    with pytest.raises(SetupError, match="control or invisible"):
+        run_setup(
+            config,
+            io.StringIO(),
+            FakeTerminal([], interactive=False),
+            name="Sam\N{ZERO WIDTH SPACE}",
+            keep_env=True,
+        )
+
+
+def test_the_cli_takes_name_and_keep_env_but_never_a_password(
+    config: AppConfig, logins: Logins, capsys: pytest.CaptureFixture[str]
+) -> None:
+    saved_login(config)
+    hugo_toml = str(config.paths.env_file.parent / "hugo.toml")
+    out = io.StringIO()
+    assert main(["--config", hugo_toml, "setup", "--name", "Sam", "--keep-env"], out=out) == 0
+    assert "owner name    Sam" in out.getvalue()
+    with pytest.raises(SystemExit):
+        main(["--config", hugo_toml, "setup", "--password", "x"])
+    assert main(["--config", hugo_toml, "setup", "--show", "--keep-env"]) == 1
+    assert "--show only prints" in capsys.readouterr().err

@@ -59,6 +59,10 @@ def build_parser() -> argparse.ArgumentParser:
         "setup", help="first run: your name and Yahoo login, asked in this terminal"
     )
     setup.add_argument("--show", action="store_true", help="print the saved profile only")
+    setup.add_argument("--name", help="your name, set without asking")
+    setup.add_argument(
+        "--keep-env", action="store_true", help="keep the login in .env as it is, without asking"
+    )
     setup.set_defaults(handler=_setup)
 
     brain = groups.add_parser("brain", help="the state.db file").add_subparsers(
@@ -193,8 +197,10 @@ def _open(config: AppConfig) -> Brain:
 
 def _setup(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
     if args.show:
+        if args.name is not None or args.keep_env:
+            raise SetupError("--show only prints: use it without --name or --keep-env")
         return show_profile(config, out)
-    return run_setup(config, out, ConsoleTerminal())
+    return run_setup(config, out, ConsoleTerminal(), name=args.name, keep_env=args.keep_env)
 
 
 def _brain_init(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
