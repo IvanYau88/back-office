@@ -48,7 +48,15 @@ from hugo.mail.message import MailMessage, parse_message
 from hugo.model.client import Decision, DecisionStatus, ModelClient
 from hugo.secret import Secret
 from hugo.skills.loader import Skill
-from hugo.triage.signals import UNSURE, Signals, label_checks, model_input, settle, signals_for
+from hugo.triage.signals import (
+    UNSURE,
+    Settled,
+    Signals,
+    label_checks,
+    model_input,
+    settle,
+    signals_for,
+)
 
 SKILL_NAME = "yahoo-triage"
 
@@ -65,6 +73,26 @@ RESCUED = "Hugo/Rescued"
 # Only mail the owner needs is worth taking out of the spam folder. Marketing, pitches,
 # notifications, social updates, and anything unsure stay there, where they cost the owner nothing.
 RESCUE_LABELS = frozenset({"important", "personal", "receipts_bills"})
+# Personal mail services. A business bills from its own domain, never from one of these.
+FREE_MAIL_DOMAINS = frozenset(
+    {
+        "gmail.com",
+        "googlemail.com",
+        "outlook.com",
+        "hotmail.com",
+        "live.com",
+        "msn.com",
+        "yahoo.com",
+        "ymail.com",
+        "aol.com",
+        "icloud.com",
+        "me.com",
+        "proton.me",
+        "protonmail.com",
+        "gmx.com",
+        "mail.com",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -276,6 +304,16 @@ def decide_email(
             label = str(model_decision.output["label"])
             status, decided_by = "labelled", "model"
             reason = f"model, {model_decision.failed_checks} failed check(s) before passing"
+            overruled = overrule(label, signals, sender)
+            if overruled is not None:
+                brain.log(
+                    run,
+                    LogKind.DECISION,
+                    Actor.CODE,
+                    item_ref=item_ref,
+                    data={"label": overruled.label, "model_label": label, "settled_by": "code"},
+                )
+                label, decided_by, reason = overruled.label, "code", overruled.reason
         elif model_decision.status is DecisionStatus.NEEDS_OWNER:
             label, status, decided_by = None, "needs_owner", "none"
             reason = "the answer failed its checks after every retry"
@@ -301,6 +339,27 @@ def decide_email(
         settled_by_lessons=settled.lessons if settled is not None else (),
         model_decision=model_decision,
     )
+
+
+def overrule(label: str, signals: Signals, sender: str) -> Settled | None:
+    """Spam, when facts code is sure of show the model's answer is junk. Otherwise None.
+
+    Both rules need a sender the owner has never written to and never heard from before; an
+    unknown history never counts as a stranger.
+
+    - In the spam folder, any answer that would leave the email there is spam: the mail stays
+      where it is either way, and the label now says why.
+    - A receipt or bill from a personal mail address is a fake invoice: a business bills from
+      its own domain.
+    """
+    if label == "spam" or signals.owner_wrote_to != 0 or signals.received_before != 0:
+        return None
+    if signals.in_spam_folder and label not in RESCUE_LABELS:
+        return Settled("spam", f"a stranger's {label} answer in the spam folder is spam")
+    domain = sender.rsplit("@", 1)[-1].lower() if "@" in sender else ""
+    if label == "receipts_bills" and domain in FREE_MAIL_DOMAINS:
+        return Settled("spam", "a receipt from a stranger's personal mail address is a fake")
+    return None
 
 
 def _triage_one(

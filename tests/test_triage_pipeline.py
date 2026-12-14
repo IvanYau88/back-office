@@ -22,9 +22,11 @@ from hugo.triage.pipeline import (
     TriagedEmail,
     TriageReport,
     destination,
+    overrule,
     run_triage,
     sender_histories,
 )
+from hugo.triage.signals import Signals
 from tests.fakes import TEST_KEY, FakeOllama, model_config
 from tests.mail_fakes import FakeImap, raw_email
 
@@ -447,3 +449,54 @@ def test_the_summary_and_episode_name_the_owner_once_they_gave_a_name(tmp_path: 
     assert episode.summary == report.summary()
     statuses = [row["status"] for row in world.brain.conn.execute("SELECT status FROM messages")]
     assert "needs_owner" in statuses
+
+
+def stranger(*, in_spam: bool, wrote: int | None = 0, received: int | None = 0) -> Signals:
+    return Signals(
+        in_spam_folder=in_spam,
+        owner_wrote_to=wrote,
+        received_before=received,
+        list_unsubscribe=True,
+        sent_to_a_list=True,
+        automatic_sender=False,
+        newsletter_platform=False,
+        receipt_words=False,
+    )
+
+
+@pytest.mark.parametrize("label", ["promo", "newsletter", "notification", "social", "unsure"])
+def test_a_strangers_mail_left_in_the_spam_folder_is_spam(label: str) -> None:
+    settled = overrule(label, stranger(in_spam=True), "x@junk.example")
+    assert settled is not None
+    assert settled.label == "spam"
+
+
+@pytest.mark.parametrize("label", ["important", "personal", "receipts_bills", "spam"])
+def test_an_answer_that_rescues_or_is_already_spam_stands(label: str) -> None:
+    assert overrule(label, stranger(in_spam=True), "x@shop.example") is None
+
+
+@pytest.mark.parametrize(("wrote", "received"), [(1, 0), (0, 3), (None, 0), (0, None)])
+def test_only_a_known_stranger_is_overruled(wrote: int | None, received: int | None) -> None:
+    signals = stranger(in_spam=True, wrote=wrote, received=received)
+    assert overrule("promo", signals, "x@junk.example") is None
+    signals = stranger(in_spam=False, wrote=wrote, received=received)
+    assert overrule("receipts_bills", signals, "x@gmail.com") is None
+
+
+def test_a_receipt_from_a_strangers_personal_address_is_spam() -> None:
+    settled = overrule("receipts_bills", stranger(in_spam=False), "max.b@Gmail.com")
+    assert settled is not None
+    assert settled.label == "spam"
+    assert overrule("receipts_bills", stranger(in_spam=False), "billing@power.example") is None
+    assert overrule("promo", stranger(in_spam=False), "max.b@gmail.com") is None
+
+
+def test_the_code_overrules_the_model_and_says_so(tmp_path: Path) -> None:
+    # The phishing in the spam folder is answered promo: code makes it spam, and it stays put.
+    world = make_world(
+        tmp_path, ["cold_outreach", "personal", "receipts_bills", "promo", "personal"]
+    )
+    report = world.run()
+    assert by_subject(report)["Account suspended"] == ("spam", None, "code")
+    assert world.imap.changes() == []

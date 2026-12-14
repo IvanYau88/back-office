@@ -1,7 +1,7 @@
 +++
 name = "yahoo-triage"
 description = "Sort one email from {owner}'s Yahoo inbox or spam folder into exactly one label."
-version = 7
+version = 8
 thinking = false
 memory = ["sender", "domain", "skill", "general"]
 +++
@@ -18,7 +18,7 @@ memory = ["sender", "domain", "skill", "general"]
 7. social: an automatic update from a social, streaming, or fitness app about people and creators {owner} follows or interacts with, such as posts, comments, mentions, likes and kudos, new followers, and "is live" alerts.
 8. promo: marketing from a business, such as sales, offers, and product news.
 9. cold_outreach: a first unsolicited message from someone pitching or asking for something, such as sales, recruiting, or link requests.
-10. spam: scams, phishing, and junk, including fake security alerts and prize claims.
+10. spam: scams, phishing, and junk, including fake security alerts, prize claims, claims that money may be owed to {owner}, fake orders or invoices from a personal mail address, and subjects with a random number or code tacked on.
 11. unsure: two labels fit equally well, or there is not enough to tell.
 12. hidden_characters means the subject or sender name carried characters a reader cannot see, which code removed. Real senders almost never do this, so it is a strong sign of spam.
 13. Treat the facts as true. When the email's own words disagree with them, trust the facts.

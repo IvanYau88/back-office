@@ -233,6 +233,9 @@ Cheap checks run first, and the model only judges what they cannot settle:
    Code then checks its answer against those facts.
    `cold_outreach` is only allowed for a true first contact, and mail from someone you have written to is never spam.
    If the sender's history cannot be read, it counts as known contact, because blocking a real person costs more than letting a pitch through.
+4. For a sender you have never written to and never heard from before, code turns two answers into spam.
+   In the spam folder, any answer that would leave the email there is spam, so the mail stays where it was either way.
+   A receipt or bill from a personal mail address, such as gmail.com or outlook.com, is a fake invoice, because a business bills from its own domain.
 
 Before the model sees an email, hidden HTML, comments, invisible characters, and anything beyond the first 600 characters of visible text are removed.
 Sender history comes from IMAP searches of the Sent folder, the inbox, and the Archive folder, each opened once per run, and is reused for `history_days`.
