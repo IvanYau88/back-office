@@ -27,9 +27,10 @@ in `hugo.toml`, `--live` on the command line, and a server that offers MOVE.
 """
 
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import timedelta
+from typing import Any
 
 from hugo.brain.mailstate import (
     MessageRecord,
@@ -38,11 +39,12 @@ from hugo.brain.mailstate import (
     save_sender_history,
     sender_history,
 )
-from hugo.brain.retrieval import recall
+from hugo.brain.retrieval import Recall, recall
 from hugo.brain.store import Actor, Brain, LogKind, Run
 from hugo.mail.imap import Folder, Mailboxes, MailClient
 from hugo.mail.message import MailMessage, parse_message
-from hugo.model.client import DecisionStatus, ModelClient
+from hugo.model.client import Decision, DecisionStatus, ModelClient
+from hugo.secret import Secret
 from hugo.skills.loader import Skill
 from hugo.triage.signals import UNSURE, Signals, label_checks, model_input, settle, signals_for
 
@@ -206,6 +208,96 @@ def run_triage(
     return report
 
 
+@dataclass(frozen=True)
+class EmailDecision:
+    """What Hugo decided for one email, by code or by the model, and where it would go."""
+
+    label: str | None
+    status: str  # labelled, needs_zoe, or model_error
+    decided_by: str  # code, model, or none
+    reason: str
+    planned_folder: str | None
+    seconds: float
+    recall: Recall | None
+    settled_by_lessons: tuple[int, ...]  # promoted lessons that settled it, when code did
+    model_decision: Decision | None  # set when the model was asked
+
+
+def decide_email(
+    brain: Brain,
+    model: ModelClient,
+    run: Run,
+    *,
+    skill: Skill,
+    sender: str,
+    payload: Mapping[str, Any],
+    signals: Signals,
+    item_ref: str,
+    think: bool | None = None,
+    boundary_key: Secret | None = None,
+) -> EmailDecision:
+    """Decide one email the one way Hugo does, for `hugo triage` and the eval alike.
+
+    The retrieval gate fetches memory, code settles the label if it can, and otherwise the
+    model decides under the same checks. Then code plans the folder. Nothing here moves mail,
+    writes the message ledger, or counts lesson firings: callers do what their run needs.
+    """
+    memory = recall(brain, skill, sender=sender or None)
+    settled = settle(signals, memory)
+    model_decision: Decision | None = None
+    if settled is not None:
+        brain.log(
+            run,
+            LogKind.DECISION,
+            Actor.CODE,
+            item_ref=item_ref,
+            data={"label": settled.label, "settled_by": settled.reason},
+        )
+        label: str | None = settled.label
+        status, decided_by, reason, seconds = "labelled", "code", settled.reason, 0.0
+    else:
+        model_decision = model.decide(
+            run,
+            skill,
+            payload,
+            recall=memory,
+            checks=label_checks(signals),
+            item_ref=item_ref,
+            think=think,
+            boundary_key=boundary_key,
+        )
+        seconds = model_decision.wall_ms / 1000
+        if model_decision.status is DecisionStatus.OK and model_decision.output is not None:
+            label = str(model_decision.output["label"])
+            status, decided_by = "labelled", "model"
+            reason = f"model, {model_decision.failed_checks} failed check(s) before passing"
+        elif model_decision.status is DecisionStatus.NEEDS_ZOE:
+            label, status, decided_by = None, "needs_zoe", "none"
+            reason = "the answer failed its checks after every retry"
+        else:
+            label, status, decided_by = None, "model_error", "none"
+            reason = model_decision.reason
+    planned = destination(label, in_spam=signals.in_spam_folder) if status == "labelled" else None
+    brain.log(
+        run,
+        LogKind.ACTION,
+        Actor.CODE,
+        item_ref=item_ref,
+        data={"planned_folder": planned, "moved": False, "dry_run": run.dry_run},
+    )
+    return EmailDecision(
+        label=label,
+        status=status,
+        decided_by=decided_by,
+        reason=reason,
+        planned_folder=planned,
+        seconds=seconds,
+        recall=memory,
+        settled_by_lessons=settled.lessons if settled is not None else (),
+        model_decision=model_decision,
+    )
+
+
 def _triage_one(
     brain: Brain,
     model: ModelClient,
@@ -217,47 +309,18 @@ def _triage_one(
     item_ref: str,
     uid: int,
 ) -> TriagedEmail:
-    memory = recall(brain, skill, sender=message.sender_address or None)
-    settled = settle(signals, memory)
-    if settled is not None:
-        if settled.lessons:
-            brain.record_fired(run, list(settled.lessons), item_ref=item_ref)
-        brain.log(
-            run,
-            LogKind.DECISION,
-            Actor.CODE,
-            item_ref=item_ref,
-            data={"label": settled.label, "settled_by": settled.reason},
-        )
-        label: str | None = settled.label
-        status, decided_by, reason, seconds = "labelled", "code", settled.reason, 0.0
-    else:
-        decision = model.decide(
-            run,
-            skill,
-            model_input(message, signals),
-            recall=memory,
-            checks=label_checks(signals),
-            item_ref=item_ref,
-        )
-        seconds = decision.wall_ms / 1000
-        if decision.status is DecisionStatus.OK and decision.output is not None:
-            label = str(decision.output["label"])
-            status, decided_by = "labelled", "model"
-            reason = f"model, {decision.failed_checks} failed check(s) before passing"
-        elif decision.status is DecisionStatus.NEEDS_ZOE:
-            label, status, decided_by = None, "needs_zoe", "none"
-            reason = "the answer failed its checks after every retry"
-        else:
-            label, status, decided_by, reason = None, "model_error", "none", decision.reason
-    planned = destination(label, in_spam=signals.in_spam_folder) if status == "labelled" else None
-    brain.log(
+    decided = decide_email(
+        brain,
+        model,
         run,
-        LogKind.ACTION,
-        Actor.CODE,
+        skill=skill,
+        sender=message.sender_address,
+        payload=model_input(message, signals),
+        signals=signals,
         item_ref=item_ref,
-        data={"planned_folder": planned, "moved": False, "dry_run": run.dry_run},
     )
+    if decided.settled_by_lessons:
+        brain.record_fired(run, list(decided.settled_by_lessons), item_ref=item_ref)
     return TriagedEmail(
         item_ref=item_ref,
         folder=item_ref.split(":")[1],
@@ -265,13 +328,13 @@ def _triage_one(
         uid=uid,
         sender=message.sender_address,
         subject=message.subject,
-        label=label,
-        status=status,
-        decided_by=decided_by,
-        reason=reason,
-        planned_folder=planned,
+        label=decided.label,
+        status=decided.status,
+        decided_by=decided.decided_by,
+        reason=decided.reason,
+        planned_folder=decided.planned_folder,
         moved=False,
-        seconds=seconds,
+        seconds=decided.seconds,
     )
 
 

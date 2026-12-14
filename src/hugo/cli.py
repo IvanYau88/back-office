@@ -20,6 +20,8 @@ from hugo.brain.retrieval import recall
 from hugo.brain.scopes import ScopeError
 from hugo.brain.store import Brain, FactStatus, LessonStatus
 from hugo.config import AppConfig, ConfigError, load_config
+from hugo.evals.commands import add_eval_commands
+from hugo.evals.dataset import EvalError
 from hugo.mail.imap import MailClient, MailError, connect
 from hugo.mail.policy import MailPolicyError
 from hugo.model.backends import LlamaServerBackend, make_backend
@@ -110,6 +112,7 @@ def build_parser() -> argparse.ArgumentParser:
     checked.set_defaults(handler=_model_check)
 
     _add_mail_commands(groups)
+    add_eval_commands(groups)
 
     skill = groups.add_parser("skill", help="skill files").add_subparsers(
         dest="action", required=True
@@ -168,6 +171,7 @@ def main(argv: Sequence[str] | None = None, out: TextIO | None = None) -> int:
         SecretsError,
         ExportError,
         BoundaryKeyError,
+        EvalError,
     ) as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 1

@@ -6,8 +6,8 @@ It writes two files in `data/eval/`, both readable by their owner only:
   and an empty `label` column. Fill it with one of the triage labels, or leave it blank to
   skip that email.
 - `emails.jsonl`, one line per email with the exact input the model gets, sender facts
-  included. The eval reads it, so a scored run never needs the mail server and gives the same
-  input every time.
+  included, and the signals code decides with. The eval reads it, so a scored run never needs
+  the mail server and gives the same input every time.
 
 Reading is read-only: folders are opened with EXAMINE and messages fetched with BODY.PEEK.
 An existing export is never overwritten unless asked, and then it is kept as a backup first,
@@ -26,7 +26,7 @@ from hugo.brain.store import Actor, Brain, LogKind
 from hugo.mail.imap import MailClient
 from hugo.mail.message import MailMessage, parse_message
 from hugo.triage.pipeline import sender_histories
-from hugo.triage.signals import LABELS, model_input, signals_for
+from hugo.triage.signals import LABELS, model_input, signals_for, signals_record
 
 CSV_NAME = "emails.csv"
 INPUTS_NAME = "emails.jsonl"
@@ -105,6 +105,7 @@ def export_for_labelling(
                     "id": item_id,
                     "in_spam": in_spam,
                     "sender": message.sender_address,
+                    "signals": signals_record(signals),
                     "input": payload,
                 }
                 inputs.write(json.dumps(record, ensure_ascii=False) + "\n")

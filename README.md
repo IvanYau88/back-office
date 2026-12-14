@@ -190,7 +190,7 @@ Cheap checks run first, and the model only judges what they cannot settle:
    If the sender's history cannot be read, it counts as known contact, because blocking a real person costs more than letting a pitch through.
 
 Before the model sees an email, hidden HTML, comments, invisible characters, and anything beyond the first 600 characters of visible text are removed.
-Sender history comes from IMAP searches of the Sent folder and the inbox, and is reused for `history_days`.
+Sender history comes from IMAP searches of the Sent folder, the inbox, and the Archive folder, each opened once per run, and is reused for `history_days`.
 
 ### Label emails for the eval
 
@@ -200,6 +200,29 @@ uv run hugo mail export      # about 100 recent emails: 80 from the inbox, 20 fr
 
 It writes `data/eval/emails.csv` with an empty `label` column for you to fill in with one of the labels above, and `data/eval/emails.jsonl` with exactly what the model will see for each email, so the eval can run offline.
 An existing export is never overwritten unless you pass `--force`, and then the old one is kept as a backup.
+
+### Score Hugo against your labels, and the release gate
+
+```
+uv run hugo eval run --name baseline           # score every labelled email, offline
+uv run hugo eval compare RUN_A RUN_B           # two runs side by side on the same emails
+uv run hugo eval baseline set RUN              # approve a run as the baseline
+uv run hugo eval gate RUN                      # exit 0 only if RUN is no worse than it
+```
+
+`hugo eval run` reads only `data/eval/`, never the mailbox.
+Each labelled email goes through the same decision code as `hugo triage`: memory, settle by code, the model under the same checks, and the planned folder.
+Rows with a blank label are skipped, and an unknown label is refused with its row id.
+A run is saved in `data/eval/runs/<run id>.json`, readable by you only, with ids and decisions but no email text, and with what produced it: model, backend, thinking, skill version and file hash, prompt hash, git commit, and the facts and lessons used.
+`--model`, `--backend`, `--base-url`, and `--think on|off` change the model for that run only; `hugo.toml` is never edited.
+`--keys N` also decides each model-decided email again under N random boundary keys and reports the emails whose answer flipped.
+
+The metrics are accuracy with a 95% Wilson interval, per-label precision and recall, a confusion matrix, check failures, needs-Zoe and model-error counts, and time and speed.
+Two numbers count the mistakes that keep mail from you:
+`missed_important` is important mail Hugo labelled anything else, and `hidden_from_zoe` is important or personal mail Hugo would move to Hugo/Review or leave in the spam folder.
+
+The gate passes only if, against the baseline and on the same labelled emails, accuracy did not drop and neither `missed_important` nor `hidden_from_zoe` rose.
+Runs on different emails, different labels, or different model inputs are refused instead of compared.
 
 ## Skills
 

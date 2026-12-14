@@ -9,6 +9,7 @@ from hugo.mail.imap import MailClient
 from tests.fakes import FakeLlamaServer, FakeOllama, fake_port
 from tests.mail_fakes import FakeImap, raw_email
 from tests.skill_fakes import write_skill
+from tests.test_evals import RIGHT, ROWS, write_eval_set
 
 CONFIG = """
 [model]
@@ -361,3 +362,81 @@ def test_model_check_on_llama_server_reports_reasoning_tokens_and_the_switch(
     assert "reasoning 25 tokens in total, 5 per probe" in out
     assert "warning: thinking was off, but the model reasoned anyway on 5 of 5 probes" in out
     assert {b["chat_template_kwargs"]["reasoning_effort"] for b in fake.chats} == {"none"}
+
+
+def eval_setup(tmp_path: Path, answers: list[str]) -> tuple[Path, FakeOllama]:
+    fake = FakeOllama(answers=[json.dumps({"label": a}) for a in answers])
+    config = model_check_config(tmp_path, fake)
+    skills = tmp_path / "skills"
+    skills.mkdir(exist_ok=True)
+    (skills / "yahoo-triage.md").write_text(
+        (Path(__file__).resolve().parents[1] / "skills" / "yahoo-triage.md").read_text()
+    )
+    write_eval_set(tmp_path / "data" / "eval", ROWS)
+    return config, fake
+
+
+def run_ids(tmp_path: Path) -> list[str]:
+    runs = sorted(
+        (tmp_path / "data" / "eval" / "runs").glob("*.json"), key=lambda p: p.stat().st_mtime_ns
+    )
+    return [p.stem for p in runs]
+
+
+def test_eval_run_baseline_and_gate_from_the_command_line(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    worse = ["receipts_bills", "personal", "promo", "personal", "promo"]
+    config, fake = eval_setup(tmp_path, RIGHT + RIGHT + worse)
+    code, out = hugo(config, "eval", "run", "--name", "base", "--think", "off")
+    assert code == 0
+    assert "  1/6 ok " in out
+    assert "accuracy          6/6 = 100.0%" in out
+    assert "missed_important  0 of 1" in out
+    assert "confusion matrix" in out
+    assert "important or personal emails Hugo got wrong: 0" in out
+    assert fake.chats[0]["think"] is False
+    assert hugo(config, "eval", "baseline", "set", "base")[0] == 0
+    assert hugo(config, "eval", "run", "--name", "same")[0] == 0
+    code, out = hugo(config, "eval", "gate", "same")
+    assert (code, out.splitlines()[-1]) == (0, "gate passed")
+    assert hugo(config, "eval", "run", "--name", "worse")[0] == 0
+    code, out = hugo(config, "eval", "gate", "worse")
+    assert code == 1
+    assert "FAIL  missed_important did not rise: 1 of 1 important emails missed" in out
+    assert (
+        out.splitlines()[-1] == "gate failed: accuracy did not drop; missed_important did not rise"
+    )
+    code, out = hugo(config, "eval", "compare", "base", "worse")
+    assert code == 0
+    assert "emails whose answer changed: 1" in out
+    assert "Contract due Friday" in out
+    capsys.readouterr()
+
+
+def test_the_gate_refuses_without_a_baseline_or_on_other_emails(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config, _ = eval_setup(tmp_path, RIGHT + RIGHT[:-1])
+    assert hugo(config, "eval", "run")[0] == 0
+    (first,) = run_ids(tmp_path)
+    assert hugo(config, "eval", "gate", first)[0] == 1
+    assert "no baseline yet" in capsys.readouterr().err
+    assert hugo(config, "eval", "baseline", "set", first)[0] == 0
+    write_eval_set(tmp_path / "data" / "eval", ROWS[:-1])
+    assert hugo(config, "eval", "run")[0] == 0
+    second = run_ids(tmp_path)[-1]
+    assert hugo(config, "eval", "gate", second)[0] == 1
+    assert "did not score the same labelled emails" in capsys.readouterr().err
+
+
+def test_eval_run_overrides_the_model_for_one_run_only(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config, _ = eval_setup(tmp_path, [])
+    before = config.read_text()
+    assert hugo(config, "eval", "run", "--base-url", "http://192.168.1.5:11434")[0] == 1
+    assert "loopback" in capsys.readouterr().err
+    assert hugo(config, "eval", "run", "--model", "other-model:1b")[0] == 1
+    assert "other-model:1b" in capsys.readouterr().err
+    assert config.read_text() == before

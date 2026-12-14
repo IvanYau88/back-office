@@ -40,7 +40,7 @@ This file is the project's committed home for project-intrinsic agent knowledge:
 - Commits never carry an agent co-author line.
 - Committed eval reports and results in `docs/evals/` are history from before the restart.
   Never edit a results file.
-  `evals/stats.py` is kept for the Stage 4 release gate.
+  Stage 4 lives in `src/hugo/evals/`: `hugo eval` scores `data/eval/` through `triage.pipeline.decide_email`, the same path as `hugo triage`, and never counts lesson firings or writes the message ledger.
 
 ## Maintaining this file
 

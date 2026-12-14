@@ -82,6 +82,33 @@ class Settled:
     lessons: tuple[int, ...] = ()
 
 
+def signals_record(signals: Signals) -> dict[str, Any]:
+    """`signals` as plain JSON values, for the eval export."""
+    return dict(signals.__dict__)
+
+
+def signals_from_record(record: Mapping[str, Any]) -> Signals:
+    """The `Signals` that `signals_record` wrote. Raises ValueError on a missing or bad field."""
+    fields = Signals.__dataclass_fields__
+    if set(record) != set(fields):
+        missing, extra = sorted(set(fields) - set(record)), sorted(set(record) - set(fields))
+        raise ValueError(f"signals fields differ: missing {missing}, unexpected {extra}")
+    for name in ("zoe_wrote_to", "received_before"):
+        value = record[name]
+        if value is not None and (type(value) is not int or value < 0):
+            raise ValueError(f"signals {name} must be a count or null, not {value!r}")
+    for name in set(fields) - {"zoe_wrote_to", "received_before"}:
+        if type(record[name]) is not bool:
+            raise ValueError(f"signals {name} must be true or false, not {record[name]!r}")
+    return Signals(**record)
+
+
+def on_newsletter_platform(domain: str) -> bool:
+    return any(
+        domain == platform or domain.endswith("." + platform) for platform in NEWSLETTER_PLATFORMS
+    )
+
+
 def signals_for(message: MailMessage, history: SenderHistory | None, *, in_spam: bool) -> Signals:
     domain = message.sender_domain
     text = f"{message.subject} {message.snippet[:200]}".lower()
@@ -94,10 +121,7 @@ def signals_for(message: MailMessage, history: SenderHistory | None, *, in_spam:
         list_unsubscribe=message.list_unsubscribe,
         sent_to_a_list=message.bulk,
         automatic_sender=message.automatic_sender,
-        newsletter_platform=any(
-            domain == platform or domain.endswith("." + platform)
-            for platform in NEWSLETTER_PLATFORMS
-        ),
+        newsletter_platform=on_newsletter_platform(domain),
         receipt_words=any(word in text for word in RECEIPT_WORDS),
     )
 
