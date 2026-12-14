@@ -103,6 +103,6 @@ def test_an_export_needs_a_read_only_client(tmp_path: Path) -> None:
         )
 
 
-def test_the_label_help_lists_every_label_including_notification() -> None:
-    assert "notification" in LABELS
+def test_the_label_help_lists_every_label_including_notification_and_social() -> None:
+    assert {"notification", "social"} <= set(LABELS)
     assert all(label in label_help() for label in LABELS)

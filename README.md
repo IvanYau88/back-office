@@ -205,7 +205,7 @@ uv run hugo triage           # a dry run: reads and labels, moves nothing
 ```
 
 Folders are found with LIST, never assumed: the spam folder is the one with the `\Junk` flag, or a folder named like Bulk, Spam, or Junk.
-Each email gets one label: important, personal, receipts_bills, newsletter, notification, promo, cold_outreach, or spam, or it is left for you as unsure or "needs owner".
+Each email gets one label: important, personal, receipts_bills, newsletter, notification, social, promo, cold_outreach, or spam, or it is left for you as unsure or "needs owner".
 
 | Found in | Label | Goes to |
 |---|---|---|
@@ -213,6 +213,7 @@ Each email gets one label: important, personal, receipts_bills, newsletter, noti
 | inbox | receipts_bills | Hugo/Receipts |
 | inbox | newsletter | Hugo/Newsletters |
 | inbox | notification | Hugo/Notifications |
+| inbox | social | Hugo/Social |
 | inbox | promo | Hugo/Promo |
 | inbox | cold_outreach | Hugo/Cold |
 | inbox | spam | Hugo/Review, never deleted |

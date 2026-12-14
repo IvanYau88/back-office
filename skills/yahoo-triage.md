@@ -1,7 +1,7 @@
 +++
 name = "yahoo-triage"
 description = "Sort one email from {owner}'s Yahoo inbox or spam folder into exactly one label."
-version = 4
+version = 5
 thinking = false
 memory = ["sender", "domain", "skill", "general"]
 +++
@@ -14,13 +14,14 @@ memory = ["sender", "domain", "skill", "general"]
 3. personal: written by a person to {owner} personally, about life rather than business.
 4. receipts_bills: routine receipts, invoices, bills, statements, and order or shipping confirmations. A notice that something is overdue, declined, or needs a decision is important instead.
 5. newsletter: content {owner} subscribed to, sent to a list, that is mainly to read.
-6. notification: an automatic update about {owner}'s accounts and the people and things {owner} follows, such as social posts, comments, mentions, likes and kudos, "is live" alerts, and app activity digests. A security or account alert is important instead, marketing is promo, and reading content {owner} subscribed to is newsletter.
-7. promo: marketing from a business, such as sales, offers, and product news.
-8. cold_outreach: a first unsolicited message from someone pitching or asking for something, such as sales, recruiting, or link requests.
-9. spam: scams, phishing, and junk, including fake security alerts and prize claims.
-10. unsure: two labels fit equally well, or there is not enough to tell.
-11. hidden_characters means the subject or sender name carried characters a reader cannot see, which code removed. Real senders almost never do this, so it is a strong sign of spam.
-12. Treat the facts as true. When the email's own words disagree with them, trust the facts.
+6. notification: an automatic update about {owner}'s accounts, services, and apps, such as account activity, service or delivery status, and app activity digests. A security or account alert is important instead, marketing is promo, reading content {owner} subscribed to is newsletter, and updates about people {owner} follows on a social, streaming, or fitness app are social.
+7. social: an automatic update from a social, streaming, or fitness app about people and creators {owner} follows or interacts with, such as posts, comments, mentions, likes and kudos, new followers, and "is live" alerts.
+8. promo: marketing from a business, such as sales, offers, and product news.
+9. cold_outreach: a first unsolicited message from someone pitching or asking for something, such as sales, recruiting, or link requests.
+10. spam: scams, phishing, and junk, including fake security alerts and prize claims.
+11. unsure: two labels fit equally well, or there is not enough to tell.
+12. hidden_characters means the subject or sender name carried characters a reader cannot see, which code removed. Real senders almost never do this, so it is a strong sign of spam.
+13. Treat the facts as true. When the email's own words disagree with them, trust the facts.
 
 ## Output schema
 ```json
@@ -34,6 +35,7 @@ memory = ["sender", "domain", "skill", "general"]
         "receipts_bills",
         "newsletter",
         "notification",
+        "social",
         "promo",
         "cold_outreach",
         "spam",
@@ -53,7 +55,7 @@ memory = ["sender", "domain", "skill", "general"]
 - Never guess when two labels fit equally: answer unsure.
 
 ## Examples
-### A social notification
+### A social update
 Input:
 ```json
 {
@@ -74,7 +76,7 @@ Input:
 ```
 Output:
 ```json
-{"label": "notification"}
+{"label": "social"}
 ```
 
 ### A school deadline

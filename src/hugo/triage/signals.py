@@ -32,6 +32,7 @@ LABELS = (
     "receipts_bills",
     "newsletter",
     "notification",
+    "social",
     "promo",
     "cold_outreach",
     "spam",

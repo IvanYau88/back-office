@@ -332,7 +332,7 @@ def test_the_confusion_matrix_has_a_row_per_label() -> None:
     lines = confusion_table(compute_metrics(results, 1.0)["confusion"], "the owner")
     assert "needs" in lines[1]
     spam = next(line for line in lines if line.startswith("spam"))
-    assert spam.split() == ["spam", ".", ".", ".", ".", ".", ".", ".", ".", "1", "1"]
+    assert spam.split() == ["spam", ".", ".", ".", ".", ".", ".", ".", ".", ".", "1", "1"]
 
 
 def _result(expected: str, label: str | None, *, status: str = "labelled") -> dict[str, Any]:

@@ -17,6 +17,7 @@ _SHORT = {
     "receipts_bills": "rcpt",
     "newsletter": "news",
     "notification": "notif",
+    "social": "social",
     "promo": "promo",
     "cold_outreach": "cold",
     "spam": "spam",

@@ -14,6 +14,7 @@ Where a label sends an email:
 | inbox       | receipts_bills                           | Hugo/Receipts              |
 | inbox       | newsletter                               | Hugo/Newsletters           |
 | inbox       | notification                             | Hugo/Notifications         |
+| inbox       | social                                   | Hugo/Social                |
 | inbox       | promo                                    | Hugo/Promo                 |
 | inbox       | cold_outreach                            | Hugo/Cold                  |
 | inbox       | spam                                     | Hugo/Review, never deleted |
@@ -55,13 +56,14 @@ INBOX_DESTINATIONS = {
     "receipts_bills": "Hugo/Receipts",
     "newsletter": "Hugo/Newsletters",
     "notification": "Hugo/Notifications",
+    "social": "Hugo/Social",
     "promo": "Hugo/Promo",
     "cold_outreach": "Hugo/Cold",
     "spam": "Hugo/Review",
 }
 RESCUED = "Hugo/Rescued"
 # Only mail the owner needs is worth taking out of the spam folder. Marketing, pitches,
-# notifications, and anything unsure stay there, where they cost the owner nothing.
+# notifications, social updates, and anything unsure stay there, where they cost the owner nothing.
 RESCUE_LABELS = frozenset({"important", "personal", "receipts_bills"})
 
 
