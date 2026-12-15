@@ -37,6 +37,7 @@ class EventStatus(StrEnum):
 class EventKind(StrEnum):
     TRIAGE_NIGHTLY = "triage_nightly"
     NEW_MAIL = "new_mail"
+    ACTION_APPROVED = "action_approved"
 
 
 class TimerAction(StrEnum):

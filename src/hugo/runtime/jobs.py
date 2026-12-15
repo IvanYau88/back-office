@@ -11,41 +11,28 @@ counted as decided, so the attempt fails and the event is retried, up to the cap
 
 import hashlib
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
-from typing import Protocol
 
 from hugo.brain.mailstate import ACCOUNT
 from hugo.brain.store import Actor, Brain, LogKind, Run
 from hugo.config import AppConfig
 from hugo.mail.imap import MailClient
 from hugo.model.client import ModelClient
+from hugo.runtime.actions import propose_moves
+from hugo.runtime.base import (
+    ACTION_WAITING,
+    EMAIL_NEEDS_OWNER,
+    Job,
+    JobFailedError,
+    JobResult,
+)
+from hugo.runtime.clock import system_clock
 from hugo.runtime.store import Event, EventKind
 from hugo.skills.loader import load_skill
 from hugo.triage.pipeline import SKILL_NAME, NewMail, TriagePlan, triage_in_run
 
 MAX_INSTRUCTIONS_BYTES = 64_000
-EMAIL_NEEDS_OWNER = "email_needs_owner"
-
-
-class JobFailedError(Exception):
-    """The job finished but must be retried, such as when the model was unreachable."""
-
-
-@dataclass
-class JobResult:
-    """What a job reports: pointers (item ref, Message-ID) to what needs the owner."""
-
-    needs_owner: list[tuple[str, str]] = field(default_factory=list)
-    counts: dict[str, int] = field(default_factory=dict)
-
-
-class Job(Protocol):
-    skill: str
-
-    def __call__(
-        self, brain: Brain, run: Run, events: Sequence[Event], *, earlier: Sequence[str]
-    ) -> JobResult: ...
 
 
 def load_instructions(brain: Brain, run: Run, path: Path) -> str | None:
@@ -100,6 +87,7 @@ def decided_in(brain: Brain, runs: Sequence[str]) -> Callable[[str, int, int], b
 
 class TriageJob:
     skill = SKILL_NAME
+    dry_run = True  # the runtime triages only in a dry run; moves wait for the owner
 
     def __init__(
         self,
@@ -107,10 +95,12 @@ class TriageJob:
         *,
         open_mail: Callable[[], MailClient],
         open_model: Callable[[Brain], ModelClient],
+        clock: Callable[[], datetime] = system_clock,
     ) -> None:
         self._config = config
         self._open_mail = open_mail
         self._open_model = open_model
+        self._clock = clock
 
     def __call__(
         self, brain: Brain, run: Run, events: Sequence[Event], *, earlier: Sequence[str]
@@ -146,12 +136,21 @@ class TriageJob:
             f"ORDER BY id",
             (ACCOUNT, *earlier, run.id),
         ).fetchall()
+        proposed = propose_moves(brain, run, [*earlier, run.id], now=self._clock())
+        waiting = (
+            [f"action:{a}" for a in proposed] if config.triage.allow_moves else []
+        )  # with live moves off an approval could do nothing, so no nudge
         return JobResult(
+            actions_waiting=waiting,
             needs_owner=[
                 (f"yahoo:{r['folder']}:{r['uidvalidity']}:{r['uid']}", r["message_id"])
                 for r in rows
             ],
-            counts={"emails": len(report.emails), "skipped": report.skipped},
+            counts={
+                "emails": len(report.emails),
+                "skipped": report.skipped,
+                "actions_proposed": len(proposed),
+            },
         )
 
 
@@ -161,3 +160,6 @@ def _new_mail(payload: Mapping[str, object]) -> NewMail:
         after_uid=int(str(payload["after_uid"])),
         uidnext=int(str(payload["uidnext"])),
     )
+
+
+__all__ = ["ACTION_WAITING", "EMAIL_NEEDS_OWNER", "Job", "JobFailedError", "JobResult"]

@@ -328,10 +328,8 @@ def test_the_owner_profile_holds_one_row_at_most(tmp_path: Path) -> None:
 
 def test_two_processes_opening_an_old_file_at_once_migrate_it_once(tmp_path: Path) -> None:
     path = tmp_path / "state.db"
-    first = connect(path)
-    first.execute(f"PRAGMA user_version = {SCHEMA_VERSION - 1}")
-    first.execute("DROP TABLE notify_items")
-    first.execute("DROP TABLE notify_sends")
+    first = sqlite3.connect(path, isolation_level=None)
+    migrate(first, target=SCHEMA_VERSION - 1)
 
     class LateProcess:
         """Read the old version, then waited for the lock while the first process migrated."""

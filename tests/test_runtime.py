@@ -538,7 +538,7 @@ def test_nightly_triage_runs_the_dry_run_triage_through_the_worker(
     report = worker.run_once()
     assert report is not None
     assert report.status == "done", report
-    assert report.counts == {"emails": 6, "skipped": 0}
+    assert report.counts == {"emails": 6, "skipped": 0, "actions_proposed": 4}
     assert store.event(world.brain, event_id).status is EventStatus.DONE
     assert world.imap.changes() == []  # a dry run: EXAMINE only, no SELECT and no MOVE
     assert all(n == 1 for n in world.decisions().values())
@@ -596,7 +596,7 @@ def test_a_worker_killed_after_the_work_but_before_the_commit_repeats_nothing(
     report = restarted.run_once()
     assert report is not None
     assert report.status == "done"
-    assert report.counts == {"emails": 0, "skipped": 6}
+    assert report.counts == {"emails": 0, "skipped": 6, "actions_proposed": 0}
     assert store.event(world.brain, event_id).attempts == 2
     assert all(n == 1 for n in world.decisions().values())
     assert len(world.decisions()) == 6

@@ -7,11 +7,13 @@ import time
 from collections.abc import Callable
 from typing import Any, NoReturn, TextIO
 
+from hugo.brain.db import BrainError
 from hugo.brain.mirror import mirror_after_runs
 from hugo.brain.store import Actor, Brain, LogKind
 from hugo.config import AppConfig
 from hugo.notify.dispatch import dispatch, recover_sending, summary
 from hugo.notify.policy import TEST_MESSAGE, NotifyPolicyError
+from hugo.runtime.actions import ActionJob, actions, approve, reject
 from hugo.runtime.clock import iso, parse_iso, system_clock
 from hugo.runtime.jobs import TriageJob
 from hugo.runtime.scheduler import TickReport, mail_poll, run_scheduler
@@ -52,6 +54,20 @@ def add_runtime_commands(groups: Any) -> None:
     notify.add_parser("test", help="send one fixed test message to the channel").set_defaults(
         handler=_notify_test
     )
+    acting = groups.add_parser(
+        "actions", help="moves Hugo wants, waiting for your approval"
+    ).add_subparsers(dest="action", required=True)
+    listed = acting.add_parser("list", help="pending moves, or every one with --all")
+    listed.add_argument("--all", action="store_true")
+    listed.set_defaults(handler=_actions_list)
+    for name, handler, what in (
+        ("approve", _actions_approve, "approve moves; needs allow_moves = true"),
+        ("reject", _actions_reject, "reject moves"),
+    ):
+        sub = acting.add_parser(name, help=what)
+        sub.add_argument("ids", nargs="*", type=int)
+        sub.add_argument("--all", action="store_true", help="every pending move")
+        sub.set_defaults(handler=handler)
     shown = groups.add_parser("outbox", help="show what Hugo has for you, and mark it shown")
     shown.add_argument("--all", action="store_true", help="include what was already shown")
     shown.set_defaults(handler=_outbox)
@@ -107,7 +123,13 @@ def _worker(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
     worker = Worker(
         brain,
         config,
-        {EventKind.TRIAGE_NIGHTLY: triage, EventKind.NEW_MAIL: triage},
+        {
+            EventKind.TRIAGE_NIGHTLY: triage,
+            EventKind.NEW_MAIL: triage,
+            EventKind.ACTION_APPROVED: ActionJob(
+                config, open_mail=lambda live: mail_client(config, live=live), clock=system_clock
+            ),
+        },
         clock=system_clock,
         db_path=config.paths.state_db,
         after_commit=mirror_after_runs(config.paths.memory_mirror),
@@ -201,6 +223,69 @@ def _notify_test(args: argparse.Namespace, config: AppConfig, out: TextIO) -> in
     return 0 if result.ok else 1
 
 
+def _actions_list(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
+    brain = _open(config)
+    try:
+        statuses = (
+            ("pending", "approved", "executing", "done", "rejected", "stale", "expired")
+            if args.all
+            else ("pending",)
+        )
+        found = actions(brain, statuses=statuses)
+    finally:
+        brain.close()
+    if not found:
+        print("no moves waiting" if not args.all else "no moves yet", file=out)
+        return 0
+    for item in found:
+        subject = " ".join(item.subject.split())[:60]
+        reason = f" ({item.reason})" if item.reason else ""
+        print(
+            f"{item.id:>5} [{item.status}] {item.folder} uid {item.uid} -> {item.target} "
+            f"({item.label}) {subject}{reason}",
+            file=out,
+        )
+    if not config.triage.allow_moves:
+        print("live moves are off (allow_moves = false), so these cannot be approved", file=out)
+    return 0
+
+
+def _chosen(brain: Brain, args: argparse.Namespace) -> list[int]:
+    if args.all == bool(args.ids):
+        raise BrainError("name action ids, or use --all, but not both")
+    return [a.id for a in actions(brain)] if args.all else list(args.ids)
+
+
+def _actions_approve(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
+    brain = _open_mirrored(config)
+    try:
+        ids = _chosen(brain, args)
+        with brain.run(RUNTIME_SKILL, dry_run=not config.triage.allow_moves) as run:
+            made = approve(brain, run, ids, config=config, now=system_clock())
+    finally:
+        brain.close()
+    print(f"approved {len(ids)} move(s); the worker runs them (events {made})", file=out)
+    return 0
+
+
+def _actions_reject(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
+    brain = _open_mirrored(config)
+    try:
+        ids = _chosen(brain, args)
+        with brain.run(RUNTIME_SKILL, dry_run=True) as run:
+            reject(brain, run, ids, now=system_clock())
+    finally:
+        brain.close()
+    print(f"rejected {len(ids)} move(s)", file=out)
+    return 0
+
+
+def _open_mirrored(config: AppConfig) -> Brain:
+    return Brain.open(
+        config.paths.state_db, after_run=mirror_after_runs(config.paths.memory_mirror)
+    )
+
+
 def _status(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
     brain = _open(config)
     try:
@@ -242,6 +327,9 @@ def _status(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
                 f"last fired {timer_row.last_fired or 'never'}{extra}",
                 file=out,
             )
+        proposed = actions(brain, statuses=("pending", "approved", "executing"))
+        moves = "on" if config.triage.allow_moves else "off, so nothing can be approved"
+        print(f"actions: {len(proposed)} waiting (hugo actions list); live moves {moves}", file=out)
         waiting = outbox(brain, pending_only=True)
         print(f"outbox: {len(waiting)} to show (hugo outbox)", file=out)
         try:

@@ -188,6 +188,112 @@ _ROLE_MIGRATION = (
     """
 )
 
+
+# 9: see _MIGRATIONS. Rebuilt tables keep every row, id, and AUTOINCREMENT counter.
+_APPROVALS_MIGRATION = (
+    """
+    CREATE TABLE new_events (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        source     TEXT NOT NULL CHECK (source IN ('timer', 'mail', 'owner')),
+        source_id  TEXT NOT NULL CHECK (length(source_id) BETWEEN 1 AND 200),
+        kind       TEXT NOT NULL CHECK (kind IN ('triage_nightly', 'new_mail',
+                                                 'action_approved')),
+        payload    TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(payload)),
+        status     TEXT NOT NULL CHECK (status IN ('pending', 'running', 'done', 'needs_owner')),
+        attempts   INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+        last_error TEXT CHECK (last_error IS NULL OR length(last_error) <= 200),
+        run_id     TEXT REFERENCES runs (id),
+        created_at TEXT NOT NULL,
+        not_before TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        done_at    TEXT,
+        UNIQUE (source, source_id),
+        CHECK (status IS NOT 'running' OR run_id IS NOT NULL),
+        CHECK ((status IN ('done', 'needs_owner')) = (done_at IS NOT NULL))
+    ) STRICT;
+    INSERT INTO new_events SELECT id, source, source_id, kind, payload, status, attempts,
+        last_error, run_id, created_at, not_before, updated_at, done_at FROM events ORDER BY id;
+    """
+    + _keep_sequence("events")
+    + """
+    DROP TABLE events;
+    ALTER TABLE new_events RENAME TO events;
+    CREATE INDEX events_status ON events (status, not_before);
+
+    CREATE TABLE new_reported (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        what        TEXT NOT NULL CHECK (what IN ('email_needs_owner', 'event_needs_owner',
+                                                  'action_waiting')),
+        pointer     TEXT NOT NULL CHECK (length(pointer) BETWEEN 1 AND 200),
+        message_id  TEXT NOT NULL DEFAULT '',
+        outbox_id   INTEGER NOT NULL REFERENCES outbox (id),
+        reported_at TEXT NOT NULL,
+        UNIQUE (what, pointer)
+    ) STRICT;
+    INSERT INTO new_reported SELECT id, what, pointer, message_id, outbox_id, reported_at
+        FROM reported ORDER BY id;
+    """
+    + _keep_sequence("reported")
+    + """
+    DROP TABLE reported;
+    ALTER TABLE new_reported RENAME TO reported;
+
+    CREATE TABLE new_notify_sends (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        channel    TEXT NOT NULL CHECK (channel IN ('discord')),
+        status     TEXT NOT NULL CHECK (status IN ('sending', 'retry', 'sent', 'failed',
+                                                  'unknown')),
+        emails     INTEGER NOT NULL CHECK (emails >= 0),
+        jobs       INTEGER NOT NULL CHECK (jobs >= 0),
+        actions    INTEGER NOT NULL DEFAULT 0 CHECK (actions >= 0),
+        attempts   INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+        last_error TEXT CHECK (last_error IS NULL OR length(last_error) <= 200),
+        not_before TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        sent_at    TEXT,
+        CHECK ((status IS 'sent') = (sent_at IS NOT NULL)),
+        CHECK (emails + jobs + actions > 0)
+    ) STRICT;
+    INSERT INTO new_notify_sends (id, channel, status, emails, jobs, attempts, last_error,
+        not_before, created_at, updated_at, sent_at)
+        SELECT id, channel, status, emails, jobs, attempts, last_error, not_before, created_at,
+               updated_at, sent_at FROM notify_sends ORDER BY id;
+    """
+    + _keep_sequence("notify_sends")
+    + """
+    DROP TABLE notify_sends;
+    ALTER TABLE new_notify_sends RENAME TO notify_sends;
+
+    CREATE TABLE pending_actions (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind        TEXT NOT NULL CHECK (kind IN ('move')),
+        account     TEXT NOT NULL,
+        folder      TEXT NOT NULL,
+        uidvalidity INTEGER NOT NULL,
+        uid         INTEGER NOT NULL,
+        message_id  TEXT NOT NULL DEFAULT '',
+        target      TEXT NOT NULL CHECK (target GLOB 'Hugo/?*' AND target NOT GLOB 'Hugo/*/*'),
+        label       TEXT NOT NULL,
+        status      TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'executing', 'done',
+                                                    'rejected', 'stale', 'expired')),
+        decided_by  TEXT CHECK (decided_by IS NULL OR decided_by IS 'owner'),
+        reason      TEXT CHECK (reason IS NULL OR length(reason) <= 200),
+        run_id      TEXT NOT NULL REFERENCES runs (id),
+        event_id    INTEGER REFERENCES events (id),
+        created_at  TEXT NOT NULL,
+        expires_at  TEXT NOT NULL,
+        decided_at  TEXT,
+        done_at     TEXT,
+        UNIQUE (account, folder, uidvalidity, uid, target),
+        CHECK (status NOT IN ('approved', 'executing', 'done', 'rejected')
+               OR (decided_by IS 'owner' AND decided_at IS NOT NULL)),
+        CHECK (status IS NOT 'done' OR done_at IS NOT NULL)
+    ) STRICT;
+    CREATE INDEX pending_actions_status ON pending_actions (status);
+    """
+)
+
 _MIGRATIONS: tuple[str, ...] = (
     # 1: the first schema.
     """
@@ -485,6 +591,12 @@ _MIGRATIONS: tuple[str, ...] = (
     ) STRICT;
     CREATE INDEX notify_items_send ON notify_items (send_id);
     """,
+    # 9: deferred approvals (Stage 6c). A pending action is one mail move Hugo wants and only
+    # the owner can approve; the schema refuses an approval by anyone else, and a move only
+    # into a folder under Hugo/. Approving makes an event, so `events` takes a new kind, and
+    # `reported` and `notify_sends` learn about actions waiting; those three are rebuilt with
+    # every row and id kept.
+    _APPROVALS_MIGRATION,
 )
 
 SCHEMA_VERSION = len(_MIGRATIONS)

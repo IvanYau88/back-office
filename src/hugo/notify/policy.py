@@ -19,14 +19,9 @@ ALLOWED_HOSTS = frozenset({"discord.com", "discordapp.com"})
 HTTPS_PORT = 443
 _WEBHOOK_PATH = re.compile(r"/api/webhooks/\d{5,25}/[A-Za-z0-9_-]{20,200}")
 TEST_MESSAGE = "Hugo test: notifications work."
-_MESSAGES = (
-    re.compile(r"(1 email needs|([2-9]|[1-9]\d{1,3}) emails need) you, check Hugo\."),
-    re.compile(r"(1 Hugo job needs|([2-9]|[1-9]\d{1,3}) Hugo jobs need) you, check Hugo\."),
-    re.compile(
-        r"(1 email needs|([2-9]|[1-9]\d{1,3}) emails need) you and "
-        r"(1 Hugo job needs|([2-9]|[1-9]\d{1,3}) Hugo jobs need) you too, check Hugo\."
-    ),
-    re.compile(re.escape(TEST_MESSAGE)),
+_COUNT = r"[1-9]\d{0,3}"
+_PART = re.compile(
+    rf"(?P<n>{_COUNT}) (?P<what>emails? needs? you|Hugo jobs? needs? you|actions? waits? for you)"
 )
 
 
@@ -55,21 +50,43 @@ def check_webhook(url: Secret) -> Webhook:
     return Webhook(host=parts.hostname, path=Secret(parts.path))
 
 
-def message(*, emails: int, jobs: int) -> str:
-    """The one sentence for these counts. Code writes it; nothing stored goes in it."""
-    if emails < 0 or jobs < 0 or emails + jobs == 0:
+def message(*, emails: int, jobs: int, actions: int = 0) -> str:
+    """The one sentence for these counts, such as "2 emails need you and 1 action waits for
+    you, check Hugo." Code writes it; nothing stored goes in it."""
+    if min(emails, jobs, actions) < 0 or emails + jobs + actions == 0:
         raise NotifyPolicyError("a notification needs something to tell")
-    email_part = "1 email needs" if emails == 1 else f"{emails} emails need"
-    job_part = "1 Hugo job needs" if jobs == 1 else f"{jobs} Hugo jobs need"
-    if emails and jobs:
-        text = f"{email_part} you and {job_part} you too, check Hugo."
-    else:
-        text = f"{email_part if emails else job_part} you, check Hugo."
-    return check_message(text)
+    return check_message(_sentence(emails, jobs, actions))
+
+
+def _sentence(emails: int, jobs: int, actions: int) -> str:
+    parts = []
+    if emails:
+        parts.append("1 email needs you" if emails == 1 else f"{emails} emails need you")
+    if jobs:
+        parts.append("1 Hugo job needs you" if jobs == 1 else f"{jobs} Hugo jobs need you")
+    if actions:
+        parts.append(
+            "1 action waits for you" if actions == 1 else f"{actions} actions wait for you"
+        )
+    head = ", ".join(parts[:-1])
+    text = f"{head} and {parts[-1]}" if head else parts[-1]
+    return f"{text}, check Hugo."
 
 
 def check_message(text: str) -> str:
-    if not any(pattern.fullmatch(text) for pattern in _MESSAGES):
+    """`text`, if it is exactly the sentence `message` builds for its own counts."""
+    if text == TEST_MESSAGE:
+        return text
+    counts = {"email": 0, "job": 0, "action": 0}
+    for match in _PART.finditer(text):
+        word = match.group("what").split()[0].rstrip("s")
+        key = "job" if word == "Hugo" else word
+        if counts[key]:
+            raise NotifyPolicyError("a notification may only be one of Hugo's fixed sentences")
+        counts[key] = int(match.group("n"))
+    if not any(counts.values()) or text != _sentence(
+        counts["email"], counts["job"], counts["action"]
+    ):
         raise NotifyPolicyError("a notification may only be one of Hugo's fixed sentences")
     return text
 

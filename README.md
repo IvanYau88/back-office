@@ -367,6 +367,23 @@ No sender, subject, amount, or content is ever in it, and `allowed_mentions` is 
   A send cut off by a crash is never sent again, so a nudge can be missed but never repeated; `hugo outbox` still shows everything.
 - `hugo runtime status` shows whether the webhook is set and what was sent, never the URL.
 
+### Approvals (Stage 6c)
+
+Runtime triage stays a dry run, and every move it would make becomes a pending action that only you can approve.
+
+```bash
+uv run hugo actions list            # pending moves, with where each would go
+uv run hugo actions approve 3 7     # or --all; needs allow_moves = true in hugo.toml
+uv run hugo actions reject 4        # or --all
+```
+
+- An action is only ever a move into a folder under `Hugo/`; the schema refuses any other kind or target, and an approval by anyone but you.
+  Deleting, sending, replying, and unsubscribing cannot be approved, because they are not actions at all.
+- Approving needs live moves on, so an approval never waits for the day they are turned on.
+- Each approval becomes an event. The worker re-checks before moving: live moves still on, the ledger shows no move, the email is still in its folder under the same UIDVALIDITY.
+  Anything else makes the action stale, and a move cut off by a crash is found in its target, never made twice.
+- Pending actions expire after 7 days. With live moves on, new ones are a nudge such as "3 actions wait for you, check Hugo."
+
 To run both as services, and keep WSL awake for them, follow `deploy/README.md`.
 
 ## Skills
@@ -426,7 +443,7 @@ src/hugo/
   triage/pipeline.py        the triage run
   triage/rules.py           learned sender rules and their safety checks
   learn/                    corrections, detected moves, candidate lessons, replay, and their commands
-  runtime/                  the always-on runtime: clock, events and timers, scheduler, worker, jobs
+  runtime/                  the always-on runtime: clock, events and timers, scheduler, worker, jobs, approvals
   notify/                   Stage 6b: the notify policy, the Discord sender, and the dispatcher
   wiring.py                 build the model, mail, and Discord clients from the config
   triage/export.py          hugo mail export

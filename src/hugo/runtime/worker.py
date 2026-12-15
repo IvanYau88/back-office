@@ -27,8 +27,8 @@ from pathlib import Path
 
 from hugo.brain.store import Brain, Run, RunStatus
 from hugo.config import AppConfig
+from hugo.runtime.base import ACTION_WAITING, EMAIL_NEEDS_OWNER, Job, JobResult
 from hugo.runtime.clock import Clock, iso
-from hugo.runtime.jobs import EMAIL_NEEDS_OWNER, Job, JobResult
 from hugo.runtime.store import (
     RUNTIME_SKILL,
     Event,
@@ -161,7 +161,7 @@ class Worker:
             return None
         kinds = [kind for kind, candidate in self._jobs.items() if candidate.skill == job.skill]
         with brain.transaction():
-            run = brain.start_run(job.skill, dry_run=True)
+            run = brain.start_run(job.skill, dry_run=getattr(job, "dry_run", True))
             claimed = claim_events(brain, run, now=now, kinds=kinds)
         ids = [item.id for item in claimed]
         report = BatchReport(run_id=run.id, skill=job.skill, events=ids, status="done")
@@ -192,10 +192,11 @@ class Worker:
             pointers = [pointer for pointer, _ in result.needs_owner]
             seen = already_reported(brain, EMAIL_NEEDS_OWNER, pointers)
             new = [(EMAIL_NEEDS_OWNER, p, mid) for p, mid in result.needs_owner if p not in seen]
-            if new:
-                report.outbox_id = add_outbox(
-                    brain, run, _emails_text(len(new)), reported=new, now=now
-                )
+            waiting = already_reported(brain, ACTION_WAITING, result.actions_waiting)
+            actions = [(ACTION_WAITING, p, "") for p in result.actions_waiting if p not in waiting]
+            if new or actions:
+                text = _outbox_text(emails=len(new), actions=len(actions))
+                report.outbox_id = add_outbox(brain, run, text, reported=new + actions, now=now)
             else:
                 nothing_to_send(brain, run)
             brain.finish_run(run, RunStatus.DONE, {"events": len(claimed), **result.counts})
@@ -270,9 +271,16 @@ class Worker:
                 sleep(IDLE_SECONDS)
 
 
-def _emails_text(count: int) -> str:
+def _outbox_text(*, emails: int, actions: int) -> str:
     """Vague on purpose: no sender, subject, or content, ever."""
-    return "1 email needs you, check Hugo" if count == 1 else f"{count} emails need you, check Hugo"
+    parts = []
+    if emails:
+        parts.append("1 email needs you" if emails == 1 else f"{emails} emails need you")
+    if actions:
+        parts.append(
+            "1 action waits for you" if actions == 1 else f"{actions} actions wait for you"
+        )
+    return f"{' and '.join(parts)}, check Hugo"
 
 
 def _pause(point: str) -> None:

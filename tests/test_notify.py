@@ -157,9 +157,7 @@ def test_messages_are_fixed_sentences_built_from_counts() -> None:
     assert message(emails=1, jobs=0) == "1 email needs you, check Hugo."
     assert message(emails=3, jobs=0) == "3 emails need you, check Hugo."
     assert message(emails=0, jobs=2) == "2 Hugo jobs need you, check Hugo."
-    assert (
-        message(emails=2, jobs=1) == "2 emails need you and 1 Hugo job needs you too, check Hugo."
-    )
+    assert message(emails=2, jobs=1) == "2 emails need you and 1 Hugo job needs you, check Hugo."
     with pytest.raises(NotifyPolicyError):
         message(emails=0, jobs=0)
     for text in ("Sam sent you a bill, check Hugo.", "3 emails need you, check Hugo. $40", ""):
@@ -205,7 +203,7 @@ def test_new_outbox_entries_go_out_as_one_vague_message(brain: Brain, discord: F
     needs_owner(brain, emails=1, jobs=1)
     report = send(brain)
     assert report.status == "sent"
-    assert discord.contents == ["3 emails need you and 1 Hugo job needs you too, check Hugo."]
+    assert discord.contents == ["3 emails need you and 1 Hugo job needs you, check Hugo."]
     (request,) = discord.requests
     assert (request["host"], request["port"], request["tls"]) == ("discord.com", 443, True)
     assert set(request["body"]) == {"content", "allowed_mentions"}

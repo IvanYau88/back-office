@@ -32,6 +32,7 @@ This file is the project's committed home for project-intrinsic agent knowledge:
   `tests/integration/` calls the real servers and skips itself when a server or model is missing.
 - Mail: only `src/hugo/mail/imap.py` talks to the mail server, through `GuardedIMAP`, whose `_command` runs `mail/policy.py` `check_command` on every command.
   Widening that allow-list beyond reads and UID MOVE into `Hugo/` folders breaks a hard rule.
+  A runtime move happens only as a pending action the owner approved (`runtime/actions.py`), which the schema enforces; approving needs `allow_moves`.
   Tests use `tests/mail_fakes.py` `FakeImap`, which runs the same check, and never reach Yahoo.
   The model sees `triage/signals.py` `model_input` only, never a raw email; `mail/message.py` strips hidden content first.
   Lint autofixes have turned `\u` escapes into literal invisible characters twice: write them as raw-string regex escapes or `\N{NAME}`.

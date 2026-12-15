@@ -25,8 +25,8 @@ from hugo.brain.store import Actor, Brain, LogKind, Run
 from hugo.config import NotifyChannel, NotifyConfig, quiet_window
 from hugo.notify.discord import SendResult
 from hugo.notify.policy import message
+from hugo.runtime.base import ACTION_WAITING, EMAIL_NEEDS_OWNER
 from hugo.runtime.clock import iso
-from hugo.runtime.jobs import EMAIL_NEEDS_OWNER
 from hugo.runtime.store import LazyRun, LeaseLostError, lazy_run
 from hugo.runtime.worker import EVENT_NEEDS_OWNER
 
@@ -95,14 +95,14 @@ def dispatch(
         claimed = _claim(brain, lazy, config, holder=holder, now=now)
         if isinstance(claimed, DispatchReport):
             return claimed
-        send_id, emails, jobs, attempt = claimed
-        result = sender.send(message(emails=emails, jobs=jobs))
+        send_id, emails, jobs, actions, attempt = claimed
+        result = sender.send(message(emails=emails, jobs=jobs, actions=actions))
         return _record(brain, lazy.get(), send_id, attempt, result, now=now)
 
 
 def _claim(
     brain: Brain, lazy: LazyRun, config: NotifyConfig, *, holder: str, now: datetime
-) -> DispatchReport | tuple[int, int, int, int]:
+) -> DispatchReport | tuple[int, int, int, int, int]:
     """Claim the next send, and commit the claim before anything is sent."""
     with brain.transaction():
         held = brain.conn.execute(
@@ -132,20 +132,20 @@ def _claim(
         if sent_today >= config.max_per_day:
             return DispatchReport(None, "held", "daily limit")
         run = lazy.get()
-        emails, jobs = _counts(brain, new)
+        emails, jobs, actions = _counts(brain, new)
         if retry is None:
             cursor = brain.conn.execute(
-                "INSERT INTO notify_sends (channel, status, emails, jobs, not_before, "
-                "created_at, updated_at) VALUES (?, 'retry', ?, ?, ?, ?, ?)",
-                (config.channel.value, emails, jobs, iso(now), iso(now), iso(now)),
+                "INSERT INTO notify_sends (channel, status, emails, jobs, actions, not_before, "
+                "created_at, updated_at) VALUES (?, 'retry', ?, ?, ?, ?, ?, ?)",
+                (config.channel.value, emails, jobs, actions, iso(now), iso(now), iso(now)),
             )
             send_id, not_before, attempts = int(cursor.lastrowid or 0), iso(now), 0
         else:
             send_id, not_before, attempts = retry["id"], retry["not_before"], retry["attempts"]
             brain.conn.execute(
-                "UPDATE notify_sends SET emails = emails + ?, jobs = jobs + ?, updated_at = ? "
-                "WHERE id = ?",
-                (emails, jobs, iso(now), send_id),
+                "UPDATE notify_sends SET emails = emails + ?, jobs = jobs + ?, "
+                "actions = actions + ?, updated_at = ? WHERE id = ?",
+                (emails, jobs, actions, iso(now), send_id),
             )
         brain.conn.executemany(
             "INSERT INTO notify_items (outbox_id, send_id) VALUES (?, ?)",
@@ -157,7 +157,13 @@ def _claim(
                 LogKind.OUTCOME,
                 Actor.CODE,
                 item_ref=f"send:{send_id}",
-                data={"change": "send_queued", "outbox": new, "emails": emails, "jobs": jobs},
+                data={
+                    "change": "send_queued",
+                    "outbox": new,
+                    "emails": emails,
+                    "jobs": jobs,
+                    "actions": actions,
+                },
             )
         if not_before > iso(now):
             return DispatchReport(send_id, "retry", "waiting to retry")
@@ -167,7 +173,7 @@ def _claim(
             (attempt, iso(now), send_id),
         )
         row = brain.conn.execute(
-            "SELECT emails, jobs FROM notify_sends WHERE id = ?", (send_id,)
+            "SELECT emails, jobs, actions FROM notify_sends WHERE id = ?", (send_id,)
         ).fetchone()
         brain.log(
             run,
@@ -176,19 +182,23 @@ def _claim(
             item_ref=f"send:{send_id}",
             data={"change": "send_started", "attempt": attempt, "channel": config.channel.value},
         )
-    return send_id, row["emails"], row["jobs"], attempt
+    return send_id, row["emails"], row["jobs"], row["actions"], attempt
 
 
-def _counts(brain: Brain, outbox_ids: Sequence[int]) -> tuple[int, int]:
+def _counts(brain: Brain, outbox_ids: Sequence[int]) -> tuple[int, int, int]:
     if not outbox_ids:
-        return 0, 0
+        return 0, 0, 0
     marks = ",".join("?" * len(outbox_ids))
     rows = brain.conn.execute(
         f"SELECT what, count(*) AS n FROM reported WHERE outbox_id IN ({marks}) GROUP BY what",
         tuple(outbox_ids),
     ).fetchall()
     counts = {row["what"]: row["n"] for row in rows}
-    return counts.get(EMAIL_NEEDS_OWNER, 0), counts.get(EVENT_NEEDS_OWNER, 0)
+    return (
+        counts.get(EMAIL_NEEDS_OWNER, 0),
+        counts.get(EVENT_NEEDS_OWNER, 0),
+        counts.get(ACTION_WAITING, 0),
+    )
 
 
 def _record(
