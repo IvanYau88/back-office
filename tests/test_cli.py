@@ -444,3 +444,91 @@ def test_eval_run_overrides_the_model_for_one_run_only(
     assert hugo(config, "eval", "run", "--model", "other-model:1b")[0] == 1
     assert "other-model:1b" in capsys.readouterr().err
     assert config.read_text() == before
+
+
+def test_the_test_set_has_its_own_runs_and_baseline(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config, _ = eval_setup(tmp_path, RIGHT * 3)
+    test_dir = tmp_path / "data" / "eval" / "test"
+    write_eval_set(test_dir, ROWS)
+    code, out = hugo(config, "eval", "run", "--set", "test", "--name", "held")
+    assert code == 0
+    assert "of the test set" in out
+    assert "eval set  test" in out
+    (saved,) = (test_dir / "runs").glob("*.json")
+    assert json.loads(saved.read_text())["set"] == "test"
+    assert run_ids(tmp_path) == []
+    assert hugo(config, "eval", "gate", "held", "--set", "test")[0] == 1
+    assert "`hugo eval baseline set RUN --set test`" in capsys.readouterr().err
+    code, out = hugo(config, "eval", "baseline", "set", "held", "--set", "test")
+    assert (code, out.split(" is now")[0]) == (0, "test baseline")
+    assert (test_dir / "baseline.json").is_file()
+    assert not (tmp_path / "data" / "eval" / "baseline.json").exists()
+    assert hugo(config, "eval", "run", "--set", "test", "--name", "again")[0] == 0
+    code, out = hugo(config, "eval", "gate", "again", "--set", "test")
+    assert code == 0
+    assert "of the test set" in out.splitlines()[0]
+    # The dev set still has no baseline of its own.
+    assert hugo(config, "eval", "run", "--name", "dev")[0] == 0
+    assert hugo(config, "eval", "gate", "dev")[0] == 1
+    assert "no baseline yet: approve a run with `hugo eval baseline set RUN`" in (
+        capsys.readouterr().err
+    )
+
+
+def test_runs_of_different_sets_are_never_mixed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config, _ = eval_setup(tmp_path, RIGHT * 2)
+    test_dir = tmp_path / "data" / "eval" / "test"
+    write_eval_set(test_dir, ROWS)
+    assert hugo(config, "eval", "run", "--name", "dev")[0] == 0
+    assert hugo(config, "eval", "run", "--set", "test", "--name", "held")[0] == 0
+    # A dev run is not found among the test runs, nor a test run among the dev runs.
+    assert hugo(config, "eval", "compare", "dev", "held", "--set", "test")[0] == 1
+    assert "no eval run 'dev'" in capsys.readouterr().err
+    assert hugo(config, "eval", "baseline", "set", "held")[0] == 1
+    assert "no eval run 'held'" in capsys.readouterr().err
+    # A dev run copied into the test set's folder is refused by what it records.
+    (dev_run,) = run_ids(tmp_path)
+    copied = test_dir / "runs" / f"{dev_run}.json"
+    copied.write_text((tmp_path / "data" / "eval" / "runs" / f"{dev_run}.json").read_text())
+    assert hugo(config, "eval", "compare", dev_run, "held", "--set", "test")[0] == 1
+    assert f"run {dev_run} scored the dev set, not the test set" in capsys.readouterr().err
+    assert hugo(config, "eval", "baseline", "set", dev_run, "--set", "test")[0] == 1
+    assert "scored the dev set" in capsys.readouterr().err
+
+
+def test_a_run_saved_before_sets_existed_counts_as_dev(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config, _ = eval_setup(tmp_path, RIGHT * 2)
+    assert hugo(config, "eval", "run", "--name", "old")[0] == 0
+    (old,) = run_ids(tmp_path)
+    path = tmp_path / "data" / "eval" / "runs" / f"{old}.json"
+    record = json.loads(path.read_text())
+    assert record.pop("set") == "dev"
+    path.write_text(json.dumps(record))
+    assert hugo(config, "eval", "baseline", "set", "old")[0] == 0
+    assert hugo(config, "eval", "run", "--name", "new")[0] == 0
+    code, out = hugo(config, "eval", "gate", "new")
+    assert (code, out.splitlines()[-1]) == (0, "gate passed")
+    code, out = hugo(config, "eval", "compare", "old", "new")
+    assert code == 0
+    assert "eval set             dev" in out
+    capsys.readouterr()
+
+
+def test_mail_export_set_test_needs_enough_new_mail(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config, _ = mail_setup(tmp_path, monkeypatch, [])
+    assert hugo(config, "mail", "export")[0] == 0
+    # The fake mailbox holds only the dev set's two emails, so nothing new has arrived.
+    assert hugo(config, "mail", "export", "--set", "test")[0] == 1
+    err = capsys.readouterr().err
+    assert "only 0 new emails since the dev set (0 inbox, 0 spam)" in err
+    assert not (tmp_path / "data" / "eval" / "test").exists()
+    assert hugo(config, "mail", "export", "--set", "test", "--add")[0] == 1
+    assert "for the dev set only" in capsys.readouterr().err

@@ -9,7 +9,8 @@ model thinks they are, and appends them to `emails.csv` and `emails.jsonl`:
   with the value `recent`, if the file does not have it yet. Labels never change.
 - Both files are copied to a backup first, and both stay readable by their owner only.
 - An email already in the set is skipped, by id and by Message-ID, so the same mail found in
-  another folder is not added twice.
+  another folder is not added twice. So is an email in the held-out test set
+  (`held_out_dir`), so the dev set never takes in mail it must not be tuned on.
 
 Reading is read-only, as for the first export: EXAMINE and BODY.PEEK only.
 """
@@ -121,6 +122,7 @@ def add_to_export(
     *,
     quotas: Quotas,
     history_days: int,
+    held_out_dir: Path | None = None,
 ) -> AddResult:
     quotas.check()
     if mail.live:
@@ -129,9 +131,11 @@ def add_to_export(
     if not csv_path.exists() or not inputs_path.exists():
         raise ExportError(f"there is no export in {out_dir} to add to: run `hugo mail export`")
     csv_bytes, inputs_bytes = csv_path.read_bytes(), inputs_path.read_bytes()
-    header, rows = _read_csv(csv_bytes, csv_path)
-    records = _read_inputs(inputs_bytes, inputs_path)
+    header, rows = read_csv(csv_bytes, csv_path)
+    records = read_inputs(inputs_bytes, inputs_path)
     known_ids = {row[0] for row in rows} | {str(r.get("id")) for r in records}
+    held_out = _held_out(held_out_dir)
+    known_ids |= {str(r.get("id")) for r in held_out}
     notes: list[str] = []
     wanted = {
         SENT_CONTACT: quotas.sent_contact,
@@ -142,9 +146,11 @@ def add_to_export(
 
     with brain.run("mail-export-add", dry_run=True) as run:
         known_message_ids = {
-            str(r["message_id"]) for r in records if isinstance(r.get("message_id"), str)
+            str(r["message_id"])
+            for r in [*records, *held_out]
+            if isinstance(r.get("message_id"), str)
         }
-        known_message_ids |= _message_ids_of(mail, [r for r in records if "message_id" not in r])
+        known_message_ids |= message_ids_of(mail, [r for r in records if "message_id" not in r])
         known_message_ids.discard("")
 
         pool = _gather(mail, quotas=quotas, known_ids=known_ids, notes=notes)
@@ -343,7 +349,7 @@ def _recipients(raw: bytes) -> tuple[str, ...]:
     return tuple(dict.fromkeys(a for a in addresses if "@" in a))
 
 
-def _parse_id(item_id: str) -> tuple[str, int, int] | None:
+def parse_id(item_id: str) -> tuple[str, int, int] | None:
     """The folder, UIDVALIDITY and UID of an id like `yahoo:INBOX:1717:105`."""
     parts = item_id.split(":")
     if len(parts) < 4 or parts[0] != "yahoo" or not parts[-1].isdigit() or not parts[-2].isdigit():
@@ -351,7 +357,7 @@ def _parse_id(item_id: str) -> tuple[str, int, int] | None:
     return ":".join(parts[1:-2]), int(parts[-2]), int(parts[-1])
 
 
-def _message_ids_of(mail: MailClient, records: Sequence[dict[str, object]]) -> set[str]:
+def message_ids_of(mail: MailClient, records: Sequence[dict[str, object]]) -> set[str]:
     """The Message-IDs of set emails exported before ids were recorded, read from the server.
 
     An email whose folder has changed its UIDVALIDITY since cannot be found, and is skipped:
@@ -359,7 +365,7 @@ def _message_ids_of(mail: MailClient, records: Sequence[dict[str, object]]) -> s
     """
     by_folder: dict[str, tuple[int, list[int]]] = {}
     for record in records:
-        parsed = _parse_id(str(record.get("id") or ""))
+        parsed = parse_id(str(record.get("id") or ""))
         if parsed is None:
             continue
         folder, uidvalidity, uid = parsed
@@ -378,13 +384,21 @@ def _message_ids_of(mail: MailClient, records: Sequence[dict[str, object]]) -> s
 def _oldest_known_uid(known_ids: Iterable[str], folder: str, uidvalidity: int) -> int | None:
     uids = [
         parsed[2]
-        for parsed in map(_parse_id, known_ids)
+        for parsed in map(parse_id, known_ids)
         if parsed is not None and parsed[:2] == (folder, uidvalidity)
     ]
     return min(uids) if uids else None
 
 
-def _read_csv(data: bytes, path: Path) -> tuple[list[str], list[list[str]]]:
+def _held_out(held_out_dir: Path | None) -> list[dict[str, object]]:
+    """The held-out test set's records, which the dev set must never take in."""
+    if held_out_dir is None:
+        return []
+    path = held_out_dir / INPUTS_NAME
+    return read_inputs(path.read_bytes(), path) if path.exists() else []
+
+
+def read_csv(data: bytes, path: Path) -> tuple[list[str], list[list[str]]]:
     rows = list(csv.reader(io.StringIO(data.decode("utf-8-sig"), newline="")))
     if not rows or "id" not in rows[0] or "label" not in rows[0]:
         raise ExportError(f"{path} needs an id and a label column")
@@ -396,7 +410,7 @@ def _read_csv(data: bytes, path: Path) -> tuple[list[str], list[list[str]]]:
     return header, body
 
 
-def _read_inputs(data: bytes, path: Path) -> list[dict[str, object]]:
+def read_inputs(data: bytes, path: Path) -> list[dict[str, object]]:
     records = []
     for number, line in enumerate(data.decode("utf-8").splitlines(), 1):
         if not line.strip():

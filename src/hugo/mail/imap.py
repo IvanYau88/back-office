@@ -199,10 +199,14 @@ class MailClient:
 
     # --- messages ------------------------------------------------------------------------
 
-    def recent_uids(self, limit: int, *, below: int | None = None) -> list[int]:
-        """The `limit` newest message UIDs in the open folder, newest first.
+    def recent_uids(
+        self, limit: int | None, *, below: int | None = None, above: int | None = None
+    ) -> list[int]:
+        """The `limit` newest message UIDs in the open folder, newest first, or all of them
+        when `limit` is None.
 
-        With `below`, only UIDs lower than it: mail that arrived before that message.
+        With `below`, only UIDs lower than it: mail that arrived before that message. With
+        `above`, only UIDs higher than it: mail that arrived after that message.
         """
         typ, data = self._call(self._conn.uid, "SEARCH", "ALL")
         if typ != "OK":
@@ -210,6 +214,8 @@ class MailClient:
         uids = [int(u) for u in b" ".join(d for d in data if isinstance(d, bytes)).split()]
         if below is not None:
             uids = [uid for uid in uids if uid < below]
+        if above is not None:
+            uids = [uid for uid in uids if uid > above]
         return sorted(uids, reverse=True)[:limit]
 
     def fetch(self, uids: Sequence[int]) -> list[FetchedMail]:

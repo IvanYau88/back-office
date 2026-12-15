@@ -253,6 +253,18 @@ An existing export is never overwritten unless you pass `--force`, and then the 
 It never rewrites an existing row or label, backs both files up first, skips any email already in the set by id or Message-ID, and records how each row was picked in a `source` column.
 Yahoo ends a session after about five minutes, so keep `--scan` small and run `--add` more than once with different counts if needed; each pass skips what the last one added.
 
+### The dev set and the held-out test set
+
+```
+uv run hugo mail export --set test   # the newest mail that arrived after the dev set
+```
+
+The set in `data/eval/` is the dev set: skills, prompts, examples, and code rules are tuned on it, so its score is optimistic.
+The test set in `data/eval/test/` has the same files and is held out: it is never used to tune anything, only to check a change made on dev.
+`hugo mail export --set test` takes up to `--inbox` (80) and `--spam` (20) of the newest emails whose UID is above every dev email's UID in that folder, under the same UIDVALIDITY, and whose Message-ID is not in the dev set, so nothing overlaps.
+It refuses a folder whose UIDVALIDITY changed or that the dev set has no email from, and it writes nothing when fewer than `--min` (60) new emails have arrived.
+`--add` is for the dev set only, and it skips every email in the test set.
+
 ### Score Hugo against your labels, and the release gate
 
 ```
@@ -261,6 +273,10 @@ uv run hugo eval compare RUN_A RUN_B           # two runs side by side on the sa
 uv run hugo eval baseline set RUN              # approve a run as the baseline
 uv run hugo eval gate RUN                      # exit 0 only if RUN is no worse than it
 ```
+
+Each command takes `--set dev` (the default) or `--set test`.
+Each set has its own runs and baseline (`data/eval/test/runs/` and `data/eval/test/baseline.json` for test), every run records the set it scored, and a run saved before sets existed counts as dev.
+`compare` and the gate refuse runs of different sets.
 
 `hugo eval run` reads only `data/eval/`, never the mailbox.
 Each labelled email goes through the same decision code as `hugo triage`: memory, settle by code, the model under the same checks, and the planned folder.
@@ -338,6 +354,7 @@ src/hugo/
   triage/pipeline.py        the triage run
   triage/export.py          hugo mail export
   triage/export_add.py      hugo mail export --add
+  triage/export_held_out.py hugo mail export --set test
   secret.py                 a value that never prints, logs, or serializes
   brain/db.py               the state.db schema, its migrations, and its own rules
   brain/store.py            runs, the raw log, episodes, facts, lessons, and the owner

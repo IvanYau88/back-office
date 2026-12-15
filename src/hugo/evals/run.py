@@ -14,6 +14,10 @@ the gate never trust a run's saved `expected` labels: `rescore` scores its saved
 against the current answer key, the labels in `emails.csv` now. Nothing is re-run and no file
 is edited. Each run records the hash of the answer key it was scored with (`answer_key`), and
 every comparison prints the key it used.
+A run records which named eval set it scored (`set`): dev, in `data/eval/`, or test, in
+`data/eval/test/`, each with its own runs and baseline. A run saved before sets existed has no
+`set` and counts as dev. A run is only read from its own set's folder, and `check_comparable`
+refuses two runs from different sets, so compare and the gate never mix them.
 Runs saved in format 1, before the owner became a role, are read with `hugo.legacy`'s names
 mapped to today's; the files themselves are history and are never rewritten.
 
@@ -36,6 +40,7 @@ from typing import Any
 
 from hugo import legacy
 from hugo.brain.store import Actor, Brain, LogKind
+from hugo.config import DEV_SET
 from hugo.evals.dataset import EvalEmail, EvalError, EvalSet, legacy_fingerprints
 from hugo.evals.metrics import compute_metrics
 from hugo.model.client import ModelClient
@@ -120,6 +125,7 @@ def run_eval(
         "format": RUN_FORMAT,
         "id": run.id,
         "name": name,
+        "set": eval_set.name,
         "started_at": started_at,
         "finished_at": _now(),
         "model": {
@@ -301,19 +307,33 @@ def save_run(eval_dir: Path, record: Mapping[str, Any]) -> Path:
     return path
 
 
-def load_run(eval_dir: Path, ref: str) -> dict[str, Any]:
-    """A saved run, by its id or by its name when exactly one run has that name."""
+def run_set(record: Mapping[str, Any]) -> str:
+    """The eval set a run scored. A run saved before sets existed scored dev."""
+    return str(record.get("set", DEV_SET))
+
+
+def load_run(eval_dir: Path, ref: str, set_name: str = DEV_SET) -> dict[str, Any]:
+    """A saved run of set `set_name`, by its id or by its name when exactly one run has that
+    name. A run that records another set is refused, so a misplaced file cannot mix sets."""
     runs = eval_dir / RUNS_DIR
     by_id = runs / f"{ref}.json"
     if by_id.is_file():
-        return _read_run(by_id, eval_dir)
+        return _of_set(_read_run(by_id, eval_dir), set_name)
     named = [r for r in all_runs(eval_dir) if r.get("name") == ref]
     if len(named) == 1:
-        return named[0]
+        return _of_set(named[0], set_name)
     if len(named) > 1:
         ids = ", ".join(r["id"] for r in named)
         raise EvalError(f"{len(named)} runs are named {ref!r} ({ids}): use a run id")
     raise EvalError(f"no eval run {ref!r} in {runs}")
+
+
+def _of_set(record: dict[str, Any], set_name: str) -> dict[str, Any]:
+    if run_set(record) != set_name:
+        raise EvalError(
+            f"run {record['id']} scored the {run_set(record)} set, not the {set_name} set"
+        )
+    return record
 
 
 def all_runs(eval_dir: Path) -> list[dict[str, Any]]:
@@ -382,8 +402,8 @@ def upgrade_format_1(
     return upgraded
 
 
-def set_baseline(eval_dir: Path, ref: str) -> dict[str, Any]:
-    record = load_run(eval_dir, ref)
+def set_baseline(eval_dir: Path, ref: str, set_name: str = DEV_SET) -> dict[str, Any]:
+    record = load_run(eval_dir, ref, set_name)
     path = eval_dir / BASELINE_NAME
     tmp = path.with_suffix(".json.tmp")
     descriptor = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -394,21 +414,28 @@ def set_baseline(eval_dir: Path, ref: str) -> dict[str, Any]:
     return record
 
 
-def baseline_run(eval_dir: Path) -> dict[str, Any]:
+def baseline_run(eval_dir: Path, set_name: str = DEV_SET) -> dict[str, Any]:
     path = eval_dir / BASELINE_NAME
     try:
         ref = json.loads(path.read_text(encoding="utf-8"))["run"]
     except FileNotFoundError:
+        flag = "" if set_name == DEV_SET else f" --set {set_name}"
         raise EvalError(
-            "no baseline yet: approve a run with `hugo eval baseline set RUN`"
+            f"no baseline yet: approve a run with `hugo eval baseline set RUN{flag}`"
         ) from None
     except (OSError, json.JSONDecodeError, KeyError, TypeError) as exc:
         raise EvalError(f"cannot read {path.name}: {exc}") from None
-    return load_run(eval_dir, str(ref))
+    return load_run(eval_dir, str(ref), set_name)
 
 
 def check_comparable(a: Mapping[str, Any], b: Mapping[str, Any]) -> None:
-    """Refuse two runs unless they scored the same emails, with the same labels and inputs."""
+    """Refuse two runs unless they scored the same set and emails, with the same labels and
+    inputs."""
+    if run_set(a) != run_set(b):
+        raise EvalError(
+            f"runs {a['id']} and {b['id']} scored different eval sets "
+            f"({run_set(a)} and {run_set(b)}): compare runs of one set only"
+        )
     left = {r["id"]: (r["expected"], r["input_sha256"]) for r in a["emails"]}
     right = {r["id"]: (r["expected"], r["input_sha256"]) for r in b["emails"]}
     problems: list[str] = []

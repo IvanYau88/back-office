@@ -17,11 +17,13 @@ because it may hold the owner's labels.
 import csv
 import json
 import os
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TextIO
 
+from hugo.brain.mailstate import SenderHistory
 from hugo.brain.store import Actor, Brain, LogKind
 from hugo.mail.imap import MailClient
 from hugo.mail.message import MailMessage, parse_message
@@ -38,6 +40,9 @@ SENT_CONTACT = "sent_contact"  # from someone the owner has written to
 FIRST_CONTACT = "first_contact"  # a first email from a new sender, not sent to a list
 ARCHIVE = "archive"  # from the Archive folder
 OLDER_INBOX = "older_inbox"  # inbox mail from before the first export
+
+
+Row = tuple[str, bool, int, int, MailMessage]  # folder, in spam, UIDVALIDITY, UID, message
 
 
 class ExportError(Exception):
@@ -77,7 +82,7 @@ def export_for_labelling(
         batches = [(boxes.inbox.name, inbox_count, False)]
         if boxes.junk is not None and spam_count > 0:
             batches.append((boxes.junk.name, spam_count, True))
-        rows: list[tuple[str, bool, int, int, MailMessage]] = []
+        rows: list[Row] = []
         for folder, count, in_spam in batches:
             uidvalidity = mail.open(folder)
             for item in mail.fetch(mail.recent_uids(count)):
@@ -85,40 +90,9 @@ def export_for_labelling(
         histories = sender_histories(
             brain, mail, boxes, [row[4] for row in rows], max_age=timedelta(days=history_days)
         )
-        backup = _backup(csv_path, inputs_path) if csv_path.exists() else None
+        backup = backup_export(csv_path, inputs_path) if csv_path.exists() else None
         out_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with _private(csv_path) as table, _private(inputs_path) as inputs:
-            writer = csv.writer(table)
-            writer.writerow(CSV_COLUMNS)
-            for folder, in_spam, uidvalidity, uid, message in rows:
-                item_id = f"yahoo:{folder}:{uidvalidity}:{uid}"
-                signals = signals_for(
-                    message, histories.get(message.sender_address), in_spam=in_spam
-                )
-                payload = model_input(message, signals)
-                writer.writerow(
-                    [
-                        item_id,
-                        "spam" if in_spam else "inbox",
-                        message.date,
-                        payload["from"],
-                        payload["subject"],
-                        payload["snippet"][:CSV_SNIPPET_CHARS],
-                        "",
-                        RECENT,
-                    ]
-                )
-                record = {
-                    "id": item_id,
-                    "in_spam": in_spam,
-                    "sender": message.sender_address,
-                    "signals": signals_record(signals),
-                    "input": payload,
-                    "source": RECENT,
-                    "message_id": message.message_id.strip(),
-                }
-                inputs.write(json.dumps(record, ensure_ascii=False) + "\n")
-        inbox = sum(1 for row in rows if not row[1])
+        inbox = write_rows(rows, histories, csv_path, inputs_path)
         brain.log(
             run,
             LogKind.OUTCOME,
@@ -128,11 +102,55 @@ def export_for_labelling(
     return ExportResult(csv_path, inputs_path, inbox, len(rows) - inbox, backup)
 
 
+def write_rows(
+    rows: Sequence[Row],
+    histories: Mapping[str, SenderHistory],
+    csv_path: Path,
+    inputs_path: Path,
+    *,
+    columns: Sequence[str] = CSV_COLUMNS,
+) -> int:
+    """Write `rows` as a new export, with each sender's history, and return how many came from
+    the inbox. `columns` may add trailing columns, which are left blank."""
+    blank = [""] * (len(columns) - len(CSV_COLUMNS))
+    with _private(csv_path) as table, _private(inputs_path) as inputs:
+        writer = csv.writer(table)
+        writer.writerow(columns)
+        for folder, in_spam, uidvalidity, uid, message in rows:
+            item_id = f"yahoo:{folder}:{uidvalidity}:{uid}"
+            signals = signals_for(message, histories.get(message.sender_address), in_spam=in_spam)
+            payload = model_input(message, signals)
+            writer.writerow(
+                [
+                    item_id,
+                    "spam" if in_spam else "inbox",
+                    message.date,
+                    payload["from"],
+                    payload["subject"],
+                    payload["snippet"][:CSV_SNIPPET_CHARS],
+                    "",
+                    RECENT,
+                    *blank,
+                ]
+            )
+            record = {
+                "id": item_id,
+                "in_spam": in_spam,
+                "sender": message.sender_address,
+                "signals": signals_record(signals),
+                "input": payload,
+                "source": RECENT,
+                "message_id": message.message_id.strip(),
+            }
+            inputs.write(json.dumps(record, ensure_ascii=False) + "\n")
+    return sum(1 for row in rows if not row[1])
+
+
 def label_help() -> str:
     return "Labels: " + ", ".join(LABELS) + ". Leave a label blank to skip that email."
 
 
-def _backup(csv_path: Path, inputs_path: Path) -> Path:
+def backup_export(csv_path: Path, inputs_path: Path) -> Path:
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
     backup = csv_path.with_name(f"{csv_path.name}.bak-{stamp}")
     os.replace(csv_path, backup)

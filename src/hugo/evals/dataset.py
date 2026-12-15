@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from hugo import legacy
+from hugo.config import DEV_SET
 from hugo.triage.export import CSV_NAME, INPUTS_NAME
 from hugo.triage.signals import LABELS, Signals, signals_from_record
 
@@ -44,9 +45,10 @@ class EvalSet:
     skipped: int  # rows with a blank label
     csv_sha256: str
     inputs_sha256: str
+    name: str = DEV_SET  # which named set: dev or test
 
 
-def load_eval_set(eval_dir: Path) -> EvalSet:
+def load_eval_set(eval_dir: Path, name: str = DEV_SET) -> EvalSet:
     csv_path, inputs_path = eval_dir / CSV_NAME, eval_dir / INPUTS_NAME
     try:
         csv_bytes = csv_path.read_bytes()
@@ -85,6 +87,7 @@ def load_eval_set(eval_dir: Path) -> EvalSet:
         skipped=skipped,
         csv_sha256=hashlib.sha256(csv_bytes).hexdigest(),
         inputs_sha256=hashlib.sha256(inputs_bytes).hexdigest(),
+        name=name,
     )
 
 

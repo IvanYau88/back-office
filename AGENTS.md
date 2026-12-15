@@ -45,7 +45,11 @@ This file is the project's committed home for project-intrinsic agent knowledge:
   Open a pull request only when the owner asks for one.
 - Committed eval reports and results in `docs/evals/` are history from before the restart.
   Never edit a results file.
-  Stage 4 lives in `src/hugo/evals/`: `hugo eval` scores `data/eval/` through `triage.pipeline.decide_email`, the same path as `hugo triage`, and never counts lesson firings or writes the message ledger.
+  Stage 4 lives in `src/hugo/evals/`: `hugo eval` scores a set through `triage.pipeline.decide_email`, the same path as `hugo triage`, and never counts lesson firings or writes the message ledger.
+- Eval sets: dev is `data/eval/`, test is the held-out `data/eval/test/`, each with its own runs and baseline (`--set`).
+  Changes are tuned on dev and checked on test.
+  The test set is never used to tune skills, prompts, examples, or code rules: report what it shows and let the owner decide, never change a skill because of it.
+  Labels are always the owner's own judgement; never suggest, guess, or pre-fill one, and never show Hugo's answer for an email before the owner labels it.
 
 ## Maintaining this file
 

@@ -580,5 +580,5 @@ def test_rescoring_leaves_out_emails_no_longer_labelled(world: World) -> None:
 
 def test_the_gate_report_names_the_answer_key_it_used(world: World) -> None:
     record = world.run(RIGHT)
-    lines = gate_report(gate(record, record), 6, record["answer_key"])
+    lines = gate_report(gate(record, record), 6, record["answer_key"], "dev")
     assert f"answer key {record['answer_key'][:8]}" in lines[0]

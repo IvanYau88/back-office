@@ -7,6 +7,7 @@ from typing import Any
 
 from hugo.evals.gate import Comparison, GateResult
 from hugo.evals.metrics import MUST_REACH_OWNER, LabelScore, is_correct, outcome
+from hugo.evals.run import run_set
 from hugo.triage.signals import LABELS, UNSURE
 
 type Display = Mapping[str, tuple[str, str]]  # id to (from, subject)
@@ -37,6 +38,7 @@ def run_report(record: Mapping[str, Any], display: Display, owner: str) -> list[
     )
     lines = [
         f"run       {record['id']}  {record['name']}",
+        f"eval set  {run_set(record)}",
         f"model     {model['name']} on {model['backend']}, thinking "
         f"{'on' if model['thinking'] else 'off'}",
         f"skill     {skill['name']} v{skill['version']} (file {skill['sha256'][:8]}), "
@@ -134,6 +136,7 @@ def compare_report(comparison: Comparison, display: Display, owner: str) -> list
     lines = [
         row("", f"A {a['id']}", f"B {b['id']}"),
         row("name", a["name"], b["name"]),
+        row("eval set", run_set(a), run_set(b)),
         row("answer key", a.get("answer_key", "")[:8], b.get("answer_key", "")[:8]),
         row("model", _model(a), _model(b)),
         row("accuracy", _accuracy(ma), _accuracy(mb)),
@@ -180,10 +183,10 @@ def compare_report(comparison: Comparison, display: Display, owner: str) -> list
     return lines
 
 
-def gate_report(result: GateResult, emails: int, key: str) -> list[str]:
+def gate_report(result: GateResult, emails: int, key: str, set_name: str) -> list[str]:
     lines = [
-        f"gate: {result.candidate_id} against baseline {result.baseline_id}, {emails} emails, "
-        f"both scored against answer key {key[:8]}"
+        f"gate: {result.candidate_id} against baseline {result.baseline_id}, {emails} emails "
+        f"of the {set_name} set, both scored against answer key {key[:8]}"
     ]
     for rule in result.rules:
         lines.append(f"  {'PASS' if rule.passed else 'FAIL'}  {rule.name}: {rule.why}")

@@ -10,6 +10,12 @@ from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlsplit
 
+# Named eval sets. `dev` is what skills, prompts, examples and code rules are tuned on, and
+# `test` is held out: mail that arrived after the dev set, used only to check a change.
+DEV_SET = "dev"
+TEST_SET = "test"
+EVAL_SETS = (DEV_SET, TEST_SET)
+
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 # What each accepted host name connects to: a literal address, so no name lookup happens later.
 _LOOPBACK_LITERALS = {"127.0.0.1": "127.0.0.1", "localhost": "127.0.0.1", "::1": "::1"}
@@ -111,6 +117,15 @@ class PathsConfig:
     @property
     def eval_dir(self) -> Path:
         return self.data_dir / "eval"
+
+    def eval_set_dir(self, name: str) -> Path:
+        """Where eval set `name` keeps its files, runs and baseline: dev in `data/eval/`, as
+        always, and test in `data/eval/test/`, with the same layout."""
+        if name == DEV_SET:
+            return self.eval_dir
+        if name == TEST_SET:
+            return self.eval_dir / TEST_SET
+        raise ConfigError(f"unknown eval set {name!r}, use one of {', '.join(EVAL_SETS)}")
 
 
 @dataclass(frozen=True)

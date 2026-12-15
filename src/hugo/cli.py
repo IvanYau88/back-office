@@ -19,8 +19,8 @@ from hugo.brain.mirror import mirror_after_runs, write_mirror
 from hugo.brain.retrieval import recall
 from hugo.brain.scopes import ScopeError
 from hugo.brain.store import Brain, FactStatus, LessonStatus
-from hugo.config import AppConfig, ConfigError, load_config
-from hugo.evals.commands import add_eval_commands
+from hugo.config import DEV_SET, TEST_SET, AppConfig, ConfigError, load_config
+from hugo.evals.commands import add_eval_commands, set_argument
 from hugo.evals.dataset import EvalError
 from hugo.mail.imap import MailClient, MailError, connect
 from hugo.mail.policy import MailPolicyError
@@ -35,6 +35,7 @@ from hugo.setup import ConsoleTerminal, SetupError, run_setup, show_profile
 from hugo.skills.loader import SkillError, load_skill, skill_names
 from hugo.triage.export import ExportError, export_for_labelling, label_help
 from hugo.triage.export_add import Quotas, add_to_export
+from hugo.triage.export_held_out import export_held_out
 from hugo.triage.pipeline import (
     SKILL_NAME,
     LookingUpSenders,
@@ -144,6 +145,13 @@ def _add_mail_commands(groups: Any) -> None:
         handler=_mail_folders
     )
     export = mail.add_parser("export", help="write recent emails to data/eval/ for labelling")
+    set_argument(export, "which set to write")
+    export.add_argument(
+        "--min",
+        type=int,
+        default=60,
+        help="with --set test: write nothing unless this many new emails arrived (default: 60)",
+    )
     export.add_argument("--inbox", type=int, default=80, help="newest inbox emails (default: 80)")
     export.add_argument("--spam", type=int, default=20, help="newest spam emails (default: 20)")
     mode = export.add_mutually_exclusive_group()
@@ -512,6 +520,8 @@ def _mail_folders(args: argparse.Namespace, config: AppConfig, out: TextIO) -> i
 
 
 def _mail_export(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
+    if args.eval_set == TEST_SET:
+        return _mail_export_test(args, config, out)
     if args.add:
         return _mail_export_add(args, config, out)
     if args.inbox < 0 or args.spam < 0:
@@ -540,6 +550,39 @@ def _mail_export(args: argparse.Namespace, config: AppConfig, out: TextIO) -> in
     return 0
 
 
+def _mail_export_test(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
+    if args.add:
+        raise ExportError("--add picks older mail, so it is for the dev set only")
+    brain = _open(config)
+    mail = _mail(config, live=False)
+    try:
+        result = export_held_out(
+            brain,
+            mail,
+            config.paths.eval_set_dir(DEV_SET),
+            config.paths.eval_set_dir(TEST_SET),
+            inbox_count=args.inbox,
+            spam_count=args.spam,
+            minimum=args.min,
+            history_days=config.triage.history_days,
+            force=args.force,
+        )
+    finally:
+        mail.close()
+        brain.close()
+    print(
+        f"exported {result.inbox} inbox and {result.spam} spam emails that arrived after the "
+        "dev set, for the held-out test set",
+        file=out,
+    )
+    print(f"label them in {result.csv_path}", file=out)
+    print(f"model inputs  {result.inputs_path}", file=out)
+    if result.backup is not None:
+        print(f"the previous export is kept at {result.backup}", file=out)
+    print(label_help(), file=out)
+    return 0
+
+
 def _mail_export_add(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
     quotas = Quotas(
         sent_contact=args.from_sent,
@@ -558,6 +601,7 @@ def _mail_export_add(args: argparse.Namespace, config: AppConfig, out: TextIO) -
             config.paths.eval_dir,
             quotas=quotas,
             history_days=config.triage.history_days,
+            held_out_dir=config.paths.eval_set_dir(TEST_SET),
         )
     finally:
         mail.close()
