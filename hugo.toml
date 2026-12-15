@@ -32,3 +32,10 @@ inbox_limit = 50     # newest inbox messages read per run
 spam_limit = 20      # newest spam-folder messages read per run
 history_days = 7     # reuse a sender's looked-up history for this long
 allow_moves = false  # nothing is moved until this is true and the run is started with --live
+
+[runtime]
+# The always-on runtime (`hugo runtime scheduler` and `hugo runtime worker`).
+time_zone = "America/Chicago"  # the owner's IANA time zone; schedules are stored in UTC
+nightly_triage = "02:30"       # local time of the nightly triage, which is always a dry run
+poll_minutes = 5               # how often the inbox is checked for new mail (read-only)
+lease_seconds = 90             # a worker silent this long can be taken over

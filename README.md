@@ -333,6 +333,30 @@ Emails no longer labelled are left out, and a run that never scored an email lab
 Runs saved before the owner became a role are read with today's names, and the files are never rewritten.
 An input hash such a run recorded counts as today's input only when it matches that input exactly under the old field names.
 
+## The always-on runtime
+
+Hugo can run on its own: it wakes for short runs, does the work, saves what happened, and sleeps.
+Stage 6a is the core, and it only ever triages in a dry run.
+
+```bash
+uv run hugo runtime scheduler   # every minute: due timers become events
+uv run hugo runtime worker      # runs pending events; one worker at a time
+uv run hugo runtime status      # the lease, open events, the next timers, and the outbox
+uv run hugo outbox              # what Hugo has for you, shown here only
+```
+
+- Every trigger is an event in `state.db`, deduplicated on its source, so nothing runs twice for one cause.
+- Two timers come by default: the nightly dry-run triage at `nightly_triage` in the owner's `time_zone`, and a mail poll every `poll_minutes`.
+  A nightly run missed while the PC was off runs once when it is back.
+- The poll only lists folders and opens the inbox read-only, then compares its UIDNEXT with the message ledger; new mail becomes one event per batch, triaged on its own.
+- The worker holds a lease with a heartbeat. It batches events into one run and marks them done in the same commit that finishes the run, so a crash means a retry, and the retry skips mail the ledger shows was already decided.
+  An event that fails three times (`max_retries` plus one) needs the owner.
+- The outbox is quiet: a run adds to it only when something newly needs the owner, in words with no sender, subject, or content; otherwise it logs "nothing to send".
+  `reported` remembers what was told, by pointer, so nothing is told twice.
+- `data/instructions.md`, if present, is read by every run; only its size and hash are logged, and nothing puts it in a prompt yet.
+
+To run both as services, and keep WSL awake for them, follow `deploy/README.md`.
+
 ## Skills
 
 Each job is one Markdown file in `skills/`, loaded only when that job runs.
@@ -390,6 +414,8 @@ src/hugo/
   triage/pipeline.py        the triage run
   triage/rules.py           learned sender rules and their safety checks
   learn/                    corrections, detected moves, candidate lessons, replay, and their commands
+  runtime/                  the always-on runtime: clock, events and timers, scheduler, worker, jobs
+  wiring.py                 build the model and mail clients from the config
   triage/export.py          hugo mail export
   triage/export_add.py      hugo mail export --add
   triage/export_held_out.py hugo mail export --set test
@@ -404,5 +430,6 @@ src/hugo/
   evals/stats.py            statistics kept for the release gate
   cli.py                    the hugo command
 tests/                      offline unit tests
+deploy/                     systemd units and Windows tasks for the runtime, not installed
 docs/                       the survey, the roadmap, and past evals
 ```

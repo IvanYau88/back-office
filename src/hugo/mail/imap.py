@@ -190,6 +190,21 @@ class MailClient:
         self._selected = (folder, uidvalidity)
         return uidvalidity
 
+    def uidnext(self) -> int:
+        """The open folder's UIDNEXT, from the untagged response to its EXAMINE or SELECT.
+
+        Every message that arrives later gets a UID at least this high, so comparing it with
+        what triage already saw finds new mail without STATUS, which the allow-list refuses.
+        """
+        if self._selected is None:
+            raise MailError("no folder is open")
+        _, data = self._conn.response("UIDNEXT")
+        value = data[0] if data else None
+        text = value.decode("ascii", "replace") if isinstance(value, bytes) else str(value or "")
+        if not text.strip().isdigit():
+            raise MailError(f"the server gave no UIDNEXT for {self._selected[0]}")
+        return int(text.strip())
+
     def ensure_folder(self, folder: str, existing: Iterable[Folder]) -> None:
         """Create `folder` under Hugo/ if it is not there yet. Live runs only."""
         if not is_hugo_folder(folder):

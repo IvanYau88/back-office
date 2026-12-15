@@ -3,12 +3,14 @@
 It holds no secrets: those live in `.env`. Paths in it resolve against the file's own folder.
 """
 
+import re
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 # Named eval sets. `dev` is what skills, prompts, examples and code rules are tuned on, and
 # `test` is held out: mail that arrived after the dev set, used only to check a change.
@@ -89,6 +91,40 @@ class TriageConfig:
 
 
 @dataclass(frozen=True)
+class RuntimeConfig:
+    """The always-on runtime (`hugo runtime`). Schedules are in the owner's time zone and
+    stored in UTC; nightly triage is always a dry run."""
+
+    time_zone: str = "UTC"  # an IANA name, such as "America/Chicago"
+    nightly_triage: str = "02:30"  # local time, HH:MM
+    poll_minutes: int = 5  # how often the inbox is checked for new mail
+    lease_seconds: int = 90  # a worker that misses heartbeats this long can be taken over
+
+    def __post_init__(self) -> None:
+        try:
+            ZoneInfo(self.time_zone)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ConfigError(f"[runtime] time_zone {self.time_zone!r} is not a time zone") from exc
+        local_time(self.nightly_triage)
+        if not 1 <= self.poll_minutes <= 1440:
+            raise ConfigError("[runtime] poll_minutes must be 1 to 1440")
+        if not 30 <= self.lease_seconds <= 3600:
+            raise ConfigError("[runtime] lease_seconds must be 30 to 3600")
+
+    @property
+    def zone(self) -> ZoneInfo:
+        return ZoneInfo(self.time_zone)
+
+
+def local_time(text: str) -> tuple[int, int]:
+    """`HH:MM` as (hour, minute), or `ConfigError`."""
+    match = re.fullmatch(r"([01]\d|2[0-3]):([0-5]\d)", text)
+    if match is None:
+        raise ConfigError(f"{text!r} is not a time of day as HH:MM")
+    return int(match.group(1)), int(match.group(2))
+
+
+@dataclass(frozen=True)
 class PathsConfig:
     """`data_dir` is gitignored and holds everything personal. `skills_dir` is in the repo.
 
@@ -115,6 +151,11 @@ class PathsConfig:
         return self.data_dir / "traces"
 
     @property
+    def instructions(self) -> Path:
+        """The owner's standing instructions, loaded by every runtime run if present."""
+        return self.data_dir / "instructions.md"
+
+    @property
     def eval_dir(self) -> Path:
         return self.data_dir / "eval"
 
@@ -135,6 +176,7 @@ class AppConfig:
     paths: PathsConfig
     mail: MailConfig
     triage: TriageConfig
+    runtime: RuntimeConfig = field(default_factory=RuntimeConfig)
 
 
 _KNOWN_KEYS: dict[str, frozenset[str]] = {
@@ -156,6 +198,7 @@ _KNOWN_KEYS: dict[str, frozenset[str]] = {
     "paths": frozenset({"data_dir", "skills_dir", "env_file"}),
     "mail": frozenset({"host", "timeout_s"}),
     "triage": frozenset({"inbox_limit", "spam_limit", "history_days", "allow_moves"}),
+    "runtime": frozenset({"time_zone", "nightly_triage", "poll_minutes", "lease_seconds"}),
 }
 
 
@@ -178,6 +221,7 @@ def parse_config(raw: dict[str, Any], *, base_dir: Path) -> AppConfig:
     paths = _section(raw, "paths")
     mail = _section(raw, "mail")
     triage = _section(raw, "triage")
+    runtime = _section(raw, "runtime") if "runtime" in raw else {}
     return AppConfig(
         model=ModelConfig(
             backend=_backend(model),
@@ -205,6 +249,26 @@ def parse_config(raw: dict[str, Any], *, base_dir: Path) -> AppConfig:
             history_days=_pos_int(triage, "history_days", "triage"),
             allow_moves=_bool(triage, "allow_moves", "triage"),
         ),
+        runtime=_runtime(runtime),
+    )
+
+
+def _runtime(section: dict[str, Any]) -> RuntimeConfig:
+    """The optional [runtime] section; a missing key keeps its default."""
+    default = RuntimeConfig()
+    return RuntimeConfig(
+        time_zone=_str(section, "time_zone", "runtime")
+        if "time_zone" in section
+        else default.time_zone,
+        nightly_triage=_str(section, "nightly_triage", "runtime")
+        if "nightly_triage" in section
+        else default.nightly_triage,
+        poll_minutes=_pos_int(section, "poll_minutes", "runtime")
+        if "poll_minutes" in section
+        else default.poll_minutes,
+        lease_seconds=_pos_int(section, "lease_seconds", "runtime")
+        if "lease_seconds" in section
+        else default.lease_seconds,
     )
 
 

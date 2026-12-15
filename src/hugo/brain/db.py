@@ -377,6 +377,87 @@ _MIGRATIONS: tuple[str, ...] = (
         uncorrected   INTEGER NOT NULL CHECK (uncorrected >= 0)
     ) STRICT;
     """,
+    # 7: the always-on runtime (Stage 6a). Every trigger is an event, deduplicated on its
+    # source and source id, and a worker holding the one lease runs pending events in batches.
+    # Each attempt claims a new run, recorded in `event_runs`, so a crash is a retry and the
+    # retry can see what the earlier attempts already did. Timers hold schedules in UTC and the
+    # rule that advances them; the outbox holds finished results, and `reported` what was
+    # already shown, by pointer. Payloads are ids and counts only, checked by code.
+    """
+    CREATE TABLE events (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        source     TEXT NOT NULL CHECK (source IN ('timer', 'mail', 'owner')),
+        source_id  TEXT NOT NULL CHECK (length(source_id) BETWEEN 1 AND 200),
+        kind       TEXT NOT NULL CHECK (kind IN ('triage_nightly', 'new_mail')),
+        payload    TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(payload)),
+        status     TEXT NOT NULL CHECK (status IN ('pending', 'running', 'done', 'needs_owner')),
+        attempts   INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+        last_error TEXT CHECK (last_error IS NULL OR length(last_error) <= 200),
+        run_id     TEXT REFERENCES runs (id),
+        created_at TEXT NOT NULL,
+        not_before TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        done_at    TEXT,
+        UNIQUE (source, source_id),
+        CHECK (status IS NOT 'running' OR run_id IS NOT NULL),
+        CHECK ((status IN ('done', 'needs_owner')) = (done_at IS NOT NULL))
+    ) STRICT;
+    CREATE INDEX events_status ON events (status, not_before);
+
+    CREATE TABLE event_runs (
+        event_id INTEGER NOT NULL REFERENCES events (id),
+        run_id   TEXT NOT NULL REFERENCES runs (id),
+        attempt  INTEGER NOT NULL CHECK (attempt >= 1),
+        PRIMARY KEY (event_id, run_id),
+        UNIQUE (event_id, attempt)
+    ) STRICT;
+
+    CREATE TABLE timers (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        name       TEXT NOT NULL UNIQUE CHECK (length(name) BETWEEN 1 AND 80),
+        kind       TEXT NOT NULL CHECK (kind IN ('schedule', 'followup')),
+        action     TEXT NOT NULL CHECK (action IN ('triage_nightly', 'mail_poll')),
+        recurrence TEXT CHECK (recurrence IS NULL OR json_valid(recurrence)),
+        next_due   TEXT,
+        last_fired TEXT,
+        status     TEXT NOT NULL CHECK (status IN ('active', 'done')),
+        state      TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(state)),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        CHECK ((kind IS 'schedule') = (recurrence IS NOT NULL)),
+        CHECK (status IS NOT 'active' OR next_due IS NOT NULL)
+    ) STRICT;
+
+    CREATE TABLE worker_lease (
+        id           INTEGER PRIMARY KEY CHECK (id IS 1),
+        holder       TEXT NOT NULL CHECK (length(holder) BETWEEN 1 AND 120),
+        pid          INTEGER NOT NULL,
+        boot_id      TEXT NOT NULL,
+        acquired_at  TEXT NOT NULL,
+        heartbeat_at TEXT NOT NULL,
+        expires_at   TEXT NOT NULL
+    ) STRICT;
+
+    CREATE TABLE outbox (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        run_id     TEXT NOT NULL REFERENCES runs (id),
+        text       TEXT NOT NULL CHECK (length(text) BETWEEN 1 AND 200),
+        status     TEXT NOT NULL CHECK (status IN ('pending', 'shown')),
+        created_at TEXT NOT NULL,
+        shown_at   TEXT,
+        CHECK ((status IS 'shown') = (shown_at IS NOT NULL))
+    ) STRICT;
+
+    CREATE TABLE reported (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        what        TEXT NOT NULL CHECK (what IN ('email_needs_owner', 'event_needs_owner')),
+        pointer     TEXT NOT NULL CHECK (length(pointer) BETWEEN 1 AND 200),
+        message_id  TEXT NOT NULL DEFAULT '',
+        outbox_id   INTEGER NOT NULL REFERENCES outbox (id),
+        reported_at TEXT NOT NULL,
+        UNIQUE (what, pointer)
+    ) STRICT;
+    """,
 )
 
 SCHEMA_VERSION = len(_MIGRATIONS)

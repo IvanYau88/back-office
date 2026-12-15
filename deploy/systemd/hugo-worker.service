@@ -1,0 +1,20 @@
+# Hugo's worker: runs pending events, one worker at a time (the lease enforces it).
+# A user service: install with deploy/README.md.
+[Unit]
+Description=Hugo runtime worker (dry-run triage of pending events)
+After=network-online.target hugo-scheduler.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/back-office
+ExecStart=%h/back-office/.venv/bin/hugo --config %h/back-office/hugo.toml runtime worker
+Restart=always
+RestartSec=10
+# SIGTERM releases the lease; an event cut short is retried by the next worker.
+KillSignal=SIGTERM
+TimeoutStopSec=30
+UMask=0077
+
+[Install]
+WantedBy=default.target

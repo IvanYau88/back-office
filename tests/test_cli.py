@@ -219,7 +219,7 @@ def mail_setup(
         opened.append(imap)
         return MailClient(imap, live=live)
 
-    monkeypatch.setattr("hugo.cli.connect", fake_connect)
+    monkeypatch.setattr("hugo.wiring.connect", fake_connect)
     return config, opened
 
 

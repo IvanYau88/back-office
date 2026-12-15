@@ -23,7 +23,7 @@ from hugo.config import DEV_SET, TEST_SET, AppConfig, ConfigError, load_config
 from hugo.evals.commands import add_eval_commands, set_argument
 from hugo.evals.dataset import EvalError
 from hugo.learn.commands import add_learn_commands
-from hugo.mail.imap import MailClient, MailError, connect
+from hugo.mail.imap import MailClient, MailError
 from hugo.mail.policy import MailPolicyError
 from hugo.model.backends import LlamaServerBackend, make_backend
 from hugo.model.client import DecisionStatus, ModelClient
@@ -31,7 +31,8 @@ from hugo.model.http import ModelError
 from hugo.model.prompt import BoundaryKeyError, load_boundary_key
 from hugo.model.selfcheck import run_selfcheck
 from hugo.model.trace import TraceWriter
-from hugo.secrets_env import SecretsError, yahoo_account
+from hugo.runtime.commands import add_runtime_commands
+from hugo.secrets_env import SecretsError
 from hugo.setup import ConsoleTerminal, SetupError, run_setup, show_profile
 from hugo.skills.loader import SkillError, load_skill, skill_names
 from hugo.triage.export import ExportError, export_for_labelling, label_help
@@ -44,6 +45,7 @@ from hugo.triage.pipeline import (
     ReadingFolder,
     run_triage,
 )
+from hugo.wiring import mail_client, model_client
 
 DEFAULT_CONFIG = Path("hugo.toml")
 CLI_SKILL = "cli"
@@ -99,6 +101,7 @@ def build_parser() -> argparse.ArgumentParser:
         sub.set_defaults(handler=handler)
 
     add_learn_commands(groups)
+    add_runtime_commands(groups)
 
     memory = groups.add_parser("memory", help="the memory mirror and recall").add_subparsers(
         dest="action", required=True
@@ -461,8 +464,7 @@ def _reasoning_size(thinking: str, counter: LlamaServerBackend | None) -> int:
 
 
 def _mail(config: AppConfig, *, live: bool) -> MailClient:
-    account = yahoo_account(config.paths.env_file)
-    return connect(account, host=config.mail.host, live=live, timeout=config.mail.timeout_s)
+    return mail_client(config, live=live)
 
 
 def _mail_folders(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
@@ -629,13 +631,7 @@ def _triage(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
     brain = _open(config)
     try:
         skill = load_skill(config.paths.skills_dir, SKILL_NAME, owner=brain.owner().display_name)
-        model = ModelClient(
-            make_backend(config.model),
-            max_retries=config.limits.max_retries,
-            boundary_key=load_boundary_key(config.paths.boundary_key),
-            brain=brain,
-            traces=TraceWriter(config.paths.traces_dir),
-        )
+        model = model_client(config, brain)
         model.verify_local()
         mail = _mail(config, live=args.live)
         try:

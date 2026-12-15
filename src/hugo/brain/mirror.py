@@ -38,6 +38,7 @@ def render(brain: Brain) -> str:
     )
     lines += _cancelled(brain)
     lines += _episodes(brain)
+    lines += _reported(brain)
     lines += _runs(brain)
     return "\n".join(lines).rstrip() + "\n"
 
@@ -153,6 +154,23 @@ def _episodes(brain: Brain) -> list[str]:
     if not episodes:
         return [*lines, "None yet.", ""]
     lines += [f"- {episode.at}: {episode.summary}" for episode in episodes]
+    return [*lines, ""]
+
+
+def _reported(brain: Brain) -> list[str]:
+    """What the runtime already told the owner, by pointer only, so nothing is told twice."""
+    rows = brain.conn.execute(
+        "SELECT what, pointer, outbox_id, reported_at FROM reported ORDER BY id DESC LIMIT ?",
+        (RECENT_RUNS,),
+    ).fetchall()
+    if not rows:
+        return []
+    total = brain.conn.execute("SELECT count(*) FROM reported").fetchone()[0]
+    lines = ["## Already reported", "", f"{total} pointer(s) in all; the newest:", ""]
+    lines += [
+        f"- {row['reported_at']} {row['what']} `{row['pointer']}` (outbox {row['outbox_id']})"
+        for row in rows
+    ]
     return [*lines, ""]
 
 

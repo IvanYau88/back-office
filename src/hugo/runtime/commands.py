@@ -1,0 +1,194 @@
+"""`hugo runtime scheduler|worker|status` and `hugo outbox`."""
+
+import argparse
+import signal
+import sys
+from typing import Any, NoReturn, TextIO
+
+from hugo.brain.mirror import mirror_after_runs
+from hugo.brain.store import Brain
+from hugo.config import AppConfig
+from hugo.runtime.clock import iso, parse_iso, system_clock
+from hugo.runtime.jobs import TriageJob
+from hugo.runtime.scheduler import TickReport, mail_poll, run_scheduler
+from hugo.runtime.store import (
+    RUNTIME_SKILL,
+    EventKind,
+    EventStatus,
+    events,
+    lease,
+    lease_is_dead,
+    mark_shown,
+    outbox,
+    timers,
+)
+from hugo.runtime.worker import BatchReport, Worker
+from hugo.secrets_env import SecretsError, yahoo_account
+from hugo.wiring import mail_client, model_client
+
+
+def add_runtime_commands(groups: Any) -> None:
+    runtime = groups.add_parser(
+        "runtime", help="the always-on runtime: scheduler, worker, status"
+    ).add_subparsers(dest="action", required=True)
+    scheduler = runtime.add_parser("scheduler", help="turn due timers into events, every minute")
+    scheduler.add_argument("--once", action="store_true", help="one tick, then stop")
+    scheduler.set_defaults(handler=_scheduler)
+    worker = runtime.add_parser("worker", help="run pending events; one worker at a time")
+    worker.add_argument("--once", action="store_true", help="stop when nothing is pending")
+    worker.set_defaults(handler=_worker)
+    runtime.add_parser("status", help="the lease, events, timers, and the outbox").set_defaults(
+        handler=_status
+    )
+    shown = groups.add_parser("outbox", help="show what Hugo has for you, and mark it shown")
+    shown.add_argument("--all", action="store_true", help="include what was already shown")
+    shown.set_defaults(handler=_outbox)
+
+
+def _open(config: AppConfig) -> Brain:
+    return Brain.open(config.paths.state_db)
+
+
+def _terminate(signum: int, frame: object) -> NoReturn:
+    raise SystemExit(128 + signum)
+
+
+def _scheduler(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
+    signal.signal(signal.SIGTERM, _terminate)
+    brain = Brain.open(
+        config.paths.state_db, after_run=mirror_after_runs(config.paths.memory_mirror)
+    )
+    try:
+        yahoo_account(config.paths.env_file)  # a missing login is refused now, not each poll
+        poll = mail_poll(lambda: mail_client(config, live=False))
+    except SecretsError as exc:
+        print(f"no mail login, so no polling: {exc}", file=sys.stderr)
+        poll = None
+    print(f"scheduler started, time zone {config.runtime.time_zone}", file=out, flush=True)
+
+    def tell(report: TickReport) -> None:
+        if report.fired or report.poll_error:
+            fired = ", ".join(report.fired) or "nothing"
+            made = ", ".join(map(str, report.events)) or "none"
+            error = f", poll failed: {report.poll_error}" if report.poll_error else ""
+            print(
+                f"{iso(system_clock())} fired {fired}; events {made}{error}", file=out, flush=True
+            )
+
+    try:
+        run_scheduler(brain, config, clock=system_clock, poll=poll, once=args.once, on_tick=tell)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        brain.close()
+    return 0
+
+
+def _worker(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
+    signal.signal(signal.SIGTERM, _terminate)
+    brain = _open(config)
+    triage = TriageJob(
+        config,
+        open_mail=lambda: mail_client(config, live=False),
+        open_model=lambda b: model_client(config, b),
+    )
+    worker = Worker(
+        brain,
+        config,
+        {EventKind.TRIAGE_NIGHTLY: triage, EventKind.NEW_MAIL: triage},
+        clock=system_clock,
+        db_path=config.paths.state_db,
+        after_commit=mirror_after_runs(config.paths.memory_mirror),
+    )
+    try:
+        how = worker.start()
+        print(f"worker {worker.holder} holds the lease ({how})", file=out, flush=True)
+
+        def tell(report: BatchReport) -> None:
+            counts = ", ".join(f"{k} {v}" for k, v in report.counts.items())
+            line = (
+                f"{iso(system_clock())} run {report.run_id} {report.status}: events "
+                f"{', '.join(map(str, report.events))}"
+            )
+            line += f" ({counts})" if counts else ""
+            line += f", error {report.error}" if report.error else ""
+            line += f", outbox {report.outbox_id}" if report.outbox_id else ""
+            print(line, file=out, flush=True)
+
+        try:
+            worker.run_forever(on_batch=tell, once=args.once)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            worker.stop()
+    finally:
+        brain.close()
+    return 0
+
+
+def _status(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
+    brain = _open(config)
+    try:
+        now = system_clock()
+        zone = config.runtime.zone
+        held = lease(brain)
+        if held is None:
+            print("lease: free, no worker running", file=out)
+        else:
+            why = lease_is_dead(held, now=now)
+            state = f"stale ({why})" if why else "live"
+            print(
+                f"lease: {held.holder}, {state}, heartbeat {held.heartbeat_at}, "
+                f"expires {held.expires_at}",
+                file=out,
+            )
+        open_events = events(
+            brain, statuses=(EventStatus.PENDING, EventStatus.RUNNING, EventStatus.NEEDS_OWNER)
+        )
+        print(f"events: {len(open_events)} open", file=out)
+        for item in open_events:
+            error = f", last error {item.last_error}" if item.last_error else ""
+            print(
+                f"  event {item.id} {item.kind} {item.status}, attempts {item.attempts}, "
+                f"not before {item.not_before}{error}",
+                file=out,
+            )
+        print("timers:", file=out)
+        for timer_row in timers(brain):
+            due = (
+                parse_iso(timer_row.next_due).astimezone(zone).strftime("%Y-%m-%d %H:%M %Z")
+                if timer_row.next_due
+                else "-"
+            )
+            poll_error = timer_row.state.get("last_error")
+            extra = f", poll error {poll_error}" if poll_error else ""
+            print(
+                f"  {timer_row.name} ({timer_row.kind}, {timer_row.status}): next {due}, "
+                f"last fired {timer_row.last_fired or 'never'}{extra}",
+                file=out,
+            )
+        waiting = outbox(brain, pending_only=True)
+        print(f"outbox: {len(waiting)} to show (hugo outbox)", file=out)
+    finally:
+        brain.close()
+    return 0
+
+
+def _outbox(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
+    brain = Brain.open(
+        config.paths.state_db, after_run=mirror_after_runs(config.paths.memory_mirror)
+    )
+    try:
+        items = outbox(brain, pending_only=not args.all)
+        if not items:
+            print("nothing to show", file=out)
+            return 0
+        for item in items:
+            print(f"{item.id:>4} {item.created_at} [{item.status}] {item.text}", file=out)
+        pending = [item.id for item in items if item.status == "pending"]
+        if pending:
+            with brain.run(RUNTIME_SKILL, dry_run=True) as run:
+                mark_shown(brain, run, pending, now=system_clock())
+    finally:
+        brain.close()
+    return 0

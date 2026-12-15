@@ -35,6 +35,7 @@ from datetime import timedelta
 from typing import Any
 
 from hugo.brain.mailstate import (
+    ACCOUNT,
     MessageRecord,
     SenderHistory,
     record_message,
@@ -144,6 +145,7 @@ class TriageReport:
     owner: str = OWNER_FALLBACK  # how the summary names the owner
     mailboxes: Mailboxes | None = None
     emails: list[TriagedEmail] = field(default_factory=list)
+    skipped: int = 0  # mail an earlier attempt of the same runtime event already decided
     corrections: ScanReport | None = None  # the owner's moves found before triage
 
     @property
@@ -171,6 +173,34 @@ def destination(label: str | None, *, in_spam: bool) -> str | None:
     return INBOX_DESTINATIONS.get(label)
 
 
+@dataclass(frozen=True)
+class NewMail:
+    """Inbox mail that arrived after triage last looked: UIDs above `after_uid` and below
+    `uidnext`, valid while the inbox keeps `uidvalidity`."""
+
+    uidvalidity: int
+    after_uid: int
+    uidnext: int
+
+
+@dataclass(frozen=True)
+class TriagePlan:
+    """What one triage run reads.
+
+    `newest` reads the newest `inbox_limit` inbox and `spam_limit` spam-folder messages, as
+    `hugo triage` does; `new_mail` adds inbox ranges found by polling, at most `inbox_limit`
+    each. `already_done(folder, uidvalidity, uid)` is how a retried runtime event skips mail an
+    earlier attempt already decided, so a retry never repeats work.
+    """
+
+    inbox_limit: int
+    spam_limit: int
+    newest: bool = True
+    new_mail: tuple[NewMail, ...] = ()
+    scan_corrections: bool = True
+    already_done: Callable[[str, int, int], bool] | None = None
+
+
 def run_triage(
     brain: Brain,
     model: ModelClient,
@@ -187,72 +217,130 @@ def run_triage(
         raise ValueError(f"run_triage needs the {SKILL_NAME} skill")
     if live and not mail.live:
         raise ValueError("a live run needs a mail client opened for a live run")
-    report = TriageReport(live=live, owner=brain.owner().label)
     with brain.run(SKILL_NAME, dry_run=not live) as run:
-        report.run_id = run.id
-        model.verify_local()
-        report.corrections = scan_corrections(brain, run, mail)
-        boxes = mail.mailboxes()
-        report.mailboxes = boxes
-        batches = [(boxes.inbox, inbox_limit, False)]
-        if boxes.junk is not None and spam_limit > 0:
-            batches.append((boxes.junk, spam_limit, True))
-        fetched: list[tuple[Folder, bool, int, int, MailMessage]] = []
-        for folder, limit, in_spam in batches:
-            uidvalidity = mail.open(folder.name)
-            uids = mail.recent_uids(limit)
-            _tell(progress, ReadingFolder(folder.name, in_spam, len(uids)))
-            for item in mail.fetch(uids):
-                fetched.append((folder, in_spam, uidvalidity, item.uid, parse_message(item.raw)))
-        histories = sender_histories(
+        return triage_in_run(
             brain,
+            run,
+            model,
             mail,
-            boxes,
-            [m for *_, m in fetched],
-            max_age=timedelta(days=history_days),
+            skill,
+            plan=TriagePlan(inbox_limit=inbox_limit, spam_limit=spam_limit),
+            history_days=history_days,
             progress=progress,
         )
-        existing = mail.folders() if live else []
-        for folder, in_spam, uidvalidity, uid, message in fetched:
-            item_ref = f"yahoo:{folder.name}:{uidvalidity}:{uid}"
-            signals = signals_for(message, histories.get(message.sender_address), in_spam=in_spam)
-            email = _triage_one(
+
+
+def triage_in_run(
+    brain: Brain,
+    run: Run,
+    model: ModelClient,
+    mail: MailClient,
+    skill: Skill,
+    *,
+    plan: TriagePlan,
+    history_days: int,
+    progress: Callable[[Progress], None] | None = None,
+) -> TriageReport:
+    """Triage what `plan` names inside `run`, which the caller opened and finishes. The run is
+    live when it is not a dry run."""
+    live = not run.dry_run
+    if skill.name != SKILL_NAME or run.skill != SKILL_NAME:
+        raise ValueError(f"triage needs the {SKILL_NAME} skill and a run of it")
+    if live and not mail.live:
+        raise ValueError("a live run needs a mail client opened for a live run")
+    report = TriageReport(run_id=run.id, live=live, owner=brain.owner().label)
+    model.verify_local()
+    if plan.scan_corrections:
+        report.corrections = scan_corrections(brain, run, mail)
+    boxes = mail.mailboxes()
+    report.mailboxes = boxes
+    batches = [(boxes.inbox, plan.inbox_limit if plan.newest else 0, False)]
+    if boxes.junk is not None and plan.newest and plan.spam_limit > 0:
+        batches.append((boxes.junk, plan.spam_limit, True))
+    fetched: list[tuple[Folder, bool, int, int, MailMessage]] = []
+    for folder, limit, in_spam in batches:
+        uidvalidity = mail.open(folder.name)
+        uids = _uids_to_read(mail, plan, limit, uidvalidity, inbox=not in_spam)
+        if plan.already_done is not None:
+            done = plan.already_done
+            report.skipped += sum(1 for uid in uids if done(folder.name, uidvalidity, uid))
+            uids = [uid for uid in uids if not done(folder.name, uidvalidity, uid)]
+        _tell(progress, ReadingFolder(folder.name, in_spam, len(uids)))
+        for item in mail.fetch(uids):
+            fetched.append((folder, in_spam, uidvalidity, item.uid, parse_message(item.raw)))
+    histories = sender_histories(
+        brain,
+        mail,
+        boxes,
+        [m for *_, m in fetched],
+        max_age=timedelta(days=history_days),
+        progress=progress,
+    )
+    existing = mail.folders() if live else []
+    for folder, in_spam, uidvalidity, uid, message in fetched:
+        item_ref = f"yahoo:{folder.name}:{uidvalidity}:{uid}"
+        signals = signals_for(message, histories.get(message.sender_address), in_spam=in_spam)
+        email = _triage_one(
+            brain,
+            model,
+            run,
+            skill=skill,
+            message=message,
+            signals=signals,
+            item_ref=item_ref,
+            uid=uid,
+        )
+        if live and email.planned_folder is not None:
+            email = _move(
+                mail,
                 brain,
-                model,
                 run,
-                skill=skill,
-                message=message,
-                signals=signals,
-                item_ref=item_ref,
+                folder=folder,
+                uidvalidity=uidvalidity,
+                email=email,
+                existing=existing,
+            )
+        report.emails.append(email)
+        record_message(
+            brain,
+            run,
+            MessageRecord(
+                folder=folder.name,
+                uidvalidity=uidvalidity,
                 uid=uid,
-            )
-            if live and email.planned_folder is not None:
-                email = _move(mail, brain, run, folder=folder, email=email, existing=existing)
-            report.emails.append(email)
-            record_message(
-                brain,
-                run,
-                MessageRecord(
-                    folder=folder.name,
-                    uidvalidity=uidvalidity,
-                    uid=uid,
-                    message_id=message.message_id,
-                    in_reply_to=message.in_reply_to,
-                    sender=message.sender_address,
-                    sent_at=message.date,
-                    label=email.label,
-                    status=email.status,
-                    decided_by=email.decided_by,
-                    planned_folder=email.planned_folder,
-                    moved_to=email.planned_folder if email.moved else None,
-                    subject=message.subject,
-                    authenticated=message.authenticated,
-                    in_spam=in_spam,
-                ),
-            )
-            _tell(progress, email)
-        brain.add_episode(run, "triage", report.summary())
+                message_id=message.message_id,
+                in_reply_to=message.in_reply_to,
+                sender=message.sender_address,
+                sent_at=message.date,
+                label=email.label,
+                status=email.status,
+                decided_by=email.decided_by,
+                planned_folder=email.planned_folder,
+                moved_to=email.planned_folder if email.moved else None,
+                subject=message.subject,
+                authenticated=message.authenticated,
+                in_spam=in_spam,
+            ),
+        )
+        _tell(progress, email)
+    brain.add_episode(run, "triage", report.summary())
     return report
+
+
+def _uids_to_read(
+    mail: MailClient, plan: TriagePlan, limit: int, uidvalidity: int, *, inbox: bool
+) -> list[int]:
+    """The open folder's UIDs that `plan` reads, newest first."""
+    uids = set(mail.recent_uids(limit)) if limit > 0 else set()
+    if inbox:
+        for new in plan.new_mail:
+            if new.uidvalidity == uidvalidity:
+                uids.update(
+                    mail.recent_uids(plan.inbox_limit, above=new.after_uid, below=new.uidnext)
+                )
+            else:  # the inbox was rebuilt: its old UIDs mean nothing, so read the newest
+                uids.update(mail.recent_uids(plan.inbox_limit))
+    return sorted(uids, reverse=True)
 
 
 @dataclass(frozen=True)
@@ -595,11 +683,29 @@ def _move(
     run: Run,
     *,
     folder: Folder,
+    uidvalidity: int,
     email: TriagedEmail,
     existing: list[Folder],
 ) -> TriagedEmail:
     target = email.planned_folder
     assert target is not None
+    # A retry never repeats a move: the ledger must not say it moved, and the email must still
+    # be in the folder it was read from, under the same UIDVALIDITY.
+    moved = brain.conn.execute(
+        "SELECT moved_to FROM messages WHERE account = ? AND folder = ? AND uidvalidity = ? "
+        "AND uid = ?",
+        (ACCOUNT, folder.name, uidvalidity, email.uid),
+    ).fetchone()
+    still_there = mail.open(folder.name) == uidvalidity and email.uid in mail.recent_uids(None)
+    if (moved is not None and moved["moved_to"] is not None) or not still_there:
+        brain.log(
+            run,
+            LogKind.OUTCOME,
+            Actor.CODE,
+            item_ref=email.item_ref,
+            data={"move_skipped": "already moved" if still_there else "no longer in the folder"},
+        )
+        return email
     mail.ensure_folder("Hugo", existing)
     mail.ensure_folder(target, existing)
     existing.extend([Folder("Hugo", ()), Folder(target, ())])

@@ -104,7 +104,13 @@ class FakeImap:
         return "OK", [str(len(self.folders[name])).encode()]
 
     def response(self, code: str) -> Response:
-        return code, [str(self.uidvalidity).encode()] if code == "UIDVALIDITY" else [None]
+        if code == "UIDVALIDITY":
+            return code, [str(self.uidvalidity).encode()]
+        if code == "UIDNEXT" and self.selected is not None:
+            mails = self.folders[self.selected]
+            last = max([m.uid for m in mails] + [self.last_uid.get(self.selected, 100)])
+            return code, [str(last + 1).encode()]
+        return code, [None]
 
     def create(self, mailbox: str) -> Response:
         self._accept("CREATE", mailbox)

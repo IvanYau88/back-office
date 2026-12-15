@@ -1,0 +1,20 @@
+# Hugo's scheduler: turns due timers into events, every minute. A user service:
+#   install with deploy/README.md, never by hand-editing these paths.
+[Unit]
+Description=Hugo runtime scheduler (timers to events, read-only mail polling)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/back-office
+ExecStart=%h/back-office/.venv/bin/hugo --config %h/back-office/hugo.toml runtime scheduler
+Restart=always
+RestartSec=10
+# SIGTERM ends the current tick cleanly.
+KillSignal=SIGTERM
+TimeoutStopSec=30
+UMask=0077
+
+[Install]
+WantedBy=default.target
