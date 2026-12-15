@@ -48,14 +48,15 @@ systemctl --user daemon-reload
 ## 3. Keep WSL running, and wake the PC for the nightly run (Windows)
 
 WSL shuts a distro down when nothing in it is running from Windows, which would stop the services.
-Two scheduled tasks fix that; import them from a Windows terminal (PowerShell or cmd) in this folder:
+Two scheduled tasks fix that.
+A logon trigger needs Windows admin, so import "Keep WSL running" from a terminal started with Run as administrator; "Nightly wake" imports from a normal one:
 
 ```powershell
-schtasks /Create /XML hugo-keep-wsl.xml /TN "Hugo\Keep WSL running"
-schtasks /Create /XML hugo-nightly-wake.xml /TN "Hugo\Nightly wake"
+schtasks /Create /XML "\\wsl.localhost\Ubuntu\home\<user>\back-office\deploy\windows\hugo-keep-wsl.xml" /TN "Hugo\Keep WSL running"
+schtasks /Create /XML "\\wsl.localhost\Ubuntu\home\<user>\back-office\deploy\windows\hugo-nightly-wake.xml" /TN "Hugo\Nightly wake"
 ```
 
-The files are in `\\wsl$\Ubuntu\home\<user>\back-office\deploy\windows\`.
+Task Scheduler reads only UTF-16 task files, so git checks these two out as UTF-16 (`.gitattributes`) and keeps them as UTF-8 text in the repository.
 
 - "Keep WSL running" starts at logon and keeps a `sleep infinity` open in the Ubuntu distro.
 - "Nightly wake" wakes the PC from sleep at 02:25, five minutes before `nightly_triage` in `hugo.toml`, and holds WSL for an hour.

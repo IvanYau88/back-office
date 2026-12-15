@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="UTF-8"?>
+<?xml version="1.0" encoding="UTF-16"?>
 <!-- Wakes the PC from sleep shortly before the nightly triage (02:30 in hugo.toml) and starts
      WSL, so the scheduler fires on time. Change StartBoundary's time if nightly_triage changes.
      Import with deploy/README.md: schtasks /Create /XML hugo-nightly-wake.xml /TN "Hugo\Nightly wake" -->

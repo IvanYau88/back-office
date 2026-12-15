@@ -1,0 +1,2 @@
+# Task Scheduler reads only UTF-16 task files; git keeps them as UTF-8 text.
+deploy/windows/*.xml text working-tree-encoding=UTF-16LE-BOM eol=crlf
