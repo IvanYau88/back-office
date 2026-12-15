@@ -1,14 +1,25 @@
 <?xml version="1.0" encoding="UTF-16"?>
-<!-- Keeps the Ubuntu WSL distro running after logon, so Hugo's systemd services keep running.
+<!-- Keeps the Ubuntu WSL distro running while the owner is signed in, so Hugo's systemd services
+     keep running. It checks every 5 minutes and starts WSL again if it stopped; a logon trigger
+     would need Windows admin, and this needs none.
      Import with deploy/README.md: schtasks /Create /XML hugo-keep-wsl.xml /TN "Hugo\Keep WSL running" -->
 <Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Description>Keep the Ubuntu WSL distro running for Hugo's runtime.</Description>
+    <Description>Keep the Ubuntu WSL distro running for Hugo's runtime; restarts it within 5 minutes.</Description>
   </RegistrationInfo>
   <Triggers>
-    <LogonTrigger>
+    <CalendarTrigger>
+      <StartBoundary>2026-12-15T00:00:00</StartBoundary>
       <Enabled>true</Enabled>
-    </LogonTrigger>
+      <Repetition>
+        <Interval>PT5M</Interval>
+        <Duration>P1D</Duration>
+        <StopAtDurationEnd>false</StopAtDurationEnd>
+      </Repetition>
+      <ScheduleByDay>
+        <DaysInterval>1</DaysInterval>
+      </ScheduleByDay>
+    </CalendarTrigger>
   </Triggers>
   <Principals>
     <Principal id="Author">
@@ -20,6 +31,7 @@
     <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
     <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
     <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <StartWhenAvailable>true</StartWhenAvailable>
     <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
     <RestartOnFailure>
       <Interval>PT5M</Interval>
