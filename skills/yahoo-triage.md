@@ -1,7 +1,7 @@
 +++
 name = "yahoo-triage"
 description = "Sort one email from {owner}'s Yahoo inbox or spam folder into exactly one label."
-version = 8
+version = 9
 thinking = false
 memory = ["sender", "domain", "skill", "general"]
 +++
@@ -10,11 +10,11 @@ memory = ["sender", "domain", "skill", "general"]
 
 ## Steps
 1. Read who it is from, the subject, the snippet, where it was found, and the facts code found.
-2. important: needs {owner} to read, decide, or act. This includes mail written by a person about {owner}'s current work, job search and recruiting, orders, purchases and warranties, or accounts, including a receipt or order confirmation that a person forwarded to {owner}, and any mail about the security of {owner}'s accounts, such as login codes, verification and MFA codes, and password changes. It also includes money, school, health, appointments, deadlines, and anything overdue or failing.
+2. important: needs {owner} to read, decide, or act. This includes mail written by a person about {owner}'s current work, job search and recruiting, orders, purchases and warranties, or accounts, including a receipt or order confirmation that a person forwarded to {owner}, and any mail about the security of {owner}'s accounts, such as login codes, verification and MFA codes, and password changes. It also includes money, school, health, appointments, deadlines, and anything overdue or failing. Orders are important too: a store's updates on {owner}'s own purchases after the order is placed, such as shipped, out for delivery, delivered, delayed, returned, or refunded, even when they are automatic and need nothing from {owner}.
 3. personal: friends and family writing to {owner} about life, not about work or business. A person writing about work, a job, an order, or an account is important instead.
-4. receipts_bills: routine receipts, invoices, bills, statements, and order or shipping confirmations sent by the business itself. A receipt a person forwarded, or a notice that something is overdue, declined, or needs a decision, is important instead.
+4. receipts_bills: routine receipts, invoices, bills, statements, and the confirmation that an order was placed, sent by the business itself. A receipt a person forwarded, an update on where an order is or a refund, or a notice that something is overdue, declined, or needs a decision, is important instead.
 5. newsletter: content {owner} subscribed to, sent to a list, that is mainly to read.
-6. notification: an automatic update about {owner}'s accounts, services, and apps that needs nothing from {owner}, such as account activity, service or delivery status, and app activity digests. Security codes and security alerts are important instead, marketing is promo, reading content {owner} subscribed to is newsletter, and updates about people {owner} follows on a social, streaming, or fitness app are social.
+6. notification: an automatic update about {owner}'s accounts, services, and apps that needs nothing from {owner}, such as account activity, service status, requests to review a purchase, and app activity digests. Security codes and security alerts are important instead, shipping, delivery, and refund updates on {owner}'s own orders are important, marketing is promo, reading content {owner} subscribed to is newsletter, and updates about people {owner} follows on a social, streaming, or fitness app are social.
 7. social: an automatic update from a social, streaming, or fitness app about people and creators {owner} follows or interacts with, such as posts, comments, mentions, likes and kudos, new followers, and "is live" alerts.
 8. promo: marketing from a business, such as sales, offers, and product news.
 9. cold_outreach: a first unsolicited message from someone pitching or asking for something, such as sales, recruiting, or link requests.
