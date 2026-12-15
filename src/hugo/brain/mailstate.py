@@ -2,12 +2,12 @@
 
 This is a cache and a ledger, not memory: the model never sees it directly, and every decision
 it records is also in `raw_log`. Sender history feeds the deterministic signals, and the
-message ledger is how Stage 5 will notice the owner moving mail
-back.
+message ledger is how Stage 5 notices the owner moving mail back.
 """
 
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from hugo.brain.store import Brain, Run, now_iso
 
@@ -39,6 +39,10 @@ class MessageRecord:
     decided_by: str  # model, code, or none
     planned_folder: str | None
     moved_to: str | None
+    subject: str = ""  # shown by `hugo review`; never a body
+    authenticated: bool | None = None  # SPF or DKIM passed for the sender's domain
+    in_spam: bool | None = None  # found in the spam folder
+    run_id: str = ""  # the run that last decided it; set when read back
 
 
 def sender_history(brain: Brain, address: str, *, max_age: timedelta) -> SenderHistory | None:
@@ -78,12 +82,15 @@ def record_message(brain: Brain, run: Run, record: MessageRecord) -> None:
     brain.conn.execute(
         "INSERT INTO messages (account, folder, uidvalidity, uid, message_id, in_reply_to, "
         "sender, sent_at, label, status, decided_by, planned_folder, moved_to, run_id, "
-        "updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+        "updated_at, subject, authenticated, in_spam) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
+        "?, ?, ?, ?, ?, ?, ?) "
         "ON CONFLICT (account, folder, uidvalidity, uid) DO UPDATE SET "
         "label = excluded.label, status = excluded.status, decided_by = excluded.decided_by, "
         "planned_folder = excluded.planned_folder, "
         "moved_to = coalesce(excluded.moved_to, messages.moved_to), "
-        "run_id = excluded.run_id, updated_at = excluded.updated_at",
+        "run_id = excluded.run_id, updated_at = excluded.updated_at, "
+        "subject = excluded.subject, authenticated = excluded.authenticated, "
+        "in_spam = excluded.in_spam",
         (
             ACCOUNT,
             record.folder,
@@ -100,26 +107,36 @@ def record_message(brain: Brain, run: Run, record: MessageRecord) -> None:
             record.moved_to,
             run.id,
             now_iso(),
+            record.subject,
+            None if record.authenticated is None else int(record.authenticated),
+            None if record.in_spam is None else int(record.in_spam),
         ),
     )
 
 
 def messages(brain: Brain) -> list[MessageRecord]:
     rows = brain.conn.execute("SELECT * FROM messages ORDER BY id").fetchall()
-    return [
-        MessageRecord(
-            folder=row["folder"],
-            uidvalidity=row["uidvalidity"],
-            uid=row["uid"],
-            message_id=row["message_id"],
-            in_reply_to=row["in_reply_to"],
-            sender=row["sender"],
-            sent_at=row["sent_at"],
-            label=row["label"],
-            status=row["status"],
-            decided_by=row["decided_by"],
-            planned_folder=row["planned_folder"],
-            moved_to=row["moved_to"],
-        )
-        for row in rows
-    ]
+    return [message_record(row) for row in rows]
+
+
+def message_record(row: Any) -> MessageRecord:
+    """One `messages` row as a `MessageRecord`."""
+    authenticated, in_spam = row["authenticated"], row["in_spam"]
+    return MessageRecord(
+        folder=row["folder"],
+        uidvalidity=row["uidvalidity"],
+        uid=row["uid"],
+        message_id=row["message_id"],
+        in_reply_to=row["in_reply_to"],
+        sender=row["sender"],
+        sent_at=row["sent_at"],
+        label=row["label"],
+        status=row["status"],
+        decided_by=row["decided_by"],
+        planned_folder=row["planned_folder"],
+        moved_to=row["moved_to"],
+        subject=row["subject"],
+        authenticated=None if authenticated is None else bool(authenticated),
+        in_spam=None if in_spam is None else bool(in_spam),
+        run_id=row["run_id"],
+    )

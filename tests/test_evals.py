@@ -247,7 +247,32 @@ def test_a_run_records_the_memory_the_gate_retrieved(world: World) -> None:
     assert boss["memory"]["facts"] == [fact]
 
 
-def test_a_promoted_rule_settles_by_code_but_the_eval_never_counts_it_fired(world: World) -> None:
+def test_a_promoted_rule_changes_a_label_but_the_eval_never_counts_it_fired(
+    world: World,
+) -> None:
+    with world.brain.run("cli", dry_run=False) as run:
+        lesson = world.brain.add_candidate_lesson(
+            run,
+            "Mail from the shop is a newsletter.",
+            scope="sender:deals@shop.example",
+            produced_by="test",
+            run_ids=[run.id],
+            rule={"type": "sender_label", "label": "newsletter"},
+        )
+        world.brain.promote_lesson(run, lesson, approved_by=Actor.OWNER)
+    record = world.run(RIGHT)
+    # The model is still asked, and code changes its promo to the rule's label.
+    assert record["emails"][5]["label"] == "newsletter"
+    assert record["emails"][5]["decided_by"] == "code"
+    assert record["emails"][5]["model_asked"] is True
+    assert record["memory"]["rule_lessons"] == [lesson]
+    (promoted,) = world.brain.lessons(statuses=(LessonStatus.PROMOTED,))
+    assert promoted.fired_count == 0
+
+
+def test_an_important_rule_is_not_applied_when_authentication_is_unknown(world: World) -> None:
+    # The eval set keeps no Authentication-Results, so a rule that could keep mail out of
+    # Hugo/Review leaves the email to the model.
     with world.brain.run("cli", dry_run=False) as run:
         lesson = world.brain.add_candidate_lesson(
             run,
@@ -258,11 +283,8 @@ def test_a_promoted_rule_settles_by_code_but_the_eval_never_counts_it_fired(worl
             rule={"type": "sender_label", "label": "important"},
         )
         world.brain.promote_lesson(run, lesson, approved_by=Actor.OWNER)
-    record = world.run(["receipts_bills", "personal", "personal", "promo"])
-    assert record["emails"][2]["decided_by"] == "code"
-    assert record["memory"]["rule_lessons"] == [lesson]
-    (promoted,) = world.brain.lessons(statuses=(LessonStatus.PROMOTED,))
-    assert promoted.fired_count == 0
+    record = world.run(RIGHT)
+    assert record["emails"][2]["decided_by"] == "model"
 
 
 def test_the_saved_run_is_owner_only_and_holds_no_email_text(world: World) -> None:

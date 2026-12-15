@@ -16,13 +16,11 @@ Order, as the Stage 0 survey set out:
 Facts that cannot be read are reported as unknown, never guessed.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
 from hugo.brain.mailstate import SenderHistory
-from hugo.brain.retrieval import Recall
-from hugo.brain.store import Lesson
 from hugo.mail.message import MailMessage
 from hugo.model.client import Check
 
@@ -38,6 +36,9 @@ LABELS = (
     "spam",
 )
 UNSURE = "unsure"
+# Only mail the owner needs is worth taking out of the spam folder. Marketing, pitches,
+# notifications, social updates, and anything unsure stay there, where they cost the owner nothing.
+RESCUE_LABELS = frozenset({"important", "personal", "receipts_bills"})
 
 NEWSLETTER_PLATFORMS = ("substack.com", "beehiiv.com", "ghost.io", "buttondown.email")
 RECEIPT_WORDS = (
@@ -129,12 +130,8 @@ def signals_for(message: MailMessage, history: SenderHistory | None, *, in_spam:
     )
 
 
-def settle(signals: Signals, recall: Recall | None) -> Settled | None:
-    """The label code can decide alone, or None when the model must judge."""
-    if recall is not None:
-        for lesson in _sender_rules(recall.rules):
-            label = str((lesson.rule or {}).get("label"))
-            return Settled(label, f"promoted lesson {lesson.id}", (lesson.id,))
+def settle(signals: Signals) -> Settled | None:
+    """The label fixed facts decide alone, or None. Learned sender rules are in `rules`."""
     if (
         signals.newsletter_platform
         and signals.list_unsubscribe
@@ -191,17 +188,6 @@ def model_input(message: MailMessage, signals: Signals) -> dict[str, Any]:
             "hidden_characters": message.hidden_characters,
         },
     }
-
-
-def _sender_rules(rules: Sequence[Lesson]) -> list[Lesson]:
-    """Promoted `sender_label` rules, the sender's own before its domain's."""
-    usable = [
-        lesson
-        for lesson in rules
-        if (lesson.rule or {}).get("type") == "sender_label"
-        and (lesson.rule or {}).get("label") in (*LABELS, UNSURE)
-    ]
-    return sorted(usable, key=lambda lesson: (not lesson.scope.startswith("sender:"), lesson.id))
 
 
 def _known(value: int | None, shape: Any) -> Any:

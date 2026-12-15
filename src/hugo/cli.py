@@ -18,10 +18,11 @@ from hugo.brain.db import BrainError
 from hugo.brain.mirror import mirror_after_runs, write_mirror
 from hugo.brain.retrieval import recall
 from hugo.brain.scopes import ScopeError
-from hugo.brain.store import Brain, FactStatus, LessonStatus
+from hugo.brain.store import Brain, FactStatus
 from hugo.config import DEV_SET, TEST_SET, AppConfig, ConfigError, load_config
 from hugo.evals.commands import add_eval_commands, set_argument
 from hugo.evals.dataset import EvalError
+from hugo.learn.commands import add_learn_commands
 from hugo.mail.imap import MailClient, MailError, connect
 from hugo.mail.policy import MailPolicyError
 from hugo.model.backends import LlamaServerBackend, make_backend
@@ -97,14 +98,7 @@ def build_parser() -> argparse.ArgumentParser:
         sub.add_argument("id", type=int)
         sub.set_defaults(handler=handler)
 
-    lesson = groups.add_parser("lesson", help="lessons Hugo has learned").add_subparsers(
-        dest="action", required=True
-    )
-    lessons = lesson.add_parser("list", help="lessons, with provenance and fired counts")
-    lessons.add_argument(
-        "--status", choices=[*LessonStatus, "all"], default="all", help="default: all"
-    )
-    lessons.set_defaults(handler=_lesson_list)
+    add_learn_commands(groups)
 
     memory = groups.add_parser("memory", help="the memory mirror and recall").add_subparsers(
         dest="action", required=True
@@ -325,28 +319,6 @@ def _change_fact(config: AppConfig, out: TextIO, fact_id: int, *, approve: bool)
     finally:
         brain.close()
     print(f"fact {fact_id} {'approved' if approve else 'retired'}", file=out)
-    return 0
-
-
-def _lesson_list(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
-    statuses = tuple(LessonStatus) if args.status == "all" else (LessonStatus(args.status),)
-    brain = _open(config)
-    try:
-        lessons = brain.lessons(statuses=statuses)
-    finally:
-        brain.close()
-    for lesson in lessons:
-        print(
-            f"{lesson.id:>4} {lesson.status:9} {lesson.kind:8} {lesson.scope}  {lesson.statement}",
-            file=out,
-        )
-        print(
-            f"     from {lesson.produced_by}, runs {', '.join(lesson.run_ids)}, "
-            f"fired {lesson.fired_count}",
-            file=out,
-        )
-    if not lessons:
-        print("no lessons", file=out)
     return 0
 
 
@@ -685,6 +657,10 @@ def _triage(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
     finally:
         brain.close()
     print("", file=out)
+    if report.corrections is not None:
+        print(f"corrections: {report.corrections.summary()}", file=out)
+        for lesson_id in report.corrections.lessons:
+            print(f"  new candidate lesson {lesson_id}", file=out)
     print(report.summary(), file=out)
     print(f"run {report.run_id}", file=out)
     print(f"trace {config.paths.traces_dir / (report.run_id + '.jsonl')}", file=out)

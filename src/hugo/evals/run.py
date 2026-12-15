@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import Any
 
 from hugo import legacy
-from hugo.brain.store import Actor, Brain, LogKind
+from hugo.brain.store import Actor, Brain, Lesson, LogKind
 from hugo.config import DEV_SET
 from hugo.evals.dataset import EvalEmail, EvalError, EvalSet, legacy_fingerprints
 from hugo.evals.metrics import compute_metrics
@@ -75,8 +75,13 @@ def run_eval(
     think: bool | None,
     keys: int = 0,
     progress: Callable[[EmailScored], None] | None = None,
+    extra_rules: Sequence[Lesson] = (),
 ) -> dict[str, Any]:
-    """Score every email in `eval_set` and return the run, ready to save."""
+    """Score every email in `eval_set` and return the run, ready to save.
+
+    `extra_rules` are rule lessons applied as if promoted, for `hugo lesson replay`. The run
+    records them, and a lesson's firings are never counted here.
+    """
     if keys < 0:
         raise EvalError("--keys must be 0 or more")
     info = model.verify_local()
@@ -88,7 +93,7 @@ def run_eval(
     with brain.run(f"eval:{skill.name}", dry_run=True) as run:
         started = time.perf_counter()
         for index, email in enumerate(eval_set.emails, 1):
-            decided = _decide(brain, model, run, skill, email, think=think)
+            decided = _decide(brain, model, run, skill, email, think=think, rules=extra_rules)
             result = _result(email, decided)
             results.append(result)
             for kind, ids in result["memory"].items():
@@ -101,7 +106,16 @@ def run_eval(
                 if result["model_asked"]:
                     others = [
                         _outcome(
-                            _decide(brain, model, run, skill, email, think=think, key=_fresh_key())
+                            _decide(
+                                brain,
+                                model,
+                                run,
+                                skill,
+                                email,
+                                think=think,
+                                key=_fresh_key(),
+                                rules=extra_rules,
+                            )
                         )
                         for _ in range(keys)
                     ]
@@ -143,6 +157,7 @@ def run_eval(
         "prompt_sha256": prompt_hash(skill),
         "git": git_state(),
         "memory": {kind: sorted(ids) for kind, ids in memory.items()},
+        "replayed_lessons": sorted(lesson.id for lesson in extra_rules),
         "dataset": {
             "emails": len(eval_set.emails),
             "skipped": eval_set.skipped,
@@ -173,6 +188,7 @@ def _decide(
     *,
     think: bool | None,
     key: Secret | None = None,
+    rules: Sequence[Lesson] = (),
 ) -> EmailDecision:
     return decide_email(
         brain,
@@ -185,6 +201,7 @@ def _decide(
         item_ref=email.id,
         think=think,
         boundary_key=key,
+        extra_rules=rules,
     )
 
 
@@ -236,7 +253,7 @@ def _result(email: EvalEmail, decided: EmailDecision) -> dict[str, Any]:
         "model_attempts": attempts,
         "memory": {
             "facts": trace.get("facts", []),
-            "rule_lessons": trace.get("rule_lessons", []),
+            "rule_lessons": sorted({*trace.get("rule_lessons", []), *decided.settled_by_lessons}),
             "guidance_lessons": trace.get("guidance_lessons", []),
         },
     }

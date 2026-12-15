@@ -14,6 +14,7 @@ from hugo.brain.store import Actor, Brain, Fact, FactStatus, Lesson, LessonStatu
 
 RECENT_EPISODES = 20
 RECENT_RUNS = 10
+RECENT_CORRECTIONS = 20
 
 
 def render(brain: Brain) -> str:
@@ -27,13 +28,15 @@ def render(brain: Brain) -> str:
     ]
     owner = brain.owner().label
     lines += _facts(brain, owner)
-    lines += _lessons(brain, LessonStatus.PROMOTED, "Promoted lessons", "None yet.")
+    lines += _corrections(brain, owner)
+    lines += _lessons(brain, LessonStatus.PROMOTED, "Promoted lessons and rules", "None yet.")
     lines += _lessons(
         brain,
         LessonStatus.CANDIDATE,
         "Candidate lessons",
         "None waiting for approval.",
     )
+    lines += _cancelled(brain)
     lines += _episodes(brain)
     lines += _runs(brain)
     return "\n".join(lines).rstrip() + "\n"
@@ -101,9 +104,43 @@ def _lesson_detail(lesson: Lesson) -> str:
         f"lesson {lesson.id}, {lesson.kind}, {lesson.scope}, from {lesson.produced_by}, "
         f"runs {runs}, fired {lesson.fired_count} time(s)"
     )
+    if lesson.rule is not None:
+        verb = "is" if lesson.rule.get("type") == "sender_label" else "is not"
+        detail += f", code rule: this sender {verb} {lesson.rule.get('label')}"
     if lesson.last_fired_at:
         detail += f", last {lesson.last_fired_at}"
     return detail
+
+
+def _corrections(brain: Brain, owner: str) -> list[str]:
+    from hugo.learn.corrections import corrections  # noqa: PLC0415 (learn builds on brain)
+
+    found = corrections(brain)
+    lines = [f"## Corrections by {owner}", ""]
+    if not found:
+        return [*lines, "None yet.", ""]
+    given = sum(1 for c in found if c.source == "owner")
+    lines.append(
+        f"{len(found)} in all: {given} given with `hugo correct`, "
+        f"{len(found) - given} seen as moves in the mailbox. The latest {RECENT_CORRECTIONS}:"
+    )
+    lines.append("")
+    lines += [
+        f"- {c.at}: {c.sender}, {c.describe()} (correction {c.id}, {c.source})"
+        for c in found[-RECENT_CORRECTIONS:]
+    ]
+    return [*lines, ""]
+
+
+def _cancelled(brain: Brain) -> list[str]:
+    from hugo.learn.lessons import contradictions  # noqa: PLC0415 (learn builds on brain)
+
+    found = contradictions(brain)
+    if not found:
+        return []
+    lines = ["## Corrections that cancel", ""]
+    lines += [f"- {item.describe()}" for item in found]
+    return [*lines, ""]
 
 
 def _episodes(brain: Brain) -> list[str]:

@@ -15,8 +15,9 @@ visible text, and code builds them like this:
   Hangul fillers, which draw a blank gap, become spaces. Then whitespace is collapsed.
 - The snippet is cut to `SNIPPET_CHARS` characters.
 
-Header facts that need no model are read here too: list and bulk headers, and whether the
-sender looks like an automatic address.
+Header facts that need no model are read here too: list and bulk headers, whether the
+sender looks like an automatic address, and whether the receiving server saw SPF or DKIM pass
+for the sender's domain.
 """
 
 import email
@@ -94,6 +95,7 @@ class MailMessage:
     auto_submitted: bool
     automatic_sender: bool  # noreply@, notifications@ and similar
     hidden_characters: bool  # the subject or sender name carried characters a reader cannot see
+    authenticated: bool = False  # the receiving server saw SPF or DKIM pass for sender_domain
 
     @property
     def bulk(self) -> bool:
@@ -127,7 +129,51 @@ def parse_message(raw: bytes) -> MailMessage:
         auto_submitted=bool(auto) and auto != "no",
         automatic_sender=bool(address) and _AUTOMATIC_SENDER.match(address) is not None,
         hidden_characters=hidden_in_name + hidden_in_subject > 0,
+        authenticated=sender_authenticated(message, address),
     )
+
+
+# The authserv-id Yahoo's receiving servers put on the Authentication-Results header they add.
+# Anyone can write that header into a message, so only the topmost one, which the receiving
+# server prepends, is read, and only when it carries this id.
+TRUSTED_AUTHSERV_IDS = frozenset({"mta.yahoo.com"})
+_AUTH_PASS = re.compile(r"^(spf|dkim)\s*=\s*pass\b")
+_AUTH_DOMAIN = re.compile(r"\b(?:smtp\.mailfrom|header\.d|header\.i)\s*=\s*\"?([^\s\";]+)")
+
+
+def sender_authenticated(message: EmailMessage, address: str) -> bool:
+    """Whether the receiving server saw SPF or DKIM pass for the domain of `address`.
+
+    The domain that passed must be the sender's own domain, a subdomain of it, or a parent
+    of it with at least two labels, as with mail from `orders@shop.example` whose bounces go
+    through `mail.shop.example`. Anything else, or a missing or untrusted header, is False.
+    """
+    domain = address.rsplit("@", 1)[-1].lower() if "@" in address else ""
+    if not domain:
+        return False
+    try:
+        headers = message.get_all("Authentication-Results") or []
+    except HeaderParseError, ValueError:
+        return False
+    if not headers:
+        return False
+    authserv, _, results = str(headers[0]).partition(";")
+    if authserv.strip().lower() not in TRUSTED_AUTHSERV_IDS:
+        return False
+    for part in results.split(";"):
+        clause = part.strip().lower()
+        if _AUTH_PASS.match(clause) is None:
+            continue
+        for passed in _AUTH_DOMAIN.findall(clause):
+            if _aligned(passed.rsplit("@", 1)[-1].strip("."), domain):
+                return True
+    return False
+
+
+def _aligned(passed: str, domain: str) -> bool:
+    if "." not in passed:
+        return False
+    return passed == domain or domain.endswith("." + passed) or passed.endswith("." + domain)
 
 
 def clean_text(text: str) -> str:

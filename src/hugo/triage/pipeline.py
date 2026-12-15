@@ -29,7 +29,7 @@ in `hugo.toml`, `--live` on the command line, and a server that offers MOVE.
 """
 
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
@@ -42,13 +42,17 @@ from hugo.brain.mailstate import (
     sender_history,
 )
 from hugo.brain.retrieval import Recall, recall
-from hugo.brain.store import OWNER_FALLBACK, Actor, Brain, LogKind, Run
+from hugo.brain.store import OWNER_FALLBACK, Actor, Brain, Lesson, LogKind, Run
+from hugo.learn.corrections import owner_label_for
+from hugo.learn.detect import ScanReport, scan_corrections
 from hugo.mail.imap import Folder, Mailboxes, MailClient
 from hugo.mail.message import MailMessage, parse_message
 from hugo.model.client import Decision, DecisionStatus, ModelClient
 from hugo.secret import Secret
 from hugo.skills.loader import Skill
+from hugo.triage.rules import RuleOutcome, apply_rule, before_model, sender_rule
 from hugo.triage.signals import (
+    RESCUE_LABELS,
     UNSURE,
     Settled,
     Signals,
@@ -70,9 +74,6 @@ INBOX_DESTINATIONS = {
     "spam": "Hugo/Review",
 }
 RESCUED = "Hugo/Rescued"
-# Only mail the owner needs is worth taking out of the spam folder. Marketing, pitches,
-# notifications, social updates, and anything unsure stay there, where they cost the owner nothing.
-RESCUE_LABELS = frozenset({"important", "personal", "receipts_bills"})
 # Personal mail services. A business bills from its own domain, never from one of these.
 FREE_MAIL_DOMAINS = frozenset(
     {
@@ -135,6 +136,7 @@ class TriageReport:
     owner: str = OWNER_FALLBACK  # how the summary names the owner
     mailboxes: Mailboxes | None = None
     emails: list[TriagedEmail] = field(default_factory=list)
+    corrections: ScanReport | None = None  # the owner's moves found before triage
 
     @property
     def counts(self) -> Counter[str]:
@@ -181,6 +183,7 @@ def run_triage(
     with brain.run(SKILL_NAME, dry_run=not live) as run:
         report.run_id = run.id
         model.verify_local()
+        report.corrections = scan_corrections(brain, run, mail)
         boxes = mail.mailboxes()
         report.mailboxes = boxes
         batches = [(boxes.inbox, inbox_limit, False)]
@@ -234,6 +237,9 @@ def run_triage(
                     decided_by=email.decided_by,
                     planned_folder=email.planned_folder,
                     moved_to=email.planned_folder if email.moved else None,
+                    subject=message.subject,
+                    authenticated=message.authenticated,
+                    in_spam=in_spam,
                 ),
             )
             _tell(progress, email)
@@ -252,8 +258,9 @@ class EmailDecision:
     planned_folder: str | None
     seconds: float
     recall: Recall | None
-    settled_by_lessons: tuple[int, ...]  # promoted lessons that settled it, when code did
+    settled_by_lessons: tuple[int, ...]  # rule lessons that settled or changed the label
     model_decision: Decision | None  # set when the model was asked
+    rule_not_applied: str | None = None  # why a matching sender rule left the label alone
 
 
 def decide_email(
@@ -268,17 +275,41 @@ def decide_email(
     item_ref: str,
     think: bool | None = None,
     boundary_key: Secret | None = None,
+    authenticated: bool | None = None,
+    owner_label: str | None = None,
+    extra_rules: Sequence[Lesson] = (),
 ) -> EmailDecision:
     """Decide one email the one way Hugo does, for `hugo triage` and the eval alike.
 
     The retrieval gate fetches memory, code settles the label if it can, and otherwise the
-    model decides under the same checks. Then code plans the folder. Nothing here moves mail,
-    writes the message ledger, or counts lesson firings: callers do what their run needs.
+    model decides under the same checks, after which a learned sender rule may still change
+    it (see `triage.rules`). Then code plans the folder. Nothing here moves mail, writes the
+    message ledger, or counts lesson firings: callers do what their run needs.
+
+    `authenticated` is whether SPF or DKIM passed for the sender's domain (None: unknown),
+    `owner_label` a label the owner gave this email, and `extra_rules` rule lessons to apply
+    as if promoted, for `hugo lesson replay`.
     """
     memory = recall(brain, skill, sender=sender or None)
-    settled = settle(signals, memory)
+    rule = sender_rule(sender, [*memory.rules, *extra_rules])
+    rule_note = None
+    settled = None
+    if rule is not None and before_model(rule):
+        outcome = apply_rule(
+            rule,
+            current=None,
+            in_spam=signals.in_spam_folder,
+            authenticated=authenticated,
+            owner_label=owner_label,
+        )
+        settled = outcome.settled
+        rule_note = None if settled is not None else outcome.reason
+        rule = None  # used, either way
+    settled = settled or settle(signals)
     model_decision: Decision | None = None
+    fired: tuple[int, ...] = ()
     if settled is not None:
+        fired = settled.lessons
         brain.log(
             run,
             LogKind.DECISION,
@@ -314,6 +345,18 @@ def decide_email(
                     data={"label": overruled.label, "model_label": label, "settled_by": "code"},
                 )
                 label, decided_by, reason = overruled.label, "code", overruled.reason
+            if rule is not None:
+                outcome = apply_rule(
+                    rule,
+                    current=label,
+                    in_spam=signals.in_spam_folder,
+                    authenticated=authenticated,
+                    owner_label=owner_label,
+                )
+                rule_note = _log_rule(brain, run, item_ref, outcome, model_label=label)
+                if outcome.settled is not None:
+                    label, decided_by, reason = outcome.settled.label, "code", outcome.reason
+                    fired = outcome.settled.lessons
         elif model_decision.status is DecisionStatus.NEEDS_OWNER:
             label, status, decided_by = None, "needs_owner", "none"
             reason = "the answer failed its checks after every retry"
@@ -336,9 +379,30 @@ def decide_email(
         planned_folder=planned,
         seconds=seconds,
         recall=memory,
-        settled_by_lessons=settled.lessons if settled is not None else (),
+        settled_by_lessons=fired,
         model_decision=model_decision,
+        rule_not_applied=rule_note,
     )
+
+
+def _log_rule(
+    brain: Brain, run: Run, item_ref: str, outcome: RuleOutcome, *, model_label: str
+) -> str | None:
+    """Log a rule that changed the model's label; return why it did not, otherwise."""
+    if outcome.settled is None:
+        return outcome.reason
+    brain.log(
+        run,
+        LogKind.DECISION,
+        Actor.CODE,
+        item_ref=item_ref,
+        data={
+            "label": outcome.settled.label,
+            "model_label": model_label,
+            "settled_by": outcome.reason,
+        },
+    )
+    return None
 
 
 def overrule(label: str, signals: Signals, sender: str) -> Settled | None:
@@ -382,6 +446,8 @@ def _triage_one(
         payload=model_input(message, signals),
         signals=signals,
         item_ref=item_ref,
+        authenticated=message.authenticated,
+        owner_label=owner_label_for(brain, message.message_id),
     )
     if decided.settled_by_lessons:
         brain.record_fired(run, list(decided.settled_by_lessons), item_ref=item_ref)

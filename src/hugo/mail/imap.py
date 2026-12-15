@@ -32,6 +32,9 @@ FETCH_BYTES = 65_536  # the first 64 KB of a message is enough for headers and a
 _LIST_LINE = re.compile(rb'\((?P<flags>[^)]*)\) (?P<delim>"[^"]*"|NIL) (?P<name>.+)')
 _UID = re.compile(rb"UID (\d+)")
 _SAFE_ADDRESS = re.compile(r"[a-z0-9._%+'-]{1,64}@[a-z0-9-]+(\.[a-z0-9-]+)+")
+# A Message-ID as servers write it, <local@host>, with nothing that could break out of a quoted
+# search string.
+_SAFE_MESSAGE_ID = re.compile(r"<[A-Za-z0-9!#$%&'*+/=?^_`{|}~.@-]{3,250}>")
 _JUNK_NAMES = ("bulk", "bulk mail", "spam", "junk", "junk e-mail", "junk email")
 _SENT_NAMES = ("sent", "sent items", "sent mail", "sent messages")
 _ARCHIVE_NAMES = ("archive",)
@@ -285,6 +288,36 @@ class MailClient:
             if typ == "OK":
                 uids = b" ".join(d for d in data if isinstance(d, bytes)).split()
                 found[address] = sorted((int(u) for u in uids), reverse=True)
+        return found
+
+    def find_message_ids(
+        self, folder: str, message_ids: Sequence[str]
+    ) -> dict[str, list[int] | None]:
+        """The UIDs in `folder` whose Message-ID header is each of `message_ids`.
+
+        Read-only, one open for all of them. An id that cannot be searched safely, a search
+        that fails, or a folder that will not open gives None: unknown, never "not there".
+        """
+        found: dict[str, list[int] | None] = dict.fromkeys(message_ids)
+        if not message_ids:
+            return found
+        try:
+            if self._selected is None or self._selected[0] != folder:
+                self.open(folder)
+        except MailError:
+            return found
+        for message_id in found:
+            if _SAFE_MESSAGE_ID.fullmatch(message_id) is None:
+                continue
+            try:
+                typ, data = self._call(
+                    self._conn.uid, "SEARCH", "HEADER", "Message-ID", f'"{message_id}"'
+                )
+            except MailError:
+                continue
+            if typ == "OK":
+                uids = b" ".join(d for d in data if isinstance(d, bytes)).split()
+                found[message_id] = sorted(int(u) for u in uids)
         return found
 
     def move(self, uid: int, folder: str) -> None:

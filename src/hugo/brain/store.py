@@ -520,11 +520,19 @@ class Brain:
                 data={"change": "lesson_promoted"},
             )
 
-    def retire_lesson(self, run: Run, lesson_id: int) -> None:
+    def retire_lesson(
+        self, run: Run, lesson_id: int, *, actor: Actor = Actor.OWNER, why: str | None = None
+    ) -> None:
+        """Retire a lesson. The owner retires by hand; code retires a candidate its own
+        evidence has since contradicted, and says why."""
+        if actor is Actor.HUGO:
+            raise BrainError("the model never retires a lesson")
         with self._transaction():
             row = self._lesson_row(lesson_id)
             if row["status"] == LessonStatus.RETIRED:
                 raise BrainError(f"lesson {lesson_id} is already retired")
+            if actor is Actor.CODE and row["status"] != LessonStatus.CANDIDATE:
+                raise BrainError("code retires only candidates: a promoted lesson is the owner's")
             self._conn.execute(
                 "UPDATE lessons SET status = 'retired', retired_at = ? WHERE id = ?",
                 (now_iso(), lesson_id),
@@ -532,9 +540,9 @@ class Brain:
             self._log(
                 run,
                 LogKind.MEMORY_CHANGE,
-                Actor.OWNER,
+                actor,
                 item_ref=f"lesson:{lesson_id}",
-                data={"change": "lesson_retired"},
+                data={"change": "lesson_retired", "why": why},
             )
 
     def record_fired(self, run: Run, lesson_ids: Sequence[int], *, item_ref: str | None) -> None:
@@ -604,6 +612,12 @@ class Brain:
             promoted_at=row["promoted_at"],
             last_fired_at=row["last_fired_at"],
         )
+
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        """One transaction for several changes, which then all happen or none do."""
+        with self._transaction():
+            yield
 
     # --- internals -----------------------------------------------------------------------
 

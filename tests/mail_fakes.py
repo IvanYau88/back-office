@@ -7,6 +7,7 @@ accepted. All addresses use the reserved `.example` domain.
 """
 
 import builtins
+import email
 import re
 from dataclasses import dataclass, field
 from email.message import EmailMessage
@@ -60,6 +61,7 @@ class FakeImap:
     commands: list[str] = field(default_factory=list)
     selected: str | None = None
     fail_searches: bool = False
+    last_uid: dict[str, int] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         for name in ("INBOX", "Bulk", "Sent", "Draft", "Archive"):
@@ -72,7 +74,9 @@ class FakeImap:
 
     def add(self, folder: str, raw: bytes, *, sender: str = "", to: str = USER) -> int:
         mails = self.folders.setdefault(folder, [])
-        uid = max((m.uid for m in mails), default=100) + 1
+        # Like a real server, a folder never gives a UID twice, even after mail leaves it.
+        uid = max([m.uid for m in mails] + [self.last_uid.get(folder, 100)]) + 1
+        self.last_uid[folder] = uid
         mails.append(StoredMail(uid, raw, sender.lower(), to.lower()))
         return uid
 
@@ -118,6 +122,9 @@ class FakeImap:
                 return "NO", [b"search failed"]
             if args[0] == "ALL":
                 found = [m.uid for m in mails]
+            elif args[0] == "HEADER":
+                wanted_id = args[2].strip('"')
+                found = [m.uid for m in mails if _message_id(m.raw) == wanted_id]
             else:
                 key, value = args[0], args[1].strip('"').lower()
                 found = [m.uid for m in mails if value in (m.sender if key == "FROM" else m.to)]
@@ -139,6 +146,13 @@ class FakeImap:
             return "OK", [b"MOVE completed"]
         raise AssertionError(f"unexpected UID {command}")
 
+    def owner_moves(self, source: str, uid: int, target: str) -> int:
+        """The owner moves a message in their mail app: it gets a new UID in `target`."""
+        mails = self.folders[source]
+        moving = next(m for m in mails if m.uid == uid)
+        mails.remove(moving)
+        return self.add(target, moving.raw, sender=moving.sender, to=moving.to)
+
     def logout(self) -> Response:
         self._accept("LOGOUT")
         return "BYE", [b"logging out"]
@@ -146,3 +160,7 @@ class FakeImap:
     def changes(self) -> builtins.list[str]:
         """Accepted commands that could change the mailbox."""
         return [c for c in self.commands if re.match(r"(SELECT|CREATE|UID MOVE)\b", c)]
+
+
+def _message_id(raw: bytes) -> str:
+    return str(email.message_from_bytes(raw).get("Message-ID", "")).strip()

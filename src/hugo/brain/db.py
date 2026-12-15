@@ -322,6 +322,61 @@ _MIGRATIONS: tuple[str, ...] = (
         run_id       TEXT NOT NULL REFERENCES runs (id)
     ) STRICT;
     """,
+    # 6: learning from the owner's corrections (Stage 5). The ledger keeps each email's subject,
+    # for `hugo review`, whether it was found in the spam folder, and whether the receiving
+    # server saw SPF or DKIM pass for the sender's domain, which a rule needs before it may keep
+    # mail out of spam. A correction names the right label, or for a move only the label that
+    # was wrong. Lessons keep the corrections behind them, and a replay records the eval and
+    # gate a lesson passed for one skill version.
+    """
+    ALTER TABLE messages ADD COLUMN subject TEXT NOT NULL DEFAULT '';
+    ALTER TABLE messages ADD COLUMN authenticated INTEGER
+        CHECK (authenticated IS NULL OR authenticated IN (0, 1));
+    ALTER TABLE messages ADD COLUMN in_spam INTEGER CHECK (in_spam IS NULL OR in_spam IN (0, 1));
+
+    CREATE TABLE corrections (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        at            TEXT NOT NULL,
+        run_id        TEXT NOT NULL REFERENCES runs (id),
+        triage_run_id TEXT NOT NULL REFERENCES runs (id),
+        log_id        INTEGER NOT NULL REFERENCES raw_log (id),
+        source        TEXT NOT NULL CHECK (source IN ('owner', 'detected')),
+        sender        TEXT NOT NULL,
+        message_id    TEXT NOT NULL DEFAULT '',
+        folder        TEXT NOT NULL,
+        uidvalidity   INTEGER NOT NULL,
+        uid           INTEGER NOT NULL,
+        hugo_label    TEXT,
+        label         TEXT,
+        not_label     TEXT,
+        topic         TEXT,
+        CHECK ((label IS NULL) != (not_label IS NULL)),
+        CHECK (label IS NULL OR label IS NOT hugo_label),
+        CHECK (topic IS NULL OR label IS 'important')
+    ) STRICT;
+    CREATE INDEX corrections_sender ON corrections (sender);
+    CREATE INDEX corrections_message ON corrections (message_id);
+
+    CREATE TABLE lesson_corrections (
+        lesson_id     INTEGER NOT NULL REFERENCES lessons (id),
+        correction_id INTEGER NOT NULL REFERENCES corrections (id),
+        PRIMARY KEY (lesson_id, correction_id)
+    ) STRICT;
+
+    CREATE TABLE lesson_replays (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        lesson_id     INTEGER NOT NULL REFERENCES lessons (id),
+        at            TEXT NOT NULL,
+        run_id        TEXT NOT NULL REFERENCES runs (id),
+        skill         TEXT NOT NULL,
+        skill_version INTEGER NOT NULL,
+        eval_run      TEXT NOT NULL,
+        baseline_run  TEXT NOT NULL,
+        gate_passed   INTEGER NOT NULL CHECK (gate_passed IN (0, 1)),
+        changed       INTEGER NOT NULL CHECK (changed >= 0),
+        uncorrected   INTEGER NOT NULL CHECK (uncorrected >= 0)
+    ) STRICT;
+    """,
 )
 
 SCHEMA_VERSION = len(_MIGRATIONS)

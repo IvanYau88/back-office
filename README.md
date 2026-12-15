@@ -84,7 +84,8 @@ It holds five kinds of memory record, and the owner's profile:
 - `lessons`: what Hugo learns, first as candidates and then promoted.
   Each lesson keeps who or what produced it, the runs behind it, and how often it has fired.
   Only you can promote a lesson, and the database itself refuses any other promotion.
-  A lesson is either a rule, which code applies before any model call, or guidance, which a prompt may include.
+  A lesson is either a rule, which code applies to an email's label and never shows the model, or guidance, which a prompt may include.
+- `corrections`: each label you gave or move you made that disagrees with Hugo, with the lessons and replays built on them.
 - `runs`: one row per run, with its skill, whether it was a dry run, and how it ended.
 - `owner`: your name and mail address, as `hugo setup` saved them.
   Setting it is logged like any other change, with which fields were set but never their values.
@@ -227,7 +228,8 @@ Moving is off until you set `allow_moves = true` in `hugo.toml` and start the ru
 
 Cheap checks run first, and the model only judges what they cannot settle:
 
-1. A promoted rule lesson for the sender or their domain decides the label in code.
+1. A promoted rule lesson for the sender's exact address may decide the label in code (see [Learn from your corrections](#learn-from-your-corrections)).
+   A rule that makes mail important or personal settles it before the model; any other rule applies after the model answers, and never changes an answer of important or personal.
 2. A known newsletter platform with an unsubscribe link, from a sender you have never written to, is a newsletter.
 3. Otherwise the model sees the sender, the subject, a short snippet of visible text, and facts code found: whether you have written to the sender, how many earlier emails came from them, unsubscribe and mailing-list headers, an automatic sender address, and receipt or bill words.
    Code then checks its answer against those facts.
@@ -239,6 +241,35 @@ Cheap checks run first, and the model only judges what they cannot settle:
 
 Before the model sees an email, hidden HTML, comments, invisible characters, and anything beyond the first 600 characters of visible text are removed.
 Sender history comes from IMAP searches of the Sent folder, the inbox, and the Archive folder, each opened once per run, and is reused for `history_days`.
+
+### Learn from your corrections
+
+Hugo learns only from you, and only as code rules you approve:
+
+```
+uv run hugo review [--run RUN]           # the latest dry run's decisions, numbered: sender, subject, label, folder
+uv run hugo correct RUN 3 important orders, 7 promo   # your labels, with a topic for important mail
+uv run hugo corrections scan             # mail you moved since Hugo decided (read-only); also part of every triage run
+uv run hugo corrections list
+uv run hugo lesson list                  # candidates and rules, with the corrections, runs, and emails behind them
+uv run hugo lesson replay ID             # what the rule would change, then the dev eval and gate with it on
+uv run hugo lesson promote ID            # only after a replay passed the gate for the current skill version
+uv run hugo lesson retire ID
+uv run hugo lesson prune [--retire]      # promoted rules that never fired, oldest first
+```
+
+- A correction is a `correction` entry in `raw_log` by you, a row in `corrections`, and an episode.
+  A correction that agrees with Hugo, or repeats one already recorded, is refused.
+- A move counts as a correction when it disagrees with Hugo: out of the spam folder into the inbox ("not spam"), into the spam folder ("spam"), or out of a `Hugo/` folder.
+  The scan matches an email by UID under the same UIDVALIDITY, and after a move only by its Message-ID; a changed UIDVALIDITY, a deleted email, or one found in two places is skipped, never guessed.
+- One correction is noise.
+  When the same correction holds for two different emails from the same address, Hugo proposes one candidate rule for that address.
+  Corrections that disagree for a sender cancel: `hugo lesson list` and `data/MEMORY.md` say so, and code retires that sender's candidate.
+- A rule names one exact address, never a domain.
+  It never turns mail that you or the model called important or personal into anything else.
+  A rule that would keep mail out of spam or out of `Hugo/Review` applies only when Yahoo's own `Authentication-Results` header shows SPF or DKIM passing for the sender's domain.
+  The eval sets keep no such header, so in an eval those rules do not apply.
+- Replays use the dev set only, never the test set, and an eval never counts a rule as fired.
 
 ### Label emails for the eval
 
@@ -352,6 +383,8 @@ src/hugo/
   brain/mailstate.py        sender history and the message ledger
   triage/signals.py         deterministic facts, code-settled labels, answer checks
   triage/pipeline.py        the triage run
+  triage/rules.py           learned sender rules and their safety checks
+  learn/                    corrections, detected moves, candidate lessons, replay, and their commands
   triage/export.py          hugo mail export
   triage/export_add.py      hugo mail export --add
   triage/export_held_out.py hugo mail export --set test

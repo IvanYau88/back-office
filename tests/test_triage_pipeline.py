@@ -207,8 +207,17 @@ def test_unknown_history_counts_as_known_contact(tmp_path: Path) -> None:
     assert report.summary() == "Triage dry run: 5 labelled, 3 would move, 1 need the owner"
 
 
+AUTHENTICATED_BILL = raw_email(
+    headers={
+        "Authentication-Results": "mta.yahoo.com; spf=pass smtp.mailfrom=bounce.power.example; "
+        "dkim=pass header.d=power.example"
+    }
+)
+
+
 def test_a_promoted_rule_settles_the_label_without_the_model(tmp_path: Path) -> None:
     world = make_world(tmp_path, ["cold_outreach", "personal", "spam", "personal"])
+    world.imap.folders["INBOX"][0].raw = AUTHENTICATED_BILL
     with world.brain.run("cli", dry_run=False) as run:
         lesson = world.brain.add_candidate_lesson(
             run,
@@ -500,3 +509,24 @@ def test_the_code_overrules_the_model_and_says_so(tmp_path: Path) -> None:
     report = world.run()
     assert by_subject(report)["Account suspended"] == ("spam", None, "code")
     assert world.imap.changes() == []
+
+
+def test_an_important_rule_needs_an_authenticated_sender(tmp_path: Path) -> None:
+    # Without SPF or DKIM passing for its domain, anyone could forge the address to keep junk
+    # out of Hugo/Review, so the rule leaves the email to the model.
+    world = make_world(tmp_path, [*ANSWERS[:2], "spam", *ANSWERS[3:]])
+    with world.brain.run("cli", dry_run=False) as run:
+        lesson = world.brain.add_candidate_lesson(
+            run,
+            "Mail from the power company is important.",
+            scope="sender:billing@power.example",
+            produced_by="test",
+            run_ids=[run.id],
+            rule={"type": "sender_label", "label": "important"},
+        )
+        world.brain.promote_lesson(run, lesson, approved_by=Actor.OWNER)
+    report = world.run()
+    assert by_subject(report)["Your statement is ready"] == ("spam", "Hugo/Review", "model")
+    assert len(world.ollama.chats) == 5
+    (promoted,) = world.brain.lessons(statuses=(LessonStatus.PROMOTED,))
+    assert promoted.fired_count == 0
