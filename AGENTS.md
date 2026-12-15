@@ -36,7 +36,10 @@ This file is the project's committed home for project-intrinsic agent knowledge:
   Tests use `tests/mail_fakes.py` `FakeImap`, which runs the same check, and never reach Yahoo.
   The model sees `triage/signals.py` `model_input` only, never a raw email; `mail/message.py` strips hidden content first.
   Lint autofixes have turned `\u` escapes into literal invisible characters twice: write them as raw-string regex escapes or `\N{NAME}`.
-- Notifications: only `src/hugo/notify/discord.py` opens an HTTPS connection, to a webhook `notify/policy.py` allows (Discord, HTTPS, port 443), with a message `policy.message` builds from counts; never send stored text, and unit tests fail on any real HTTPS connection (`tests/conftest.py`).
+- Notifications: only `src/hugo/notify/discord.py` opens an HTTPS connection, Hugo's Discord bot, making only the requests `notify/policy.py` `check_request` allows (post a message, add its own reaction, list who reacted, in one channel), with a message `policy.message` builds from counts; never send stored text, and unit tests fail on any real HTTPS connection (`tests/conftest.py`).
+  A reaction only acknowledges or snoozes an outbox entry: the reaction code must never import approvals, mail, or the model (`tests/test_reactions.py` checks this).
+- The board (`src/hugo/board/`) listens on 127.0.0.1, or a Tailscale address only with `[board] tailscale = true`; it escapes every stored value, needs the `.env` token and a CSRF token, and approves only through `runtime/actions.py`.
+  Screenshots and tests use the made-up mailbox in `tests/board_world.py`, never real mail.
 - Hugo is user-agnostic: code, stored values, prompts, docs, tests, and `hugo.toml` say "the owner" or `owner`, never a person's name.
   The owner's name lives only in `state.db`'s `owner` table (`hugo setup`), and only text for people and skill `{owner}` placeholders show it.
   `src/hugo/legacy.py` holds the old stored names, for migration 4 and old eval runs; never add a name anywhere else.

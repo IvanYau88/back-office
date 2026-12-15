@@ -42,7 +42,7 @@ What Inbox Zero showed:
 
 Hugo wakes for short runs, does the work, saves what happened, and sleeps, all on this machine.
 It is built from local parts only, with no hosted agent service.
-It has three stops for the owner's approval.
+It has four stops for the owner's approval.
 
 ### 6a: runtime core
 
@@ -76,6 +76,17 @@ The owner approves locally, with a command or a local page, and the approval bec
 Discord only carries a nudge such as "2 actions waiting" or an opaque id, never what the action is about.
 Approval can only unlock actions already on the allow-list, such as live moves; deleting, sending, replying, and unsubscribing stay impossible whatever the owner approves, until the owner deliberately changes the hard rule.
 If Discord is ever an input, code parses it, accepts only the owner's user id in a direct message, and never passes message text to a prompt as an instruction.
+
+### 6d: Discord reactions and the private board
+
+- Nudges come from Hugo's own Discord bot instead of a webhook, still as fixed sentences from counts.
+  The bot adds ✅ and ⏰ under each one and polls its own recent messages for reactions over the REST API, with no gateway connection and no message-content intent.
+- Only the owner's user id counts.
+  ✅ marks the entries behind a nudge seen and stops reminders; ⏰ brings them back at a set time the next day; with no reaction, Hugo reminds at most once a day for a week.
+  Each reaction is an event the worker applies; a reaction can never approve, move, or change mail.
+- The bot posts in one channel of a private server that the owner names in `.env`, not in a direct message as 6c first said: the bot reads only reaction lists on its own messages, never text, and a direct message would need one more endpoint.
+- The private board is a local web page on 127.0.0.1 with Needs you, Waiting for approval (Approve and Reject through 6c's code), and Today.
+  It needs a token from `.env`, uses CSRF tokens, loads nothing from outside, and reaches a phone only through Tailscale, when the owner turns it on.
 
 ## Job tracking
 

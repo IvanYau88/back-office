@@ -1,0 +1,19 @@
+# Hugo's private board: a local web page on [board] listen and port (127.0.0.1:8765).
+# A user service: install with deploy/README.md. It needs HUGO_BOARD_TOKEN in .env.
+[Unit]
+Description=Hugo private board (local web page)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/back-office
+ExecStart=%h/back-office/.venv/bin/hugo --config %h/back-office/hugo.toml board serve
+Restart=always
+RestartSec=10
+KillSignal=SIGTERM
+TimeoutStopSec=10
+UMask=0077
+
+[Install]
+WantedBy=default.target

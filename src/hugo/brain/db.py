@@ -294,6 +294,72 @@ _APPROVALS_MIGRATION = (
     """
 )
 
+# 10: see _MIGRATIONS. Rebuilt tables keep every row, id, and AUTOINCREMENT counter.
+_REACTIONS_MIGRATION = (
+    """
+    CREATE TABLE new_events (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        source     TEXT NOT NULL CHECK (source IN ('timer', 'mail', 'owner', 'discord')),
+        source_id  TEXT NOT NULL CHECK (length(source_id) BETWEEN 1 AND 200),
+        kind       TEXT NOT NULL CHECK (kind IN ('triage_nightly', 'new_mail',
+                                                 'action_approved', 'discord_reaction')),
+        payload    TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(payload)),
+        status     TEXT NOT NULL CHECK (status IN ('pending', 'running', 'done', 'needs_owner')),
+        attempts   INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+        last_error TEXT CHECK (last_error IS NULL OR length(last_error) <= 200),
+        run_id     TEXT REFERENCES runs (id),
+        created_at TEXT NOT NULL,
+        not_before TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        done_at    TEXT,
+        UNIQUE (source, source_id),
+        CHECK (status IS NOT 'running' OR run_id IS NOT NULL),
+        CHECK ((status IN ('done', 'needs_owner')) = (done_at IS NOT NULL))
+    ) STRICT;
+    INSERT INTO new_events SELECT id, source, source_id, kind, payload, status, attempts,
+        last_error, run_id, created_at, not_before, updated_at, done_at FROM events ORDER BY id;
+    """
+    + _keep_sequence("events")
+    + """
+    DROP TABLE events;
+    ALTER TABLE new_events RENAME TO events;
+    CREATE INDEX events_status ON events (status, not_before);
+
+    CREATE TABLE new_notify_items (
+        outbox_id INTEGER NOT NULL REFERENCES outbox (id),
+        send_id   INTEGER NOT NULL REFERENCES notify_sends (id),
+        PRIMARY KEY (outbox_id, send_id)
+    ) STRICT;
+    INSERT INTO new_notify_items SELECT outbox_id, send_id FROM notify_items;
+    DROP TABLE notify_items;
+    ALTER TABLE new_notify_items RENAME TO notify_items;
+    CREATE INDEX notify_items_send ON notify_items (send_id);
+
+    ALTER TABLE notify_sends ADD COLUMN kind TEXT NOT NULL DEFAULT 'nudge'
+        CHECK (kind IN ('nudge', 'reminder'));
+    ALTER TABLE notify_sends ADD COLUMN discord_channel TEXT
+        CHECK (discord_channel IS NULL OR discord_channel GLOB '[1-9][0-9]*');
+    ALTER TABLE notify_sends ADD COLUMN discord_message TEXT
+        CHECK (discord_message IS NULL OR discord_message GLOB '[1-9][0-9]*');
+    ALTER TABLE notify_sends ADD COLUMN reactions_added INTEGER NOT NULL DEFAULT 0
+        CHECK (reactions_added IN (0, 1));
+
+    ALTER TABLE outbox ADD COLUMN acked_at TEXT;
+    ALTER TABLE outbox ADD COLUMN remind_at TEXT;
+    CREATE INDEX outbox_remind ON outbox (remind_at);
+
+    CREATE TABLE discord_reactions (
+        send_id     INTEGER NOT NULL REFERENCES notify_sends (id),
+        reaction    TEXT NOT NULL CHECK (reaction IN ('ack', 'snooze')),
+        present     INTEGER NOT NULL CHECK (present IN (0, 1)),
+        appeared    INTEGER NOT NULL CHECK (appeared >= 1),
+        first_seen  TEXT NOT NULL,
+        changed_at  TEXT NOT NULL,
+        PRIMARY KEY (send_id, reaction)
+    ) STRICT;
+    """
+)
+
 _MIGRATIONS: tuple[str, ...] = (
     # 1: the first schema.
     """
@@ -597,6 +663,12 @@ _MIGRATIONS: tuple[str, ...] = (
     # `reported` and `notify_sends` learn about actions waiting; those three are rebuilt with
     # every row and id kept.
     _APPROVALS_MIGRATION,
+    # 10: Discord reactions and reminders (Stage 6d). Nudges come from a bot, which adds its
+    # own two reactions; the owner's reactions, seen by polling, become events. Only the
+    # owner's acknowledging or snoozing is stored: no name, no text. An outbox entry can now be
+    # carried by several sends (its first nudge, then daily reminders), so `notify_items` is
+    # rebuilt with a two-column key, and `events` takes a new source and kind.
+    _REACTIONS_MIGRATION,
 )
 
 SCHEMA_VERSION = len(_MIGRATIONS)

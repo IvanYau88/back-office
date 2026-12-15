@@ -38,6 +38,7 @@ class EventKind(StrEnum):
     TRIAGE_NIGHTLY = "triage_nightly"
     NEW_MAIL = "new_mail"
     ACTION_APPROVED = "action_approved"
+    DISCORD_REACTION = "discord_reaction"
 
 
 class TimerAction(StrEnum):
@@ -634,9 +635,10 @@ def mark_shown(brain: Brain, run: Run, ids: Sequence[int], *, now: datetime) -> 
     with brain.transaction():
         for outbox_id in ids:
             brain.conn.execute(
-                "UPDATE outbox SET status = 'shown', shown_at = ? WHERE id = ? AND status = "
-                "'pending'",
-                (iso(now), outbox_id),
+                "UPDATE outbox SET status = 'shown', shown_at = ?, "
+                "acked_at = coalesce(acked_at, ?), remind_at = NULL "
+                "WHERE id = ? AND status = 'pending'",
+                (iso(now), iso(now), outbox_id),
             )
             brain.log(
                 run,

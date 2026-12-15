@@ -4,14 +4,18 @@ It runs inside the worker, under the lease, so there is only ever one sender.
 
 - Every outbox entry not yet carried by a send, and at most two days old, joins the next send.
   The message is built from counts of what those entries reported, never from their text.
+- After a nudge is sent, the bot adds its own ✅ and ⏰ to it (`notify/reactions.py` reads the
+  owner's). An entry the owner has not acknowledged is reminded about at most once a day, for
+  `REMIND_DAYS`, or at the snooze time the owner chose; a reminder counts only what still
+  needs the owner (an action still pending, a job still stuck) and is the same fixed sentence.
 - A send is claimed and committed as `sending` before the POST, and marked `sent` after a
   2xx. A crash in between leaves it `sending`, which the next worker marks `unknown`: it is
   never sent again, because "nothing repeats" matters more than "nothing is missed", and
   every entry is still shown by `hugo outbox`.
 - A 429, a server error, or no answer is retried later (Discord's `retry_after`, or 5, 15,
-  then 60 minutes), up to `MAX_ATTEMPTS`; a webhook that is gone fails at once.
+  then 60 minutes), up to `MAX_ATTEMPTS`; a bot whose token or channel is gone fails at once.
 - Quiet hours hold sends until they end, and at most `max_per_day` go out in 24 hours.
-- With the channel off, or no webhook in `.env`, nothing is sent and nothing is claimed.
+- With the channel off, or no bot in `.env`, nothing is sent and nothing is claimed.
 """
 
 import json
@@ -33,9 +37,17 @@ from hugo.runtime.worker import EVENT_NEEDS_OWNER
 MAX_ATTEMPTS = 5
 RETRY_MINUTES = (5, 15, 60)
 MAX_AGE = timedelta(days=2)  # longer than the daily limit can hold an entry back
+REMIND_AFTER = timedelta(days=1)
+REMIND_DAYS = 7
 
 
-class Sender(Protocol):
+class Reactor(Protocol):
+    channel: str
+
+    def react(self, message_id: str) -> SendResult: ...
+
+
+class Sender(Reactor, Protocol):
     def send(self, text: str) -> SendResult: ...
 
 
@@ -66,6 +78,7 @@ def recover_sending(brain: Brain, run: Run, *, now: datetime) -> list[int]:
                 "UPDATE notify_sends SET status = 'unknown', updated_at = ? WHERE id = ?",
                 (iso(now), row["id"]),
             )
+            _schedule_reminders(brain, row["id"], now=now)
             brain.log(
                 run,
                 LogKind.OUTCOME,
@@ -88,7 +101,7 @@ def dispatch(
     if config.channel is NotifyChannel.NONE:
         return DispatchReport(None, "nothing", "notifications are off")
     if sender is None:
-        return DispatchReport(None, "held", "no webhook in .env")
+        return DispatchReport(None, "held", "no Discord bot in .env")
     if in_quiet_hours(config.quiet_hours, zone, now):
         return DispatchReport(None, "held", "quiet hours")
     with lazy_run(brain) as lazy:
@@ -97,7 +110,32 @@ def dispatch(
             return claimed
         send_id, emails, jobs, actions, attempt = claimed
         result = sender.send(message(emails=emails, jobs=jobs, actions=actions))
-        return _record(brain, lazy.get(), send_id, attempt, result, now=now)
+        report = _record(brain, lazy.get(), send_id, attempt, result, sender=sender, now=now)
+        if result.ok and result.message_id:
+            add_reactions(brain, lazy.get(), sender, send_id, result.message_id)
+        return report
+
+
+def add_reactions(brain: Brain, run: Run, sender: Reactor, send_id: int, message_id: str) -> bool:
+    """The bot's own ✅ and ⏰ under its message. A failure is logged and tried again later."""
+    result = sender.react(message_id)
+    with brain.transaction():
+        if result.ok:
+            brain.conn.execute(
+                "UPDATE notify_sends SET reactions_added = 1 WHERE id = ?", (send_id,)
+            )
+        brain.log(
+            run,
+            LogKind.ACTION if result.ok else LogKind.CHECK_FAILED,
+            Actor.CODE,
+            item_ref=f"send:{send_id}",
+            data={
+                "change": "reactions_added" if result.ok else "reactions_failed",
+                "http": result.status,
+                "error": result.error,
+            },
+        )
+    return result.ok
 
 
 def _claim(
@@ -123,7 +161,8 @@ def _claim(
         retry = brain.conn.execute(
             "SELECT * FROM notify_sends WHERE status = 'retry' ORDER BY id LIMIT 1"
         ).fetchone()
-        if retry is None and not new:
+        due = [] if retry is not None else _due_reminders(brain, lazy, now=now)
+        if retry is None and not new and not due:
             return DispatchReport(None, "nothing")
         sent_today = brain.conn.execute(
             "SELECT count(*) FROM notify_sends WHERE status = 'sent' AND sent_at > ?",
@@ -133,11 +172,19 @@ def _claim(
             return DispatchReport(None, "held", "daily limit")
         run = lazy.get()
         emails, jobs, actions = _counts(brain, new)
+        if due:
+            again = still_open(brain, due)
+            emails, jobs, actions = emails + again[0], jobs + again[1], actions + again[2]
+            brain.conn.executemany(
+                "UPDATE outbox SET remind_at = NULL WHERE id = ?", [(i,) for i in due]
+            )
+            new = new + due
         if retry is None:
+            kind = "nudge" if len(new) > len(due) else "reminder"
             cursor = brain.conn.execute(
-                "INSERT INTO notify_sends (channel, status, emails, jobs, actions, not_before, "
-                "created_at, updated_at) VALUES (?, 'retry', ?, ?, ?, ?, ?, ?)",
-                (config.channel.value, emails, jobs, actions, iso(now), iso(now), iso(now)),
+                "INSERT INTO notify_sends (channel, status, kind, emails, jobs, actions, "
+                "not_before, created_at, updated_at) VALUES (?, 'retry', ?, ?, ?, ?, ?, ?, ?)",
+                (config.channel.value, kind, emails, jobs, actions, iso(now), iso(now), iso(now)),
             )
             send_id, not_before, attempts = int(cursor.lastrowid or 0), iso(now), 0
         else:
@@ -160,6 +207,7 @@ def _claim(
                 data={
                     "change": "send_queued",
                     "outbox": new,
+                    "reminders": due,
                     "emails": emails,
                     "jobs": jobs,
                     "actions": actions,
@@ -185,6 +233,65 @@ def _claim(
     return send_id, row["emails"], row["jobs"], row["actions"], attempt
 
 
+def _due_reminders(brain: Brain, lazy: LazyRun, *, now: datetime) -> list[int]:
+    """Entries due a reminder that still hold something for the owner. One that no longer
+    does (its actions decided, its job resolved) stops being reminded, logged."""
+    rows = brain.conn.execute(
+        "SELECT id FROM outbox WHERE acked_at IS NULL AND remind_at IS NOT NULL "
+        "AND remind_at <= ? AND created_at > ? ORDER BY id",
+        (iso(now), iso(now - timedelta(days=REMIND_DAYS))),
+    ).fetchall()
+    due: list[int] = []
+    for row in rows:
+        if sum(still_open(brain, [row["id"]])):
+            due.append(row["id"])
+            continue
+        brain.conn.execute("UPDATE outbox SET remind_at = NULL WHERE id = ?", (row["id"],))
+        brain.log(
+            lazy.get(),
+            LogKind.OUTCOME,
+            Actor.CODE,
+            item_ref=f"outbox:{row['id']}",
+            data={"change": "reminder_dropped", "why": "nothing left for the owner"},
+        )
+    return due
+
+
+def still_open(brain: Brain, outbox_ids: Sequence[int]) -> tuple[int, int, int]:
+    """Counts of what these entries reported that still needs the owner: every email, a job
+    whose event still needs them, an action still pending."""
+    marks = ",".join("?" * len(outbox_ids))
+    rows = brain.conn.execute(
+        f"SELECT what, pointer FROM reported WHERE outbox_id IN ({marks})", tuple(outbox_ids)
+    ).fetchall()
+    emails = jobs = actions = 0
+    for row in rows:
+        kind, _, ident = row["pointer"].partition(":")
+        if row["what"] == EMAIL_NEEDS_OWNER:
+            emails += 1
+        elif row["what"] == EVENT_NEEDS_OWNER and kind == "event" and ident.isdigit():
+            jobs += _exists(brain, "events", int(ident), "needs_owner")
+        elif row["what"] == ACTION_WAITING and kind == "action" and ident.isdigit():
+            actions += _exists(brain, "pending_actions", int(ident), "pending")
+    return emails, jobs, actions
+
+
+def _exists(brain: Brain, table: str, row_id: int, status: str) -> int:
+    found = brain.conn.execute(
+        f"SELECT 1 FROM {table} WHERE id = ? AND status = ?", (row_id, status)
+    ).fetchone()
+    return 1 if found else 0
+
+
+def _schedule_reminders(brain: Brain, send_id: int, *, now: datetime) -> None:
+    """The entries a send carried come up again in a day, unless acknowledged by then."""
+    brain.conn.execute(
+        "UPDATE outbox SET remind_at = ? WHERE acked_at IS NULL AND id IN "
+        "(SELECT outbox_id FROM notify_items WHERE send_id = ?)",
+        (iso(now + REMIND_AFTER), send_id),
+    )
+
+
 def _counts(brain: Brain, outbox_ids: Sequence[int]) -> tuple[int, int, int]:
     if not outbox_ids:
         return 0, 0, 0
@@ -202,7 +309,14 @@ def _counts(brain: Brain, outbox_ids: Sequence[int]) -> tuple[int, int, int]:
 
 
 def _record(
-    brain: Brain, run: Run, send_id: int, attempt: int, result: SendResult, *, now: datetime
+    brain: Brain,
+    run: Run,
+    send_id: int,
+    attempt: int,
+    result: SendResult,
+    *,
+    sender: Sender,
+    now: datetime,
 ) -> DispatchReport:
     if result.ok:
         status, not_before, why = "sent", iso(now), None
@@ -218,16 +332,20 @@ def _record(
     with brain.transaction():
         brain.conn.execute(
             "UPDATE notify_sends SET status = ?, last_error = ?, not_before = ?, updated_at = ?, "
-            "sent_at = ? WHERE id = ?",
+            "sent_at = ?, discord_channel = ?, discord_message = ? WHERE id = ?",
             (
                 status,
                 why,
                 not_before,
                 iso(now),
                 iso(now) if status == "sent" else None,
+                sender.channel if result.message_id else None,
+                result.message_id,
                 send_id,
             ),
         )
+        if status in ("sent", "failed"):
+            _schedule_reminders(brain, send_id, now=now)
         brain.log(
             run,
             LogKind.OUTCOME if status != "failed" else LogKind.CHECK_FAILED,
@@ -243,12 +361,12 @@ def _record(
     return DispatchReport(send_id, status, why)
 
 
-def summary(brain: Brain, config: NotifyConfig, *, webhook: bool) -> str:
-    """One line for `hugo runtime status`. Never the webhook URL."""
+def summary(brain: Brain, config: NotifyConfig, *, bot: bool) -> str:
+    """One line for `hugo runtime status`. Never the bot token."""
     if config.channel is NotifyChannel.NONE:
         return "notify: off (channel = none), the outbox is only shown here"
     rows = brain.conn.execute("SELECT status, count(*) AS n FROM notify_sends GROUP BY status")
     counts = json.dumps({row["status"]: row["n"] for row in rows}, sort_keys=True)
     last = brain.conn.execute("SELECT max(sent_at) FROM notify_sends").fetchone()[0]
-    hook = "webhook set" if webhook else "no webhook in .env, nothing is sent"
+    hook = "bot set" if bot else "no Discord bot in .env, nothing is sent"
     return f"notify: {config.channel.value}, {hook}; sends {counts}; last sent {last or 'never'}"

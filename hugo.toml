@@ -42,9 +42,21 @@ lease_seconds = 90             # a worker silent this long can be taken over
 
 [notify]
 # Vague nudges from the outbox, such as "2 emails need you, check Hugo.", never a sender,
-# subject, amount, or content. "none" keeps the outbox local; "discord" also needs
-# DISCORD_WEBHOOK_URL in .env, and nothing is sent until it is there.
+# subject, amount, or content. "none" keeps the outbox local; "discord" posts through Hugo's
+# own Discord bot, which needs DISCORD_BOT_TOKEN, DISCORD_OWNER_ID and DISCORD_CHANNEL_ID in
+# .env, and nothing is sent until all three are there. The bot adds a check mark (seen) and an
+# alarm clock (snooze) under each nudge; only the owner's own reactions count.
 channel = "discord"
 quiet_hours = "22:00-07:00"  # local times when nothing is sent; held sends go out after
-max_per_day = 6              # sends in any 24 hours
+max_per_day = 6              # sends in any 24 hours, reminders included
 timeout_s = 10.0
+snooze_until = "09:00"       # a snoozed nudge comes back at this local time the next day
+reaction_poll_minutes = 3    # how often the bot checks its own messages for reactions
+
+[board]
+# The private board (`hugo board serve`), signed in with HUGO_BOARD_TOKEN from .env.
+# It listens on 127.0.0.1 only, unless tailscale = true and listen is this machine's
+# Tailscale address (100.x.y.z); any other address is refused.
+listen = "127.0.0.1"
+port = 8765
+tailscale = false

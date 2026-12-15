@@ -67,6 +67,55 @@ A PC that was off at the nightly time runs the missed triage once, when it is ne
 
 To remove them: `schtasks /Delete /TN "Hugo\Keep WSL running" /F` and `schtasks /Delete /TN "Hugo\Nightly wake" /F`.
 
+## 4. The private board
+
+The board is a third, optional user service, `hugo-board.service`, serving `http://127.0.0.1:8765/`.
+It needs a token in `.env` first:
+
+```bash
+cd ~/back-office
+uv run hugo board token --new --show   # writes HUGO_BOARD_TOKEN to .env and prints it once
+uv run hugo board serve                # try it in the foreground; Ctrl-C to stop
+cp deploy/systemd/hugo-board.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now hugo-board.service
+```
+
+WSL forwards `localhost` to Windows, so a Windows browser on this PC reaches the board at `http://localhost:8765/`.
+
+### From your phone, over Tailscale
+
+The board never listens on the home network.
+To reach it from a phone, both devices join your Tailscale network, and the board listens on this PC's Tailscale address only.
+None of this is installed or changed by Hugo: each step is the owner's to decide and run.
+
+1. Install Tailscale inside WSL (it needs sudo), start it, and sign in:
+
+   ```bash
+   curl -fsSL https://tailscale.com/install.sh | sh
+   sudo systemctl enable --now tailscaled
+   sudo tailscale up
+   tailscale ip -4     # this PC's Tailscale address, 100.x.y.z
+   ```
+
+   Inside WSL is the supported way.
+   WSL 2's default networking gives WSL its own private address, so Tailscale running only on Windows has no interface in WSL for the board to listen on.
+2. Install the Tailscale app on the phone and sign in to the same account.
+3. In `hugo.toml`, turn it on and name the address:
+
+   ```toml
+   [board]
+   listen = "100.x.y.z"   # from tailscale ip -4
+   port = 8765
+   tailscale = true
+   ```
+
+   Any address outside Tailscale's range (100.64.0.0/10), and any wildcard, is refused.
+4. Restart the board (`systemctl --user restart hugo-board.service`) and open `http://100.x.y.z:8765/` on the phone, or the PC's MagicDNS name, such as `http://pc-name.tailnet-name.ts.net:8765/`.
+
+Tailscale encrypts the traffic between your devices, so plain `http` here never crosses the internet unencrypted.
+With `tailscale = true` the board listens only on the Tailscale address, so open it on the PC itself through that address too.
+
 ## The settings
 
 `[runtime]` in `hugo.toml`:

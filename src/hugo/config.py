@@ -3,6 +3,7 @@
 It holds no secrets: those live in `.env`. Paths in it resolve against the file's own folder.
 """
 
+import ipaddress
 import re
 import tomllib
 from dataclasses import dataclass, field
@@ -126,25 +127,71 @@ def local_time(text: str) -> tuple[int, int]:
 
 class NotifyChannel(StrEnum):
     NONE = "none"  # nothing leaves this machine: the outbox is only shown locally
-    DISCORD = "discord"  # a Discord webhook, DISCORD_WEBHOOK_URL in .env
+    DISCORD = "discord"  # a Discord bot: DISCORD_BOT_TOKEN, DISCORD_OWNER_ID, DISCORD_CHANNEL_ID
 
 
 @dataclass(frozen=True)
 class NotifyConfig:
-    """Stage 6b: vague nudges from the outbox to the owner's channel. Off unless set."""
+    """Stages 6b and 6d: vague nudges from the outbox to the owner's channel, and the owner's
+    reactions to them. Off unless set."""
 
     channel: NotifyChannel = NotifyChannel.NONE
     quiet_hours: str = "22:00-07:00"  # local times when nothing is sent; "" for none
-    max_per_day: int = 6  # sends in any 24 hours
+    max_per_day: int = 6  # sends in any 24 hours, reminders included
     timeout_s: float = 10.0
+    snooze_until: str = "09:00"  # a snoozed nudge comes back at this local time the next day
+    reaction_poll_minutes: int = 3  # how often the bot's own messages are checked for reactions
 
     def __post_init__(self) -> None:
         if self.quiet_hours:
             quiet_window(self.quiet_hours)
+        local_time(self.snooze_until)
+        if not 1 <= self.reaction_poll_minutes <= 60:
+            raise ConfigError("[notify] reaction_poll_minutes must be 1 to 60")
         if not 1 <= self.max_per_day <= 48:
             raise ConfigError("[notify] max_per_day must be 1 to 48")
         if not 0 < self.timeout_s <= 60:
             raise ConfigError("[notify] timeout_s must be above 0 and at most 60")
+
+
+@dataclass(frozen=True)
+class BoardConfig:
+    """Stage 6d: the private board, a small web page served on this machine.
+
+    It listens on 127.0.0.1 unless the owner turns on `tailscale` and names this machine's
+    Tailscale address (100.64.0.0/10), and never on any other address.
+    """
+
+    listen: str = "127.0.0.1"
+    port: int = 8765
+    tailscale: bool = False
+
+    def __post_init__(self) -> None:
+        check_board_address(self.listen, tailscale=self.tailscale)
+        if not 1024 <= self.port <= 65535:
+            raise ConfigError("[board] port must be 1024 to 65535")
+
+
+TAILSCALE_NETWORK = ipaddress.ip_network("100.64.0.0/10")
+
+
+def check_board_address(text: str, *, tailscale: bool) -> str:
+    """`text`, if the board may listen there: IPv4 loopback, or a Tailscale address when the
+    owner turned Tailscale on. Never a wildcard or a LAN address."""
+    try:
+        address = ipaddress.ip_address(text)
+    except ValueError as exc:
+        raise ConfigError(f"[board] listen must be an IP address, got {text!r}") from exc
+    if address.version == 4 and address.is_loopback:
+        return text
+    if tailscale and address in TAILSCALE_NETWORK:
+        return text
+    if address in TAILSCALE_NETWORK:
+        raise ConfigError("[board] listen is a Tailscale address, but tailscale = false")
+    raise ConfigError(
+        "[board] listen must be 127.0.0.1, or this machine's Tailscale address (100.x.y.z) "
+        "with tailscale = true"
+    )
 
 
 def quiet_window(text: str) -> tuple[tuple[int, int], tuple[int, int]]:
@@ -209,6 +256,7 @@ class AppConfig:
     triage: TriageConfig
     runtime: RuntimeConfig = field(default_factory=RuntimeConfig)
     notify: NotifyConfig = field(default_factory=NotifyConfig)
+    board: BoardConfig = field(default_factory=BoardConfig)
 
 
 _KNOWN_KEYS: dict[str, frozenset[str]] = {
@@ -231,7 +279,17 @@ _KNOWN_KEYS: dict[str, frozenset[str]] = {
     "mail": frozenset({"host", "timeout_s"}),
     "triage": frozenset({"inbox_limit", "spam_limit", "history_days", "allow_moves"}),
     "runtime": frozenset({"time_zone", "nightly_triage", "poll_minutes", "lease_seconds"}),
-    "notify": frozenset({"channel", "quiet_hours", "max_per_day", "timeout_s"}),
+    "notify": frozenset(
+        {
+            "channel",
+            "quiet_hours",
+            "max_per_day",
+            "timeout_s",
+            "snooze_until",
+            "reaction_poll_minutes",
+        }
+    ),
+    "board": frozenset({"listen", "port", "tailscale"}),
 }
 
 
@@ -256,6 +314,7 @@ def parse_config(raw: dict[str, Any], *, base_dir: Path) -> AppConfig:
     triage = _section(raw, "triage")
     runtime = _section(raw, "runtime") if "runtime" in raw else {}
     notify = _section(raw, "notify") if "notify" in raw else {}
+    board = _section(raw, "board") if "board" in raw else {}
     return AppConfig(
         model=ModelConfig(
             backend=_backend(model),
@@ -285,6 +344,7 @@ def parse_config(raw: dict[str, Any], *, base_dir: Path) -> AppConfig:
         ),
         runtime=_runtime(runtime),
         notify=_notify(notify),
+        board=_board(board),
     )
 
 
@@ -318,8 +378,9 @@ def _notify(section: dict[str, Any]) -> NotifyConfig:
         except ValueError as exc:
             names = ", ".join(c.value for c in NotifyChannel)
             raise ConfigError(f"[notify] channel must be one of {names}") from exc
-    if "quiet_hours" in section and not isinstance(section["quiet_hours"], str):
-        raise ConfigError("[notify] quiet_hours must be text")
+    for key in ("quiet_hours", "snooze_until"):
+        if key in section and not isinstance(section[key], str):
+            raise ConfigError(f"[notify] {key} must be text")
     return NotifyConfig(
         channel=channel,
         quiet_hours=section.get("quiet_hours", default.quiet_hours),
@@ -329,6 +390,22 @@ def _notify(section: dict[str, Any]) -> NotifyConfig:
         timeout_s=_float(section, "timeout_s", "notify", positive=True)
         if "timeout_s" in section
         else default.timeout_s,
+        snooze_until=section.get("snooze_until", default.snooze_until),
+        reaction_poll_minutes=_pos_int(section, "reaction_poll_minutes", "notify")
+        if "reaction_poll_minutes" in section
+        else default.reaction_poll_minutes,
+    )
+
+
+def _board(section: dict[str, Any]) -> BoardConfig:
+    """The optional [board] section; a missing key keeps its default, 127.0.0.1:8765."""
+    default = BoardConfig()
+    return BoardConfig(
+        listen=_str(section, "listen", "board") if "listen" in section else default.listen,
+        port=_pos_int(section, "port", "board") if "port" in section else default.port,
+        tailscale=_bool(section, "tailscale", "board")
+        if "tailscale" in section
+        else default.tailscale,
     )
 
 

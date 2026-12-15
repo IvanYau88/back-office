@@ -14,6 +14,8 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, TextIO
 
+from hugo.board.commands import add_board_commands
+from hugo.board.server import BoardTokenError
 from hugo.brain.db import BrainError
 from hugo.brain.mirror import mirror_after_runs, write_mirror
 from hugo.brain.retrieval import recall
@@ -103,6 +105,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     add_learn_commands(groups)
     add_runtime_commands(groups)
+    add_board_commands(groups)
 
     memory = groups.add_parser("memory", help="the memory mirror and recall").add_subparsers(
         dest="action", required=True
@@ -209,6 +212,7 @@ def main(argv: Sequence[str] | None = None, out: TextIO | None = None) -> int:
         EvalError,
         SetupError,
         NotifyPolicyError,
+        BoardTokenError,
     ) as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 1

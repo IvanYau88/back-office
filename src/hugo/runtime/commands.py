@@ -11,9 +11,12 @@ from hugo.brain.db import BrainError
 from hugo.brain.mirror import mirror_after_runs
 from hugo.brain.store import Actor, Brain, LogKind
 from hugo.config import AppConfig
+from hugo.notify.discord import DiscordBot
 from hugo.notify.dispatch import dispatch, recover_sending, summary
 from hugo.notify.policy import TEST_MESSAGE, NotifyPolicyError
+from hugo.notify.reactions import poll_reactions
 from hugo.runtime.actions import ActionJob, actions, approve, reject
+from hugo.runtime.attention import ReactionJob
 from hugo.runtime.clock import iso, parse_iso, system_clock
 from hugo.runtime.jobs import TriageJob
 from hugo.runtime.scheduler import TickReport, mail_poll, run_scheduler
@@ -30,7 +33,7 @@ from hugo.runtime.store import (
 )
 from hugo.runtime.worker import BatchReport, Worker
 from hugo.secrets_env import SecretsError, yahoo_account
-from hugo.wiring import discord_sender, mail_client, model_client
+from hugo.wiring import discord_bot, mail_client, model_client
 
 NOTIFY_EVERY_S = 30.0
 
@@ -51,9 +54,9 @@ def add_runtime_commands(groups: Any) -> None:
     notify = groups.add_parser("notify", help="notifications to your channel").add_subparsers(
         dest="action", required=True
     )
-    notify.add_parser("test", help="send one fixed test message to the channel").set_defaults(
-        handler=_notify_test
-    )
+    notify.add_parser(
+        "test", help="send one fixed test message to the channel, with the bot's reactions"
+    ).set_defaults(handler=_notify_test)
     acting = groups.add_parser(
         "actions", help="moves Hugo wants, waiting for your approval"
     ).add_subparsers(dest="action", required=True)
@@ -129,6 +132,7 @@ def _worker(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
             EventKind.ACTION_APPROVED: ActionJob(
                 config, open_mail=lambda live: mail_client(config, live=live), clock=system_clock
             ),
+            EventKind.DISCORD_REACTION: ReactionJob(config),
         },
         clock=system_clock,
         db_path=config.paths.state_db,
@@ -162,17 +166,32 @@ def _worker(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
 
 
 def _notifier(brain: Brain, config: AppConfig, holder: str, out: TextIO) -> Callable[[], None]:
-    """Send what is new in the outbox, at most every 30 seconds, under the worker's lease."""
+    """Send what is new in the outbox, at most every 30 seconds, and read the owner's
+    reactions every `reaction_poll_minutes`, under the worker's lease."""
+    sender: DiscordBot | None
     try:
-        sender = discord_sender(config)
+        sender = discord_bot(config)
     except NotifyPolicyError as exc:
         print(f"notifications off: {exc}", file=sys.stderr, flush=True)
         sender = None
     with brain.run(RUNTIME_SKILL, dry_run=True) as run:
         recover_sending(brain, run, now=system_clock())
     last = [0.0]
+    polled = [0.0]
+    poll_every = config.notify.reaction_poll_minutes * 60.0
 
     def notify() -> None:
+        if sender is not None and time.monotonic() - polled[0] >= poll_every:
+            polled[0] = time.monotonic()
+            seen = poll_reactions(brain, sender, holder=holder, now=system_clock())
+            if seen.events or seen.error:
+                error = f", error {seen.error}" if seen.error else ""
+                print(
+                    f"{iso(system_clock())} reactions: {seen.checked} message(s), events "
+                    f"{', '.join(map(str, seen.events)) or 'none'}{error}",
+                    file=out,
+                    flush=True,
+                )
         if time.monotonic() - last[0] < NOTIFY_EVERY_S:
             return
         last[0] = time.monotonic()
@@ -196,15 +215,19 @@ def _notifier(brain: Brain, config: AppConfig, holder: str, out: TextIO) -> Call
 
 
 def _notify_test(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
-    sender = discord_sender(config)
+    sender = discord_bot(config)
     if sender is None:
         print(
-            'nothing sent: set channel = "discord" under [notify] in hugo.toml and '
-            "DISCORD_WEBHOOK_URL in .env",
+            'nothing sent: set channel = "discord" under [notify] in hugo.toml, and '
+            "DISCORD_BOT_TOKEN, DISCORD_OWNER_ID and DISCORD_CHANNEL_ID in .env",
             file=out,
         )
         return 1
     result = sender.send(TEST_MESSAGE)
+    if result.ok and result.message_id:
+        reacted = sender.react(result.message_id)
+        if not reacted.ok:
+            print(f"sent, but the bot could not add its reactions: {reacted.error}", file=out)
     brain = Brain.open(
         config.paths.state_db, after_run=mirror_after_runs(config.paths.memory_mirror)
     )
@@ -333,10 +356,10 @@ def _status(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
         waiting = outbox(brain, pending_only=True)
         print(f"outbox: {len(waiting)} to show (hugo outbox)", file=out)
         try:
-            webhook = discord_sender(config) is not None
+            bot = discord_bot(config) is not None
         except NotifyPolicyError:
-            webhook = False
-        print(summary(brain, config.notify, webhook=webhook), file=out)
+            bot = False
+        print(summary(brain, config.notify, bot=bot), file=out)
     finally:
         brain.close()
     return 0

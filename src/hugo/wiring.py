@@ -7,11 +7,15 @@ from hugo.model.backends import make_backend
 from hugo.model.client import ModelClient
 from hugo.model.prompt import load_boundary_key
 from hugo.model.trace import TraceWriter
-from hugo.notify.discord import DiscordSender
-from hugo.notify.policy import check_webhook
+from hugo.notify.discord import DiscordBot
+from hugo.notify.policy import check_bot_token
+from hugo.secret import Secret
 from hugo.secrets_env import SecretsError, read_env, yahoo_account
 
-DISCORD_WEBHOOK_URL = "DISCORD_WEBHOOK_URL"
+DISCORD_BOT_TOKEN = "DISCORD_BOT_TOKEN"
+DISCORD_OWNER_ID = "DISCORD_OWNER_ID"
+DISCORD_CHANNEL_ID = "DISCORD_CHANNEL_ID"
+BOARD_TOKEN = "HUGO_BOARD_TOKEN"
 
 
 def model_client(config: AppConfig, brain: Brain) -> ModelClient:
@@ -29,15 +33,29 @@ def mail_client(config: AppConfig, *, live: bool) -> MailClient:
     return connect(account, host=config.mail.host, live=live, timeout=config.mail.timeout_s)
 
 
-def discord_sender(config: AppConfig) -> DiscordSender | None:
-    """The Discord sender, or None when notifications are off or `.env` has no webhook.
-    A webhook that is not a Discord webhook is refused (`NotifyPolicyError`)."""
+def discord_bot(config: AppConfig) -> DiscordBot | None:
+    """Hugo's Discord bot, or None when notifications are off or `.env` lacks one of its three
+    values. A value of the wrong shape is refused (`NotifyPolicyError`)."""
     if config.notify.channel is not NotifyChannel.DISCORD:
         return None
     try:
-        url = read_env(config.paths.env_file).get(DISCORD_WEBHOOK_URL)
+        values = read_env(config.paths.env_file)
     except SecretsError:
         return None
-    if url is None:
+    keys = (DISCORD_BOT_TOKEN, DISCORD_OWNER_ID, DISCORD_CHANNEL_ID)
+    if any(key not in values for key in keys):
         return None
-    return DiscordSender(check_webhook(url), timeout=config.notify.timeout_s)
+    return DiscordBot(
+        check_bot_token(values[DISCORD_BOT_TOKEN]),
+        channel=values[DISCORD_CHANNEL_ID].reveal(),
+        owner=values[DISCORD_OWNER_ID].reveal(),
+        timeout=config.notify.timeout_s,
+    )
+
+
+def board_token(config: AppConfig) -> Secret | None:
+    """The board's login token from `.env`, or None if it has none."""
+    try:
+        return read_env(config.paths.env_file).get(BOARD_TOKEN)
+    except SecretsError:
+        return None

@@ -355,17 +355,38 @@ uv run hugo outbox              # what Hugo has for you, shown here only
   `reported` remembers what was told, by pointer, so nothing is told twice.
 - `data/instructions.md`, if present, is read by every run; only its size and hash are logged, and nothing puts it in a prompt yet.
 
-### Notifications (Stage 6b)
+### Notifications (Stages 6b and 6d)
 
-The worker sends what is new in the outbox to a Discord webhook, as one fixed sentence built from counts, such as "2 emails need you, check Hugo.".
+The worker sends what is new in the outbox to the owner's Discord through Hugo's own bot, as one fixed sentence built from counts, such as "2 emails need you, check Hugo.".
 No sender, subject, amount, or content is ever in it, and `allowed_mentions` is empty.
 
-- Turn it on: set `channel = "discord"` under `[notify]` in `hugo.toml`, and put `DISCORD_WEBHOOK_URL` in `.env` (Discord: channel settings, Integrations, Webhooks).
+- Turn it on: set `channel = "discord"` under `[notify]` in `hugo.toml`, and put `DISCORD_BOT_TOKEN`, `DISCORD_OWNER_ID` and `DISCORD_CHANNEL_ID` in `.env` (see "Create the Discord bot" below).
   `uv run hugo notify test` sends one fixed test sentence.
-- Only `src/hugo/notify/discord.py` opens an HTTPS connection, and `notify/policy.py` allows only a Discord webhook URL over HTTPS on port 443.
-- Nothing goes out in `quiet_hours`, at most `max_per_day` go out in 24 hours, and a rate-limited or failed send is retried a few times.
-  A send cut off by a crash is never sent again, so a nudge can be missed but never repeated; `hugo outbox` still shows everything.
-- `hugo runtime status` shows whether the webhook is set and what was sent, never the URL.
+- Under each nudge the bot adds ✅ and ⏰.
+  Tap ✅ to mark what it was about as seen, which stops its reminders, or ⏰ to have it come back at `snooze_until` (09:00) the next day in your time zone.
+  With no reaction, Hugo reminds you at most once a day, for a week, and only about what still needs you.
+- The worker reads reactions every `reaction_poll_minutes` over Discord's REST API, only on the bot's own recent messages.
+  It needs no gateway connection and no message-content intent, and it never reads message text.
+  Only your own user id counts; the bot's own reactions and anyone else's are ignored.
+  Discord does not say when a reaction was made, so the one Hugo saw last wins, and if both are new in one check, ⏰ wins.
+  Taking a reaction away changes nothing.
+- Each reaction becomes an event, which the worker applies and logs in `raw_log`.
+  A reaction can only acknowledge or snooze: it can never approve, move, or change mail, and nothing from Discord reaches a prompt.
+- Only `src/hugo/notify/discord.py` opens an HTTPS connection, and `notify/policy.py` allows only `discord.com` over HTTPS on port 443, and only three requests in the configured channel: post a message, add the bot's own ✅ or ⏰, and list who reacted with ✅ or ⏰.
+- Nothing goes out in `quiet_hours`, at most `max_per_day` go out in 24 hours (reminders included), and a rate-limited or failed send is retried a few times.
+  A send cut off by a crash is never sent again, so a nudge can be missed but never repeated; `hugo outbox` still shows everything, and also counts as seen.
+- `hugo runtime status` shows whether the bot is set and what was sent, never the token.
+
+#### Create the Discord bot
+
+1. At discord.com/developers/applications, make a **New Application** named Hugo.
+2. In **Bot**: turn **Public Bot** off, leave all three **Privileged Gateway Intents** off, and **Reset Token** to copy the token.
+3. In **Installation**, set **Install Link** to **None** (a private bot needs this).
+4. In **OAuth2**, **URL Generator**: tick the **bot** scope and only **View Channels**, **Send Messages**, **Add Reactions**, and **Read Message History** (permissions 68672), then open the link and add the bot to your private server.
+5. In the Discord app, turn on **Settings, Advanced, Developer Mode**, then **Copy User ID** on yourself and **Copy Channel ID** on the channel Hugo should post in.
+6. Put the three values in `.env` and restart the worker (`systemctl --user restart hugo-worker`).
+
+The token lets the bot read the channels it is in, so keep it only in `.env`, and reset it in the portal if it is ever exposed.
 
 ### Approvals (Stage 6c)
 
@@ -385,6 +406,21 @@ uv run hugo actions reject 4        # or --all
 - Pending actions expire after 7 days. With live moves on, new ones are a nudge such as "3 actions wait for you, check Hugo."
 
 To run both as services, and keep WSL awake for them, follow `deploy/README.md`.
+
+### The private board (Stage 6d)
+
+`uv run hugo board serve` serves a small web page on `http://127.0.0.1:8765/` with three sections:
+- **Needs you:** emails Hugo could not decide, with sender and subject, and jobs that kept failing.
+- **Waiting for approval:** the moves from Stage 6c, each saying exactly what it does, with Approve and Reject.
+  Both go through the same code and checks as `hugo actions`, so Approve is refused while `allow_moves = false`.
+- **Today:** what Hugo did today (emails sorted by label, moves made, nudges sent, runs), and the emails it was unsure about.
+
+Sign in with `HUGO_BOARD_TOKEN` from `.env`; `uv run hugo board token --new` writes a random one (add `--show` to print it once).
+Every form carries a per-session CSRF token, the server refuses another site's requests and any unknown `Host` name, and the page loads no script and nothing from outside this PC.
+Senders and subjects come from emails, so the page escapes every one of them.
+
+It listens only on 127.0.0.1.
+For your phone, [`deploy/README.md`](deploy/README.md) explains Tailscale: the board can listen on this PC's Tailscale address only when `[board] tailscale = true`, and never on a LAN or wildcard address.
 
 ## Skills
 
@@ -443,8 +479,9 @@ src/hugo/
   triage/pipeline.py        the triage run
   triage/rules.py           learned sender rules and their safety checks
   learn/                    corrections, detected moves, candidate lessons, replay, and their commands
-  runtime/                  the always-on runtime: clock, events and timers, scheduler, worker, jobs, approvals
-  notify/                   Stage 6b: the notify policy, the Discord sender, and the dispatcher
+  runtime/                  the always-on runtime: clock, events and timers, scheduler, worker, jobs, approvals, reactions
+  notify/                   Stages 6b and 6d: the notify policy, the Discord bot, the dispatcher, reaction polling
+  board/                    Stage 6d: the private board, a local web page (server, views, page, static/)
   wiring.py                 build the model, mail, and Discord clients from the config
   triage/export.py          hugo mail export
   triage/export_add.py      hugo mail export --add
