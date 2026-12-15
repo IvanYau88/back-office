@@ -50,3 +50,11 @@ Portfolio metrics computed by code on a schedule, with the model only explaining
 
 Fetching web pages for a skill.
 Page text is untrusted data, handled like email text.
+
+## Known triage misses
+
+yahoo-triage v9 labels a store's own order confirmation, such as "Ordered 1 item", important, while the owner labels it `receipts_bills`.
+It is left on purpose.
+A v10 that told the two apart passed the dev gate but hid important alerts on the held-out test set (65 of 70 right and 3 of 16 important emails missed, against 69 and 1 for v9), so v9 stays.
+Its runs are kept in `data/eval/runs/` and `data/eval/test/runs/` as `v10-confirmations*` and `test-v10`.
+A fix needs a way to separate order confirmations that does not move other automatic mail, checked on both sets.
