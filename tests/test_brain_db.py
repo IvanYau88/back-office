@@ -340,7 +340,7 @@ def test_two_processes_opening_an_old_file_at_once_migrate_it_once(tmp_path: Pat
             self.conn = sqlite3.connect(path, isolation_level=None)
             self.stale = True
 
-        def execute(self, sql: str, *args: object) -> Any:
+        def execute(self, sql: str, *args: Any) -> Any:
             if sql == "PRAGMA user_version" and self.stale:
                 self.stale = False
                 migrate(first)
