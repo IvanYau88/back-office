@@ -39,3 +39,12 @@ time_zone = "America/Chicago"  # the owner's IANA time zone; schedules are store
 nightly_triage = "02:30"       # local time of the nightly triage, which is always a dry run
 poll_minutes = 5               # how often the inbox is checked for new mail (read-only)
 lease_seconds = 90             # a worker silent this long can be taken over
+
+[notify]
+# Vague nudges from the outbox, such as "2 emails need you, check Hugo.", never a sender,
+# subject, amount, or content. "none" keeps the outbox local; "discord" also needs
+# DISCORD_WEBHOOK_URL in .env, and nothing is sent until it is there.
+channel = "discord"
+quiet_hours = "22:00-07:00"  # local times when nothing is sent; held sends go out after
+max_per_day = 6              # sends in any 24 hours
+timeout_s = 10.0

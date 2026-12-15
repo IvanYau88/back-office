@@ -20,3 +20,15 @@ def fake_ollama_http(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setattr(http.client, "HTTPConnection", http_connection)
     yield
     FAKE_PORTS.clear()
+
+
+class _NoRealHTTPS:
+    """Unit tests stay offline: a real HTTPS connection fails the test that opens it."""
+
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        raise AssertionError("a unit test tried to open a real HTTPS connection")
+
+
+@pytest.fixture(autouse=True)
+def no_real_https(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(http.client, "HTTPSConnection", _NoRealHTTPS)

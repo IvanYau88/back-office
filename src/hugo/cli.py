@@ -31,6 +31,7 @@ from hugo.model.http import ModelError
 from hugo.model.prompt import BoundaryKeyError, load_boundary_key
 from hugo.model.selfcheck import run_selfcheck
 from hugo.model.trace import TraceWriter
+from hugo.notify.policy import NotifyPolicyError
 from hugo.runtime.commands import add_runtime_commands
 from hugo.secrets_env import SecretsError
 from hugo.setup import ConsoleTerminal, SetupError, run_setup, show_profile
@@ -207,6 +208,7 @@ def main(argv: Sequence[str] | None = None, out: TextIO | None = None) -> int:
         BoundaryKeyError,
         EvalError,
         SetupError,
+        NotifyPolicyError,
     ) as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 1

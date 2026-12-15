@@ -458,6 +458,33 @@ _MIGRATIONS: tuple[str, ...] = (
         UNIQUE (what, pointer)
     ) STRICT;
     """,
+    # 8: notifications (Stage 6b). A send is one message to the owner's channel, built by code
+    # from counts only; `notify_items` ties each outbox entry to the one send that carried it,
+    # so nothing is sent twice. A send left `sending` by a crash becomes `unknown`, never resent.
+    """
+    CREATE TABLE notify_sends (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        channel    TEXT NOT NULL CHECK (channel IN ('discord')),
+        status     TEXT NOT NULL CHECK (status IN ('sending', 'retry', 'sent', 'failed',
+                                                  'unknown')),
+        emails     INTEGER NOT NULL CHECK (emails >= 0),
+        jobs       INTEGER NOT NULL CHECK (jobs >= 0),
+        attempts   INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+        last_error TEXT CHECK (last_error IS NULL OR length(last_error) <= 200),
+        not_before TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        sent_at    TEXT,
+        CHECK ((status IS 'sent') = (sent_at IS NOT NULL)),
+        CHECK (emails + jobs > 0)
+    ) STRICT;
+
+    CREATE TABLE notify_items (
+        outbox_id INTEGER PRIMARY KEY REFERENCES outbox (id),
+        send_id   INTEGER NOT NULL REFERENCES notify_sends (id)
+    ) STRICT;
+    CREATE INDEX notify_items_send ON notify_items (send_id);
+    """,
 )
 
 SCHEMA_VERSION = len(_MIGRATIONS)

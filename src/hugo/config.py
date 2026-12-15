@@ -124,6 +124,37 @@ def local_time(text: str) -> tuple[int, int]:
     return int(match.group(1)), int(match.group(2))
 
 
+class NotifyChannel(StrEnum):
+    NONE = "none"  # nothing leaves this machine: the outbox is only shown locally
+    DISCORD = "discord"  # a Discord webhook, DISCORD_WEBHOOK_URL in .env
+
+
+@dataclass(frozen=True)
+class NotifyConfig:
+    """Stage 6b: vague nudges from the outbox to the owner's channel. Off unless set."""
+
+    channel: NotifyChannel = NotifyChannel.NONE
+    quiet_hours: str = "22:00-07:00"  # local times when nothing is sent; "" for none
+    max_per_day: int = 6  # sends in any 24 hours
+    timeout_s: float = 10.0
+
+    def __post_init__(self) -> None:
+        if self.quiet_hours:
+            quiet_window(self.quiet_hours)
+        if not 1 <= self.max_per_day <= 48:
+            raise ConfigError("[notify] max_per_day must be 1 to 48")
+        if not 0 < self.timeout_s <= 60:
+            raise ConfigError("[notify] timeout_s must be above 0 and at most 60")
+
+
+def quiet_window(text: str) -> tuple[tuple[int, int], tuple[int, int]]:
+    """`HH:MM-HH:MM` as its start and end, or `ConfigError`."""
+    start, dash, end = text.partition("-")
+    if not dash:
+        raise ConfigError(f"{text!r} is not a time window as HH:MM-HH:MM")
+    return local_time(start.strip()), local_time(end.strip())
+
+
 @dataclass(frozen=True)
 class PathsConfig:
     """`data_dir` is gitignored and holds everything personal. `skills_dir` is in the repo.
@@ -177,6 +208,7 @@ class AppConfig:
     mail: MailConfig
     triage: TriageConfig
     runtime: RuntimeConfig = field(default_factory=RuntimeConfig)
+    notify: NotifyConfig = field(default_factory=NotifyConfig)
 
 
 _KNOWN_KEYS: dict[str, frozenset[str]] = {
@@ -199,6 +231,7 @@ _KNOWN_KEYS: dict[str, frozenset[str]] = {
     "mail": frozenset({"host", "timeout_s"}),
     "triage": frozenset({"inbox_limit", "spam_limit", "history_days", "allow_moves"}),
     "runtime": frozenset({"time_zone", "nightly_triage", "poll_minutes", "lease_seconds"}),
+    "notify": frozenset({"channel", "quiet_hours", "max_per_day", "timeout_s"}),
 }
 
 
@@ -222,6 +255,7 @@ def parse_config(raw: dict[str, Any], *, base_dir: Path) -> AppConfig:
     mail = _section(raw, "mail")
     triage = _section(raw, "triage")
     runtime = _section(raw, "runtime") if "runtime" in raw else {}
+    notify = _section(raw, "notify") if "notify" in raw else {}
     return AppConfig(
         model=ModelConfig(
             backend=_backend(model),
@@ -250,6 +284,7 @@ def parse_config(raw: dict[str, Any], *, base_dir: Path) -> AppConfig:
             allow_moves=_bool(triage, "allow_moves", "triage"),
         ),
         runtime=_runtime(runtime),
+        notify=_notify(notify),
     )
 
 
@@ -269,6 +304,31 @@ def _runtime(section: dict[str, Any]) -> RuntimeConfig:
         lease_seconds=_pos_int(section, "lease_seconds", "runtime")
         if "lease_seconds" in section
         else default.lease_seconds,
+    )
+
+
+def _notify(section: dict[str, Any]) -> NotifyConfig:
+    """The optional [notify] section; a missing key keeps its default, which sends nothing."""
+    default = NotifyConfig()
+    channel = default.channel
+    if "channel" in section:
+        value = _str(section, "channel", "notify")
+        try:
+            channel = NotifyChannel(value)
+        except ValueError as exc:
+            names = ", ".join(c.value for c in NotifyChannel)
+            raise ConfigError(f"[notify] channel must be one of {names}") from exc
+    if "quiet_hours" in section and not isinstance(section["quiet_hours"], str):
+        raise ConfigError("[notify] quiet_hours must be text")
+    return NotifyConfig(
+        channel=channel,
+        quiet_hours=section.get("quiet_hours", default.quiet_hours),
+        max_per_day=_pos_int(section, "max_per_day", "notify")
+        if "max_per_day" in section
+        else default.max_per_day,
+        timeout_s=_float(section, "timeout_s", "notify", positive=True)
+        if "timeout_s" in section
+        else default.timeout_s,
     )
 
 

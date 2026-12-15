@@ -3,11 +3,15 @@
 import argparse
 import signal
 import sys
+import time
+from collections.abc import Callable
 from typing import Any, NoReturn, TextIO
 
 from hugo.brain.mirror import mirror_after_runs
-from hugo.brain.store import Brain
+from hugo.brain.store import Actor, Brain, LogKind
 from hugo.config import AppConfig
+from hugo.notify.dispatch import dispatch, recover_sending, summary
+from hugo.notify.policy import TEST_MESSAGE, NotifyPolicyError
 from hugo.runtime.clock import iso, parse_iso, system_clock
 from hugo.runtime.jobs import TriageJob
 from hugo.runtime.scheduler import TickReport, mail_poll, run_scheduler
@@ -24,7 +28,9 @@ from hugo.runtime.store import (
 )
 from hugo.runtime.worker import BatchReport, Worker
 from hugo.secrets_env import SecretsError, yahoo_account
-from hugo.wiring import mail_client, model_client
+from hugo.wiring import discord_sender, mail_client, model_client
+
+NOTIFY_EVERY_S = 30.0
 
 
 def add_runtime_commands(groups: Any) -> None:
@@ -39,6 +45,12 @@ def add_runtime_commands(groups: Any) -> None:
     worker.set_defaults(handler=_worker)
     runtime.add_parser("status", help="the lease, events, timers, and the outbox").set_defaults(
         handler=_status
+    )
+    notify = groups.add_parser("notify", help="notifications to your channel").add_subparsers(
+        dest="action", required=True
+    )
+    notify.add_parser("test", help="send one fixed test message to the channel").set_defaults(
+        handler=_notify_test
     )
     shown = groups.add_parser("outbox", help="show what Hugo has for you, and mark it shown")
     shown.add_argument("--all", action="store_true", help="include what was already shown")
@@ -103,6 +115,7 @@ def _worker(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
     try:
         how = worker.start()
         print(f"worker {worker.holder} holds the lease ({how})", file=out, flush=True)
+        notify = _notifier(brain, config, worker.holder, out)
 
         def tell(report: BatchReport) -> None:
             counts = ", ".join(f"{k} {v}" for k, v in report.counts.items())
@@ -116,7 +129,7 @@ def _worker(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
             print(line, file=out, flush=True)
 
         try:
-            worker.run_forever(on_batch=tell, once=args.once)
+            worker.run_forever(on_batch=tell, idle=notify, once=args.once)
         except KeyboardInterrupt:
             pass
         finally:
@@ -124,6 +137,68 @@ def _worker(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
     finally:
         brain.close()
     return 0
+
+
+def _notifier(brain: Brain, config: AppConfig, holder: str, out: TextIO) -> Callable[[], None]:
+    """Send what is new in the outbox, at most every 30 seconds, under the worker's lease."""
+    try:
+        sender = discord_sender(config)
+    except NotifyPolicyError as exc:
+        print(f"notifications off: {exc}", file=sys.stderr, flush=True)
+        sender = None
+    with brain.run(RUNTIME_SKILL, dry_run=True) as run:
+        recover_sending(brain, run, now=system_clock())
+    last = [0.0]
+
+    def notify() -> None:
+        if time.monotonic() - last[0] < NOTIFY_EVERY_S:
+            return
+        last[0] = time.monotonic()
+        report = dispatch(
+            brain,
+            config.notify,
+            config.runtime.zone,
+            sender=sender,
+            holder=holder,
+            now=system_clock(),
+        )
+        if report.status in ("sent", "failed") or (report.status == "retry" and report.why):
+            why = f" ({report.why})" if report.why else ""
+            print(
+                f"{iso(system_clock())} send {report.send_id} {report.status}{why}",
+                file=out,
+                flush=True,
+            )
+
+    return notify
+
+
+def _notify_test(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
+    sender = discord_sender(config)
+    if sender is None:
+        print(
+            'nothing sent: set channel = "discord" under [notify] in hugo.toml and '
+            "DISCORD_WEBHOOK_URL in .env",
+            file=out,
+        )
+        return 1
+    result = sender.send(TEST_MESSAGE)
+    brain = Brain.open(
+        config.paths.state_db, after_run=mirror_after_runs(config.paths.memory_mirror)
+    )
+    try:
+        with brain.run(RUNTIME_SKILL, dry_run=True) as run:
+            brain.log(
+                run,
+                LogKind.OUTCOME,
+                Actor.OWNER,
+                item_ref="send:test",
+                data={"change": "send_test", "http": result.status, "error": result.error},
+            )
+    finally:
+        brain.close()
+    print("sent" if result.ok else f"not sent: {result.error}", file=out)
+    return 0 if result.ok else 1
 
 
 def _status(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
@@ -169,6 +244,11 @@ def _status(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
             )
         waiting = outbox(brain, pending_only=True)
         print(f"outbox: {len(waiting)} to show (hugo outbox)", file=out)
+        try:
+            webhook = discord_sender(config) is not None
+        except NotifyPolicyError:
+            webhook = False
+        print(summary(brain, config.notify, webhook=webhook), file=out)
     finally:
         brain.close()
     return 0

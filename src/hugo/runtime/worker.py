@@ -252,11 +252,16 @@ class Worker:
         self,
         *,
         on_batch: Callable[[BatchReport], None] | None = None,
+        idle: Callable[[], None] | None = None,
         once: bool = False,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
+        """Run batches until stopped. `idle` runs after every batch and every idle wait,
+        under the lease, which is how notifications go out."""
         while True:
             report = self.run_once()
+            if idle is not None:
+                idle()
             if report is not None and on_batch is not None:
                 on_batch(report)
             if once and report is None:

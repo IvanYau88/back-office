@@ -355,6 +355,18 @@ uv run hugo outbox              # what Hugo has for you, shown here only
   `reported` remembers what was told, by pointer, so nothing is told twice.
 - `data/instructions.md`, if present, is read by every run; only its size and hash are logged, and nothing puts it in a prompt yet.
 
+### Notifications (Stage 6b)
+
+The worker sends what is new in the outbox to a Discord webhook, as one fixed sentence built from counts, such as "2 emails need you, check Hugo.".
+No sender, subject, amount, or content is ever in it, and `allowed_mentions` is empty.
+
+- Turn it on: set `channel = "discord"` under `[notify]` in `hugo.toml`, and put `DISCORD_WEBHOOK_URL` in `.env` (Discord: channel settings, Integrations, Webhooks).
+  `uv run hugo notify test` sends one fixed test sentence.
+- Only `src/hugo/notify/discord.py` opens an HTTPS connection, and `notify/policy.py` allows only a Discord webhook URL over HTTPS on port 443.
+- Nothing goes out in `quiet_hours`, at most `max_per_day` go out in 24 hours, and a rate-limited or failed send is retried a few times.
+  A send cut off by a crash is never sent again, so a nudge can be missed but never repeated; `hugo outbox` still shows everything.
+- `hugo runtime status` shows whether the webhook is set and what was sent, never the URL.
+
 To run both as services, and keep WSL awake for them, follow `deploy/README.md`.
 
 ## Skills
@@ -415,7 +427,8 @@ src/hugo/
   triage/rules.py           learned sender rules and their safety checks
   learn/                    corrections, detected moves, candidate lessons, replay, and their commands
   runtime/                  the always-on runtime: clock, events and timers, scheduler, worker, jobs
-  wiring.py                 build the model and mail clients from the config
+  notify/                   Stage 6b: the notify policy, the Discord sender, and the dispatcher
+  wiring.py                 build the model, mail, and Discord clients from the config
   triage/export.py          hugo mail export
   triage/export_add.py      hugo mail export --add
   triage/export_held_out.py hugo mail export --set test

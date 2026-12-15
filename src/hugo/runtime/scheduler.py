@@ -12,27 +12,27 @@ polling every few minutes does not bury real runs.
 """
 
 import time
-from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from hugo.brain.mailstate import ACCOUNT
-from hugo.brain.store import Brain, Run, RunStatus
+from hugo.brain.store import Brain
 from hugo.config import AppConfig, local_time
 from hugo.mail.imap import MailClient, MailError
 from hugo.mail.policy import MailPolicyError
 from hugo.runtime.clock import Clock, next_daily, next_every, parse_iso
 from hugo.runtime.store import (
-    RUNTIME_SKILL,
     EventKind,
+    LazyRun,
     Timer,
     TimerAction,
     add_event,
     advance_timer,
     due_timers,
+    lazy_run,
     put_schedule,
 )
 
@@ -80,7 +80,7 @@ def next_occurrence(recurrence: Mapping[str, Any], after: datetime) -> datetime:
 
 def ensure_timers(brain: Brain, config: AppConfig, *, now: datetime) -> None:
     """Add the default timers, or update them when the config changed them."""
-    with _lazy_run(brain) as run:
+    with lazy_run(brain) as run:
         for name, action, recurrence in schedules(config):
             first = now if action is TimerAction.MAIL_POLL else next_occurrence(recurrence, now)
             put_schedule(
@@ -100,7 +100,7 @@ def tick(brain: Brain, *, now: datetime, poll: Poll | None) -> TickReport:
     due = due_timers(brain, now)
     if not due:
         return report
-    with _lazy_run(brain) as run:
+    with lazy_run(brain) as run:
         for item in due:
             if item.action is TimerAction.MAIL_POLL:
                 _poll(brain, run, item, now=now, poll=poll, report=report)
@@ -139,7 +139,7 @@ def _advance(item: Timer, now: datetime) -> tuple[datetime | None, int]:
 
 def _poll(
     brain: Brain,
-    run: _LazyRun,
+    run: LazyRun,
     item: Timer,
     *,
     now: datetime,
@@ -237,29 +237,3 @@ def run_scheduler(
             return
         now = clock()
         sleep(60 - now.second - now.microsecond / 1_000_000 + 0.5)
-
-
-class _LazyRun:
-    """A run started only when a tick has something to log, so idle ticks leave no run."""
-
-    def __init__(self, brain: Brain) -> None:
-        self._brain = brain
-        self.run: Run | None = None
-
-    def get(self) -> Run:
-        if self.run is None:
-            self.run = self._brain.start_run(RUNTIME_SKILL, dry_run=True)
-        return self.run
-
-
-@contextmanager
-def _lazy_run(brain: Brain) -> Iterator[_LazyRun]:
-    lazy = _LazyRun(brain)
-    try:
-        yield lazy
-    except BaseException as exc:
-        if lazy.run is not None:
-            brain.finish_run(lazy.run, RunStatus.FAILED, {"error": type(exc).__name__})
-        raise
-    if lazy.run is not None:
-        brain.finish_run(lazy.run, RunStatus.DONE)

@@ -10,7 +10,8 @@ Payloads are ids and counts only, checked by `store.check_log_data` before any i
 import json
 import os
 import sqlite3
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
@@ -676,3 +677,29 @@ def recover_lost(brain: Brain, run: Run, *, max_attempts: int, now: datetime) ->
             )
             recovered.append(item.id)
     return recovered
+
+
+class LazyRun:
+    """A run started only when a tick has something to log, so idle ticks leave no run."""
+
+    def __init__(self, brain: Brain) -> None:
+        self._brain = brain
+        self.run: Run | None = None
+
+    def get(self) -> Run:
+        if self.run is None:
+            self.run = self._brain.start_run(RUNTIME_SKILL, dry_run=True)
+        return self.run
+
+
+@contextmanager
+def lazy_run(brain: Brain) -> Iterator[LazyRun]:
+    lazy = LazyRun(brain)
+    try:
+        yield lazy
+    except BaseException as exc:
+        if lazy.run is not None:
+            brain.finish_run(lazy.run, RunStatus.FAILED, {"error": type(exc).__name__})
+        raise
+    if lazy.run is not None:
+        brain.finish_run(lazy.run, RunStatus.DONE)
