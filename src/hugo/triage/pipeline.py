@@ -427,7 +427,9 @@ def _after_model(
     rescued this sender, so it is no stranger."""
     rule, allow = rules
     label = str(draft.label)
-    allowed = allow is not None and _never_spam(allow, label, signals, authenticated, owner_label)
+    allowed = (
+        allow is not None and _never_spam(allow, label, signals, authenticated, owner_label).fired
+    )
     overruled = None if allowed else overrule(label, signals, sender)
     if overruled is not None:
         brain.log(

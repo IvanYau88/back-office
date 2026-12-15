@@ -620,10 +620,10 @@ def test_an_unauthenticated_sender_is_not_rescued_by_the_allowlist(tmp_path: Pat
     world = world_with_shop_in_spam(tmp_path, ["spam", "promo"], authenticated=False)
     promoted_allowlist(world)
     report = world.run()
-    # Both stay in the spam folder, labelled as without the rule: nothing is rescued, and the
-    # model's spam is not handed to the owner either.
+    # Both stay in the spam folder, labelled as without the rule: the stranger's promo is still
+    # overruled to spam, and the model's spam is not handed to the owner either.
     assert shop_decisions(report) == {
-        "Shop update 1": ("promo", "labelled", None),
+        "Shop update 1": ("spam", "labelled", None),
         "Shop update 2": ("spam", "labelled", None),
     }
     (unfired,) = world.brain.lessons(statuses=[LessonStatus.PROMOTED])
