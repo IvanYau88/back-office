@@ -1,12 +1,15 @@
-"""`hugo mail export --set test`: the held-out test set, from mail that arrived after the dev set.
+"""`hugo mail export --set test`: the held-out test set, from mail newer than the dev and test sets.
 
 Skills, prompts, examples and code rules are tuned on the dev set in `data/eval/`, so its score
 is optimistic. The test set in `data/eval/test/` is mail Hugo was never tuned on, and nothing in
-it may overlap the dev set. So an email is taken only when, in its folder:
+it may overlap the dev set. A new test set, made with `--force` once the owner has seen how Hugo
+does on the old one, must not reuse the old one's mail either. So an email is taken only when, in
+its folder:
 
-- the folder's UIDVALIDITY is the one the dev set recorded, so UIDs still mean arrival order;
-- its UID is higher than every dev email's UID there: it arrived after the newest of them;
-- its Message-ID is not a dev email's, which catches a dev email moved to another folder,
+- the folder's UIDVALIDITY is the one the dev set and any test set recorded, so UIDs still mean
+  arrival order;
+- its UID is higher than every dev and test email's UID there: it arrived after the newest;
+- its Message-ID is not a dev or test email's, which catches an email moved to another folder,
   where it gets a new UID.
 
 A folder the dev set has no email from, or whose UIDVALIDITY changed, cannot prove that, so the
@@ -41,22 +44,23 @@ TEST_COLUMNS = (*CSV_COLUMNS, "topic")
 
 
 @dataclass(frozen=True)
-class DevSet:
-    """What the dev set holds, for telling new mail from it."""
+class KnownMail:
+    """What the dev and test sets hold, for telling new mail from it."""
 
     ids: frozenset[str]
     message_ids: frozenset[str]
-    newest: dict[str, tuple[int, int]]  # folder: (UIDVALIDITY, its highest dev UID)
+    newest: dict[str, tuple[int, int]]  # folder: (UIDVALIDITY, its highest known UID)
 
 
 class TooFewNewEmails(ExportError):
-    """Fewer new emails than the minimum have arrived since the dev set; nothing was written."""
+    """Fewer new emails than the minimum came after the dev and test sets; nothing was written."""
 
     def __init__(self, inbox: int, spam: int, minimum: int) -> None:
         self.inbox, self.spam, self.minimum = inbox, spam, minimum
         super().__init__(
-            f"only {inbox + spam} new emails since the dev set ({inbox} inbox, {spam} spam), "
-            f"fewer than the minimum of {minimum}: nothing was written"
+            f"only {inbox + spam} new emails since the dev and test sets "
+            f"({inbox} inbox, {spam} spam), fewer than the minimum of {minimum}: "
+            "nothing was written"
         )
 
 
@@ -83,7 +87,7 @@ def export_held_out(
             "(the old file is kept as a backup)"
         )
     with brain.run("mail-export-test", dry_run=True) as run:
-        dev = read_dev_set(mail, dev_dir)
+        dev = read_known_mail(mail, dev_dir, out_dir)
         boxes = mail.mailboxes()
         batches = [(boxes.inbox.name, inbox_count, False)]
         if spam_count > 0:
@@ -119,11 +123,31 @@ def export_held_out(
     return ExportResult(csv_path, inputs_path, inbox, len(rows) - inbox, backup)
 
 
-def read_dev_set(mail: MailClient, dev_dir: Path) -> DevSet:
-    """Every email in the dev set, labelled or not, by id, Message-ID, and newest UID."""
+def read_known_mail(mail: MailClient, dev_dir: Path, test_dir: Path) -> KnownMail:
+    """Every email in the dev set and in any test set, by id, Message-ID, and newest UID."""
     csv_path, inputs_path = dev_dir / CSV_NAME, dev_dir / INPUTS_NAME
     if not csv_path.exists() or not inputs_path.exists():
         raise ExportError(f"there is no dev set in {dev_dir}: export and label it first")
+    known = read_set(mail, dev_dir, "dev")
+    if not (test_dir / CSV_NAME).exists() and not (test_dir / INPUTS_NAME).exists():
+        return known
+    test = read_set(mail, test_dir, "test")
+    newest = dict(known.newest)
+    for folder, (uidvalidity, uid) in test.newest.items():
+        seen = newest.get(folder)
+        if seen is not None and seen[0] != uidvalidity:
+            raise ExportError(
+                f"the dev and test sets have different UIDVALIDITY values for {folder}"
+            )
+        newest[folder] = (uidvalidity, max(uid, seen[1] if seen else uid))
+    return KnownMail(known.ids | test.ids, known.message_ids | test.message_ids, newest)
+
+
+def read_set(mail: MailClient, set_dir: Path, name: str) -> KnownMail:
+    """Every email in one set, labelled or not, by id, Message-ID, and newest UID."""
+    csv_path, inputs_path = set_dir / CSV_NAME, set_dir / INPUTS_NAME
+    if not csv_path.exists() or not inputs_path.exists():
+        raise ExportError(f"the {name} set in {set_dir} is missing {CSV_NAME} or {INPUTS_NAME}")
     _, rows = read_csv(csv_path.read_bytes(), csv_path)
     records = read_inputs(inputs_path.read_bytes(), inputs_path)
     ids = {row[0] for row in rows} | {str(r.get("id")) for r in records}
@@ -134,17 +158,17 @@ def read_dev_set(mail: MailClient, dev_dir: Path) -> DevSet:
     for item_id in sorted(ids):
         parsed = parse_id(item_id)
         if parsed is None:
-            raise ExportError(f"dev set id {item_id!r} has no folder, UIDVALIDITY and UID")
+            raise ExportError(f"{name} set id {item_id!r} has no folder, UIDVALIDITY and UID")
         folder, uidvalidity, uid = parsed
         seen = newest.get(folder)
         if seen is not None and seen[0] != uidvalidity:
-            raise ExportError(f"the dev set has two UIDVALIDITY values for {folder}")
+            raise ExportError(f"the {name} set has two UIDVALIDITY values for {folder}")
         newest[folder] = (uidvalidity, max(uid, seen[1] if seen else uid))
-    return DevSet(frozenset(ids), frozenset(message_ids), newest)
+    return KnownMail(frozenset(ids), frozenset(message_ids), newest)
 
 
-def _new_uids(mail: MailClient, folder: str, dev: DevSet) -> tuple[int, list[int]]:
-    """The folder's UIDVALIDITY and every UID that arrived after the dev set, newest first."""
+def _new_uids(mail: MailClient, folder: str, dev: KnownMail) -> tuple[int, list[int]]:
+    """The folder's UIDVALIDITY and every UID that arrived after the dev and test sets."""
     if folder not in dev.newest:
         raise ExportError(
             f"the dev set has no email from {folder}, so new mail there cannot be told apart"
@@ -153,8 +177,8 @@ def _new_uids(mail: MailClient, folder: str, dev: DevSet) -> tuple[int, list[int
     uidvalidity = mail.open(folder)
     if uidvalidity != dev_uidvalidity:
         raise ExportError(
-            f"{folder} changed its UIDVALIDITY since the dev set ({dev_uidvalidity} then, "
-            f"{uidvalidity} now), so its UIDs no longer tell what is new"
+            f"{folder} changed its UIDVALIDITY since the dev and test sets "
+            f"({dev_uidvalidity} then, {uidvalidity} now), so its UIDs no longer tell what is new"
         )
     return uidvalidity, mail.recent_uids(None, above=dev_newest)
 
@@ -167,9 +191,9 @@ def _newest_not_in_dev(
     *,
     count: int,
     in_spam: bool,
-    dev: DevSet,
+    dev: KnownMail,
 ) -> list[Row]:
-    """Up to `count` of the newest `uids` whose id and Message-ID are not in the dev set."""
+    """Up to `count` of the newest `uids` whose id and Message-ID are in neither set."""
     if mail.open(folder) != uidvalidity:
         raise ExportError(f"{folder} changed its UIDVALIDITY while reading")
     rows: list[Row] = []

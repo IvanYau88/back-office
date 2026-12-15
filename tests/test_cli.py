@@ -528,7 +528,7 @@ def test_mail_export_set_test_needs_enough_new_mail(
     # The fake mailbox holds only the dev set's two emails, so nothing new has arrived.
     assert hugo(config, "mail", "export", "--set", "test")[0] == 1
     err = capsys.readouterr().err
-    assert "only 0 new emails since the dev set (0 inbox, 0 spam)" in err
+    assert "only 0 new emails since the dev and test sets (0 inbox, 0 spam)" in err
     assert not (tmp_path / "data" / "eval" / "test").exists()
     assert hugo(config, "mail", "export", "--set", "test", "--add")[0] == 1
     assert "for the dev set only" in capsys.readouterr().err

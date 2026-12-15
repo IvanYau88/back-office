@@ -139,6 +139,7 @@ def test_an_existing_test_set_is_kept_unless_forced(tmp_path: Path) -> None:
     first = held_out(tmp_path, imap, brain)
     with pytest.raises(ExportError, match="may hold your labels"):
         held_out(tmp_path, imap, brain)
+    add_mail(imap, "INBOX", "new-inbox-1")
     again = held_out(tmp_path, imap, brain, force=True)
     assert first.backup is None
     assert again.backup is not None
@@ -178,3 +179,40 @@ def test_the_dev_set_never_takes_in_held_out_mail(tmp_path: Path) -> None:
     assert sum(result.added.values()) == 0
     assert result.skipped_known >= 1
     assert "new-inbox-0" not in subjects(tmp_path / "eval" / "emails.csv")
+
+
+def test_a_new_test_set_takes_only_mail_newer_than_both_sets(tmp_path: Path) -> None:
+    imap, brain = with_dev_set(tmp_path)
+    add_mail(imap, "INBOX", "test-inbox-0")
+    add_mail(imap, "INBOX", "test-inbox-1")
+    first = held_out(tmp_path, imap, brain)
+    assert subjects(first.csv_path) == ["test-inbox-1", "test-inbox-0"]
+    # A test email moved to a new UID, and a dev one, are left out like the rest of both sets.
+    add_mail(imap, "INBOX", "moved-test", message_id="<test-inbox-0@a.example>")
+    add_mail(imap, "INBOX", "moved-dev", message_id="<dev-inbox-1@a.example>")
+    add_mail(imap, "INBOX", "new-inbox-0")
+    add_mail(imap, "Bulk", "new-spam-0")
+    again = held_out(tmp_path, imap, brain, force=True)
+    assert subjects(again.csv_path) == ["new-inbox-0", "new-spam-0"]
+
+
+def test_no_new_mail_since_the_test_set_writes_nothing(tmp_path: Path) -> None:
+    imap, brain = with_dev_set(tmp_path)
+    add_mail(imap, "INBOX", "test-inbox-0")
+    first = held_out(tmp_path, imap, brain)
+    before = first.csv_path.read_bytes()
+    with pytest.raises(TooFewNewEmails, match=r"only 0 new emails since the dev and test sets"):
+        held_out(tmp_path, imap, brain, force=True)
+    assert first.csv_path.read_bytes() == before
+
+
+def test_dev_and_test_sets_from_different_uidvalidity_are_refused(tmp_path: Path) -> None:
+    imap, brain = with_dev_set(tmp_path)
+    add_mail(imap, "INBOX", "test-inbox-0")
+    first = held_out(tmp_path, imap, brain)
+    for path in (first.csv_path, first.inputs_path):
+        text = path.read_text(encoding="utf-8")
+        path.write_text(text.replace(f":{imap.uidvalidity}:", ":1818:"), encoding="utf-8")
+    add_mail(imap, "INBOX", "new-inbox-0")
+    with pytest.raises(ExportError, match="different UIDVALIDITY values for INBOX"):
+        held_out(tmp_path, imap, brain, force=True)

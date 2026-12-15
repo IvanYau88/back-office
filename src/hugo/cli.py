@@ -571,8 +571,8 @@ def _mail_export_test(args: argparse.Namespace, config: AppConfig, out: TextIO) 
         mail.close()
         brain.close()
     print(
-        f"exported {result.inbox} inbox and {result.spam} spam emails that arrived after the "
-        "dev set, for the held-out test set",
+        f"exported {result.inbox} inbox and {result.spam} spam emails that arrived after the dev "
+        "and test sets, for the held-out test set",
         file=out,
     )
     print(f"label them in {result.csv_path}", file=out)
