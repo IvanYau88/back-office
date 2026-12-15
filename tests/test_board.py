@@ -5,6 +5,7 @@ import http.client
 import re
 import socket
 import threading
+import time
 import tomllib
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
@@ -97,29 +98,14 @@ class Board:
 
 
 def start(config: AppConfig, db: Path) -> Iterator[None]:
-    """Serve the board in a thread that owns its own connection, as the command does."""
-    ready = threading.Event()
-    holder: dict[str, Any] = {}
-
-    def run() -> None:
-        brain = Brain.open(db)
-        app = BoardApp(
-            brain=brain, config=config, token=Secret(TOKEN), clock=lambda: datetime.now(UTC)
-        )
-        server = serve(app)
-        holder["server"] = server
-        ready.set()
-        try:
-            server.serve_forever(poll_interval=0.05)
-        finally:
-            server.server_close()
-            brain.close()
-
-    thread = threading.Thread(target=run, daemon=True)
+    """Serve the board in a thread, as the command does."""
+    app = BoardApp(db_path=db, config=config, token=Secret(TOKEN), clock=lambda: datetime.now(UTC))
+    server = serve(app)
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
     thread.start()
-    assert ready.wait(5)
     yield
-    holder["server"].shutdown()
+    server.shutdown()
+    server.server_close()
     thread.join(5)
 
 
@@ -192,7 +178,7 @@ def test_the_token_must_be_long_and_present() -> None:
 
 def test_the_board_shows_three_sections_escaped(board: Board) -> None:
     page = board.sign_in()
-    for heading in ("Needs you", "Waiting for approval", "Today"):
+    for heading in ("Needs you", "Waiting for approval", "Recent"):
         assert f">{heading}<" in page
     assert "Alex Moreno" in page
     assert "lease renewal" in page
@@ -324,6 +310,14 @@ def test_mark_seen_acknowledges_the_outbox(board: Board) -> None:
     row = board.query("SELECT status, acked_at FROM outbox WHERE id = ?", board.ids["outbox"])[0]
     assert row["status"] == "shown"
     assert row["acked_at"] is not None
+
+
+def test_an_idle_connection_does_not_hold_the_board_up(board: Board) -> None:
+    with socket.create_connection(("127.0.0.1", board.port)):  # says nothing
+        started = time.monotonic()
+        status, _, _ = board.request("GET", "/login")
+        assert status == 200
+        assert time.monotonic() - started < 2
 
 
 def test_unknown_actions_are_not_found(board: Board) -> None:

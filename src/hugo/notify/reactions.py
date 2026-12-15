@@ -9,7 +9,7 @@
   not say when a reaction was made, so "latest" means first seen latest: if ✅ and ⏰ are both
   new in one poll, ✅ is queued first and ⏰ wins, which keeps the reminder. Taking a reaction
   away changes nothing; adding it again counts as new.
-- A send whose bot reactions failed gets them added again here.
+- A send whose bot reactions failed gets them added again here, up to `MAX_REACTION_TRIES`.
 - Polling runs in the worker, under the lease, like sending.
 """
 
@@ -26,6 +26,7 @@ from hugo.runtime.store import EventKind, LazyRun, LeaseLostError, add_event, la
 
 RECENT_DAYS = 2
 MAX_MESSAGES = 20
+MAX_REACTION_TRIES = 3  # the bot's own reactions, per message, before it stops trying
 
 
 class Bot(Protocol):
@@ -66,7 +67,10 @@ def poll_reactions(brain: Brain, bot: Bot, *, holder: str, now: datetime) -> Pol
     ).fetchall()
     with lazy_run(brain) as lazy:
         for send in reversed(sends):
-            if not send["reactions_added"]:
+            if (
+                not send["reactions_added"]
+                and _reaction_tries(brain, send["id"]) < MAX_REACTION_TRIES
+            ):
                 add_reactions(brain, lazy.get(), bot, send["id"], send["discord_message"])
             for reaction in REACTIONS:  # ack first, so a snooze seen in the same poll wins
                 seen = bot.seen(send["discord_message"], reaction)
@@ -80,6 +84,18 @@ def poll_reactions(brain: Brain, bot: Bot, *, holder: str, now: datetime) -> Pol
                     report.events.append(event_id)
             report.checked += 1
     return report
+
+
+def _reaction_tries(brain: Brain, send_id: int) -> int:
+    """How often adding the bot's own reactions to this message failed. After a few, it
+    stops: the owner can still react, and a missing permission should not fill the log."""
+    return int(
+        brain.conn.execute(
+            "SELECT count(*) FROM raw_log WHERE item_ref = ? AND kind = 'check_failed' "
+            "AND json_extract(data, '$.change') = 'reactions_failed'",
+            (f"send:{send_id}",),
+        ).fetchone()[0]
+    )
 
 
 def _note(

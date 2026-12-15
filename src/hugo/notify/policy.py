@@ -24,7 +24,7 @@ API_HOST = "discord.com"
 ALLOWED_HOSTS = frozenset({API_HOST})
 HTTPS_PORT = 443
 API_ROOT = "/api/v10"
-USER_AGENT = "DiscordBot (local, 6.4)"  # the form Discord asks bots to send
+USER_AGENT = "DiscordBot (https://hugo.invalid, 6.4)"  # Discord's form: (url, version)
 TEST_MESSAGE = "Hugo test: notifications work."
 
 ACK = "\N{WHITE HEAVY CHECK MARK}"

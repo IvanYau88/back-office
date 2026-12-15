@@ -16,14 +16,17 @@ import hmac
 import re
 import secrets
 import sys
+import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from http import HTTPStatus
 from http.cookies import CookieError, SimpleCookie
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
+from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs
 
@@ -91,15 +94,26 @@ class Session:
 
 @dataclass
 class BoardApp:
-    """Everything a request needs. One thread serves every request, so one connection."""
+    """Everything a request needs. Each request runs on its own thread, so one slow or idle
+    client cannot hold the board up, and opens its own connection to `state.db`."""
 
-    brain: Brain
+    db_path: Path
     config: AppConfig
     token: Secret
     clock: Callable[[], datetime]
+    after_run: Callable[[Brain], object] | None = None
     monotonic: Callable[[], float] = time.monotonic
     sessions: dict[str, Session] = field(default_factory=dict)
     failures: list[float] = field(default_factory=list)
+    lock: threading.Lock = field(default_factory=threading.Lock)
+
+    @contextmanager
+    def brain(self) -> Iterator[Brain]:
+        brain = Brain.open(self.db_path, after_run=self.after_run)
+        try:
+            yield brain
+        finally:
+            brain.close()
 
     def allowed_hosts(self) -> set[str]:
         listen, port = self.config.board.listen, self.config.board.port
@@ -124,14 +138,23 @@ class BoardApp:
     def session(self, sid: str | None) -> Session | None:
         if not sid:
             return None
-        now = self.monotonic()
-        for key, value in list(self.sessions.items()):
-            if now - value.created > SESSION_SECONDS:
-                del self.sessions[key]
-        return self.sessions.get(sid)
+        with self.lock:
+            now = self.monotonic()
+            for key, value in list(self.sessions.items()):
+                if now - value.created > SESSION_SECONDS:
+                    del self.sessions[key]
+            return self.sessions.get(sid)
+
+    def sign_out(self, sid: str | None) -> None:
+        with self.lock:
+            self.sessions.pop(sid or "", None)
 
     def sign_in(self, offered: str) -> str | None:
         """A new session id if `offered` is the token, else None."""
+        with self.lock:
+            return self._sign_in(offered)
+
+    def _sign_in(self, offered: str) -> str | None:
         now = self.monotonic()
         self.failures = [t for t in self.failures if now - t < 60]
         if len(self.failures) >= FAILURES_ALLOWED:
@@ -148,7 +171,8 @@ class BoardApp:
 
     def locked(self) -> bool:
         now = self.monotonic()
-        return len([t for t in self.failures if now - t < 60]) >= FAILURES_ALLOWED
+        with self.lock:
+            return len([t for t in self.failures if now - t < 60]) >= FAILURES_ALLOWED
 
 
 def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
@@ -267,7 +291,8 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                 return
             flash, session.flash = session.flash, None
             now = app.clock()
-            data = board(app.brain, zone=app.config.runtime.zone, now=now)
+            with app.brain() as brain:
+                data = board(brain, zone=app.config.runtime.zone, now=now)
             self._html(
                 HTTPStatus.OK,
                 board_page(
@@ -294,7 +319,7 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
             if path == "/login":
                 self._login(form)
             elif path == "/logout":
-                app.sessions.pop(self._sid() or "", None)
+                app.sign_out(self._sid())
                 self._redirect("/login", {"Set-Cookie": _cookie("", max_age=0)})
             else:
                 session = app.session(self._sid())
@@ -348,14 +373,19 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
             self._redirect("/", {"Set-Cookie": _cookie(sid, max_age=SESSION_SECONDS)})
 
         def _seen(self) -> tuple[str, str]:
-            pending = [item.id for item in outbox(app.brain, pending_only=True)]
-            if pending:
-                with app.brain.run(RUNTIME_SKILL, dry_run=True) as run:
-                    mark_shown(app.brain, run, pending, now=app.clock())
+            with app.brain() as brain:
+                pending = [item.id for item in outbox(brain, pending_only=True)]
+                if pending:
+                    with brain.run(RUNTIME_SKILL, dry_run=True) as run:
+                        mark_shown(brain, run, pending, now=app.clock())
             return ("good", "Notifications marked seen. Hugo stops reminding you about them.")
 
         def _decide(self, action_id: int, what: str) -> tuple[str, str]:
-            brain, config = app.brain, app.config
+            with app.brain() as brain:
+                return self._decide_in(brain, action_id, what)
+
+        def _decide_in(self, brain: Brain, action_id: int, what: str) -> tuple[str, str]:
+            config = app.config
             try:
                 if what == "approve":
                     with brain.run(RUNTIME_SKILL, dry_run=not config.triage.allow_moves) as run:
@@ -374,7 +404,11 @@ def _cookie(value: str, *, max_age: int) -> str:
     return f"{COOKIE}={value}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}"
 
 
-def serve(app: BoardApp) -> HTTPServer:
+class BoardServer(ThreadingHTTPServer):
+    daemon_threads = True  # a stuck client never keeps the process from stopping
+
+
+def serve(app: BoardApp) -> BoardServer:
     """The server, bound and ready; the caller runs `serve_forever`."""
     listen = check_board_address(app.config.board.listen, tailscale=app.config.board.tailscale)
-    return HTTPServer((listen, app.config.board.port), make_handler(app))
+    return BoardServer((listen, app.config.board.port), make_handler(app))

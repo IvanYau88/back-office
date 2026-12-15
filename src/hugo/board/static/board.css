@@ -138,6 +138,8 @@ button:focus-visible, input:focus-visible { outline: 3px solid #8cc1ad; outline-
 }
 
 /* Today */
+.lede { margin: -4px 0 12px; color: var(--muted); }
+
 .stats {
   display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 0;
 }

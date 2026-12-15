@@ -85,7 +85,7 @@ If Discord is ever an input, code parses it, accepts only the owner's user id in
   ✅ marks the entries behind a nudge seen and stops reminders; ⏰ brings them back at a set time the next day; with no reaction, Hugo reminds at most once a day for a week.
   Each reaction is an event the worker applies; a reaction can never approve, move, or change mail.
 - The bot posts in one channel of a private server that the owner names in `.env`, not in a direct message as 6c first said: the bot reads only reaction lists on its own messages, never text, and a direct message would need one more endpoint.
-- The private board is a local web page on 127.0.0.1 with Needs you, Waiting for approval (Approve and Reject through 6c's code), and Today.
+- The private board is a local web page on 127.0.0.1 with Needs you, Waiting for approval (Approve and Reject through 6c's code), and Recent.
   It needs a token from `.env`, uses CSRF tokens, loads nothing from outside, and reaches a phone only through Tailscale, when the owner turns it on.
 
 ## Job tracking

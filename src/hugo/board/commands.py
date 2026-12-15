@@ -9,7 +9,6 @@ from typing import Any, NoReturn, TextIO
 
 from hugo.board.server import BoardApp, check_token, new_token, serve
 from hugo.brain.mirror import mirror_after_runs
-from hugo.brain.store import Brain
 from hugo.config import AppConfig
 from hugo.runtime.clock import system_clock
 from hugo.secret import Secret
@@ -36,22 +35,24 @@ def _terminate(signum: int, frame: object) -> NoReturn:
 def _serve(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
     signal.signal(signal.SIGTERM, _terminate)
     token = check_token(board_token(config))
-    brain = Brain.open(
-        config.paths.state_db, after_run=mirror_after_runs(config.paths.memory_mirror)
+    app = BoardApp(
+        db_path=config.paths.state_db,
+        config=config,
+        token=token,
+        clock=system_clock,
+        after_run=mirror_after_runs(config.paths.memory_mirror),
     )
+    with app.brain():
+        pass  # opens state.db once now: a schema update or a refusal shows before serving
+    server = serve(app)
+    where = f"http://{config.board.listen}:{config.board.port}/"
+    print(f"board on {where} (sign in with HUGO_BOARD_TOKEN)", file=out, flush=True)
     try:
-        app = BoardApp(brain=brain, config=config, token=token, clock=system_clock)
-        server = serve(app)
-        where = f"http://{config.board.listen}:{config.board.port}/"
-        print(f"board on {where} (sign in with HUGO_BOARD_TOKEN)", file=out, flush=True)
-        try:
-            server.serve_forever()
-        except KeyboardInterrupt:
-            pass
-        finally:
-            server.server_close()
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
     finally:
-        brain.close()
+        server.server_close()
     return 0
 
 

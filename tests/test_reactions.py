@@ -438,3 +438,22 @@ def test_migration_10_keeps_every_row_and_lets_an_entry_be_sent_again(tmp_path: 
     )
     with pytest.raises(sqlite3.IntegrityError):
         conn.execute("INSERT INTO discord_reactions VALUES (4, 'thumbs_up', 1, 1, 'a', 'a')")
+
+
+def test_the_bots_own_reactions_are_retried_a_few_times_only(setup: Setup) -> None:
+    setup.add(email())
+    real_answer = setup.discord.answer
+
+    def no_reactions(method: str, path: str, body: bytes | None) -> tuple[int, bytes]:
+        return (403, b"") if method == "PUT" else real_answer(method, path, body)
+
+    setup.discord.answer = no_reactions  # type: ignore[method-assign]
+    sent_message(setup)
+    for _ in range(6):
+        setup.poll()
+    failed = setup.brain.conn.execute(
+        "SELECT count(*) FROM raw_log WHERE data LIKE '%reactions_failed%'"
+    ).fetchone()[0]
+    assert failed == 3
+    puts = [r for r in setup.discord.requests if r["method"] == "PUT"]
+    assert len(puts) == 3  # each try stops at the first refused reaction

@@ -273,13 +273,14 @@ def _recent(data: Board, zone: ZoneInfo, now: datetime) -> str:
         else _empty("Nothing Hugo was unsure about today.")
     )
     inner = (
+        '<p class="lede">So far today.</p>'
         f"{stats}{labels}"
         "<h3>Runs</h3>"
         f"{runs}"
         f'<h3>Unsure about<span class="count small">{len(data.unsure)}</span></h3>'
         f"{unsure}"
     )
-    return _section("recent", "Today", None, inner)
+    return _section("recent", "Recent", None, inner)
 
 
 def _run_line(item: RunLine, zone: ZoneInfo, now: datetime) -> str:

@@ -380,8 +380,8 @@ No sender, subject, amount, or content is ever in it, and `allowed_mentions` is 
 #### Create the Discord bot
 
 1. At discord.com/developers/applications, make a **New Application** named Hugo.
-2. In **Bot**: turn **Public Bot** off, leave all three **Privileged Gateway Intents** off, and **Reset Token** to copy the token.
-3. In **Installation**, set **Install Link** to **None** (a private bot needs this).
+2. In **Installation**, set **Install Link** to **None** first: Discord refuses to make a bot private while it has an install link.
+3. In **Bot**: turn **Public Bot** off, leave all three **Privileged Gateway Intents** off, and **Reset Token** to copy the token.
 4. In **OAuth2**, **URL Generator**: tick the **bot** scope and only **View Channels**, **Send Messages**, **Add Reactions**, and **Read Message History** (permissions 68672), then open the link and add the bot to your private server.
 5. In the Discord app, turn on **Settings, Advanced, Developer Mode**, then **Copy User ID** on yourself and **Copy Channel ID** on the channel Hugo should post in.
 6. Put the three values in `.env` and restart the worker (`systemctl --user restart hugo-worker`).
@@ -413,7 +413,7 @@ To run both as services, and keep WSL awake for them, follow `deploy/README.md`.
 - **Needs you:** emails Hugo could not decide, with sender and subject, and jobs that kept failing.
 - **Waiting for approval:** the moves from Stage 6c, each saying exactly what it does, with Approve and Reject.
   Both go through the same code and checks as `hugo actions`, so Approve is refused while `allow_moves = false`.
-- **Today:** what Hugo did today (emails sorted by label, moves made, nudges sent, runs), and the emails it was unsure about.
+- **Recent:** what Hugo did today (emails sorted by label, moves made, nudges sent, runs), and the emails it was unsure about.
 
 Sign in with `HUGO_BOARD_TOKEN` from `.env`; `uv run hugo board token --new` writes a random one (add `--show` to print it once).
 Every form carries a per-session CSRF token, the server refuses another site's requests and any unknown `Host` name, and the page loads no script and nothing from outside this PC.
