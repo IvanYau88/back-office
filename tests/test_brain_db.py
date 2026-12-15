@@ -3,11 +3,12 @@
 import json
 import sqlite3
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from hugo import legacy
-from hugo.brain.db import _MIGRATIONS, SCHEMA_VERSION, BrainError, connect
+from hugo.brain.db import _MIGRATIONS, SCHEMA_VERSION, BrainError, connect, migrate
 
 OLD_WROTE_TO = next(old for old, new in legacy.KEYS.items() if new == "owner_wrote_to")
 
@@ -323,3 +324,29 @@ def test_the_owner_profile_holds_one_row_at_most(tmp_path: Path) -> None:
         conn.execute("INSERT INTO owner (id, updated_at, run_id) VALUES (2, 't', 'r1')")
     with pytest.raises(sqlite3.IntegrityError):
         conn.execute("UPDATE owner SET display_name = ''")
+
+
+def test_two_processes_opening_an_old_file_at_once_migrate_it_once(tmp_path: Path) -> None:
+    path = tmp_path / "state.db"
+    first = connect(path)
+    first.execute(f"PRAGMA user_version = {SCHEMA_VERSION - 1}")
+    first.execute("DROP TABLE notify_items")
+    first.execute("DROP TABLE notify_sends")
+
+    class LateProcess:
+        """Read the old version, then waited for the lock while the first process migrated."""
+
+        def __init__(self) -> None:
+            self.conn = sqlite3.connect(path, isolation_level=None)
+            self.stale = True
+
+        def execute(self, sql: str, *args: object) -> Any:
+            if sql == "PRAGMA user_version" and self.stale:
+                self.stale = False
+                migrate(first)
+                return self.conn.execute("SELECT ?", (SCHEMA_VERSION - 1,))
+            return self.conn.execute(sql, *args)
+
+    late = LateProcess()
+    assert migrate(late) == SCHEMA_VERSION  # type: ignore[arg-type]
+    assert late.conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION

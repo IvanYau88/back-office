@@ -528,6 +528,10 @@ def migrate(conn: sqlite3.Connection, *, target: int = SCHEMA_VERSION) -> int:
     try:
         for number in range(version + 1, target + 1):
             conn.execute("BEGIN IMMEDIATE")
+            # Another process may have applied it while this one waited for the lock.
+            if int(conn.execute("PRAGMA user_version").fetchone()[0]) >= number:
+                conn.execute("ROLLBACK")
+                continue
             try:
                 for statement in _split(_MIGRATIONS[number - 1]):
                     conn.execute(statement)
