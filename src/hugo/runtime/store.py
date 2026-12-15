@@ -281,9 +281,14 @@ def release_failed(
         return EventStatus.PENDING
 
 
+RETRY_MINUTES = (5, 15, 60)
+
+
 def retry_delay(attempts: int) -> timedelta:
-    """How long a failed event waits: one minute, then two, then four, up to an hour."""
-    return timedelta(minutes=min(60, 2 ** max(0, attempts - 1)))
+    """How long a failed event waits: 5 minutes, then 15, then an hour. A model server that
+    is still starting after a cold boot gets about 20 minutes before the event needs the owner.
+    """
+    return timedelta(minutes=RETRY_MINUTES[min(max(attempts, 1), len(RETRY_MINUTES)) - 1])
 
 
 def _event(row: sqlite3.Row) -> Event:

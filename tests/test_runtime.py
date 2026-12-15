@@ -374,7 +374,9 @@ def test_a_failing_event_is_retried_up_to_the_cap_then_needs_the_owner(
         assert report is not None
         assert report.status == "failed"
         assert worker.run_once() is None  # it waits before the retry
-        clock.advance(minutes=5)
+        clock.advance(minutes=4)
+        assert worker.run_once() is None
+        clock.advance(minutes=16)
     event = store.event(brain, event_id or 0)
     assert event.status is EventStatus.NEEDS_OWNER
     assert event.attempts == 3
