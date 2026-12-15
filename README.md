@@ -269,6 +269,11 @@ uv run hugo lesson prune [--retire]      # promoted rules that never fired, olde
   It never turns mail that you or the model called important or personal into anything else.
   A rule that would keep mail out of spam or out of `Hugo/Review` applies only when Yahoo's own `Authentication-Results` header shows SPF or DKIM passing for the sender's domain.
   The eval sets keep no such header, so in an eval those rules do not apply.
+- Two rescues of the same exact address from the spam folder, by moving the mail to the inbox or by `hugo correct` with a label other than spam, make a candidate "never spam" rule.
+  Once promoted, that sender's mail in the spam folder goes to `Hugo/Rescued` with the model's label, and if the model still says spam it goes to you as "needs owner" instead of staying in spam.
+  It applies only when Yahoo's `Authentication-Results` passes for that sender's domain, and it never sends anything to spam.
+  A spam correction for the same sender cancels it.
+  Its replay lists the spam-folder emails in the ledger it would rescue or hand to you; the dev set keeps no authentication result, so it changes no dev email.
 - Replays use the dev set only, never the test set, and an eval never counts a rule as fired.
 
 ### Label emails for the eval

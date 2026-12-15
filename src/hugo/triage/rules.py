@@ -12,7 +12,14 @@ so it stays where it was found). It never reaches a prompt. Three rules make it 
   forge the sender's address to get past the spam folder.
 - A rule never applies to an email whose answer is unknown: one the model could not decide.
 
-`hugo triage` counts a rule as fired only when it changed or settled the label.
+A never-spam rule (`sender_never_spam`) is an allowlist for one exact address. It acts only on
+that sender's mail in the spam folder, after the model answers: a label the model gives is kept
+and the email goes to Hugo/Rescued, and if the model says spam anyway the email goes to the
+owner (`needs_owner`) instead of staying in spam. It needs the same authentication, and it
+never sends anything to spam.
+
+`hugo triage` counts a rule as fired only when it changed or settled the label, or, for a
+never-spam rule, rescued the email or sent it to the owner.
 """
 
 from collections.abc import Sequence
@@ -24,6 +31,7 @@ from hugo.triage.signals import LABELS, RESCUE_LABELS, UNSURE, Settled
 
 SENDER_LABEL = "sender_label"
 SENDER_NOT_LABEL = "sender_not_label"
+SENDER_NEVER_SPAM = "sender_never_spam"
 PROTECTED = frozenset({"important", "personal"})
 
 
@@ -58,6 +66,74 @@ def sender_rule(sender: str, lessons: Sequence[Lesson]) -> Lesson | None:
     """The oldest rule for this exact sender, or None."""
     matching = sorted((lesson for lesson in lessons if rule_for(sender, lesson)), key=_id)
     return matching[0] if matching else None
+
+
+@dataclass(frozen=True)
+class NeverSpamOutcome:
+    """What a never-spam rule did: `rescue` keeps the model's label and plans Hugo/Rescued,
+    `needs_owner` hands a model-says-spam email to the owner, and neither means it did not
+    apply, for `reason`."""
+
+    lesson: Lesson
+    rescue: bool
+    needs_owner: bool
+    reason: str
+
+    @property
+    def fired(self) -> bool:
+        return self.rescue or self.needs_owner
+
+
+def never_spam_for(sender: str, lesson: Lesson) -> bool:
+    """Whether `lesson` is a never-spam rule for exactly this sender address."""
+    return (
+        lesson.kind is LessonKind.RULE
+        and bool(sender)
+        and "@" in sender
+        and lesson.scope == f"sender:{sender}"
+        and (lesson.rule or {}).get("type") == SENDER_NEVER_SPAM
+    )
+
+
+def never_spam_rule(sender: str, lessons: Sequence[Lesson]) -> Lesson | None:
+    """The oldest never-spam rule for this exact sender, or None."""
+    matching = sorted((lesson for lesson in lessons if never_spam_for(sender, lesson)), key=_id)
+    return matching[0] if matching else None
+
+
+def apply_never_spam(
+    rule: Lesson,
+    *,
+    current: str | None,
+    in_spam: bool,
+    authenticated: bool | None,
+    owner_label: str | None = None,
+) -> NeverSpamOutcome:
+    """Apply a never-spam rule to an email the model labelled `current` (None: undecided)."""
+
+    def no(reason: str) -> NeverSpamOutcome:
+        return NeverSpamOutcome(rule, rescue=False, needs_owner=False, reason=reason)
+
+    checks = (
+        (not in_spam, "the email is not in the spam folder"),
+        (current is None, "the model did not decide it"),
+        (owner_label == "spam", "the owner called this email spam"),
+        (current in RESCUE_LABELS, "the label already rescues it"),
+        (authenticated is not True, "the sender is not authenticated"),
+    )
+    refusal = next((why for refused, why in checks if refused), None)
+    if refusal is not None:
+        return no(refusal)
+    if current == "spam":
+        return NeverSpamOutcome(
+            rule,
+            rescue=False,
+            needs_owner=True,
+            reason=f"never-spam lesson {rule.id}, but the model said spam: the owner decides",
+        )
+    return NeverSpamOutcome(
+        rule, rescue=True, needs_owner=False, reason=f"never-spam lesson {rule.id}: rescued"
+    )
 
 
 def before_model(rule: Lesson) -> bool:

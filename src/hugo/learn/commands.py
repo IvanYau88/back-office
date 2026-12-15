@@ -281,9 +281,13 @@ def _print_changes(changes: list[ReplayChange], out: TextIO) -> None:
     print(f"{len(changes)} email(s) would change:", file=out)
     for change in changes:
         owner = change.owner or "no correction"
+        what = (
+            f"{change.old or 'undecided'} -> {change.new}"
+            if change.action is None
+            else f"{change.old} in spam: {change.action}"
+        )
         print(
-            f"  {change.where:6} {change.ref:40} {change.old or 'undecided'} -> {change.new}"
-            f"   owner: {owner}  [{change.verdict}]",
+            f"  {change.where:6} {change.ref:40} {what}   owner: {owner}  [{change.verdict}]",
             file=out,
         )
     fixes = sum(1 for c in changes if c.verdict == "fix")

@@ -50,7 +50,15 @@ from hugo.mail.message import MailMessage, parse_message
 from hugo.model.client import Decision, DecisionStatus, ModelClient
 from hugo.secret import Secret
 from hugo.skills.loader import Skill
-from hugo.triage.rules import RuleOutcome, apply_rule, before_model, sender_rule
+from hugo.triage.rules import (
+    NeverSpamOutcome,
+    RuleOutcome,
+    apply_never_spam,
+    apply_rule,
+    before_model,
+    never_spam_rule,
+    sender_rule,
+)
 from hugo.triage.signals import (
     RESCUE_LABELS,
     UNSURE,
@@ -292,6 +300,8 @@ def decide_email(
     """
     memory = recall(brain, skill, sender=sender or None)
     rule = sender_rule(sender, [*memory.rules, *extra_rules])
+    allow = never_spam_rule(sender, [*memory.rules, *extra_rules])
+    rescued = False
     rule_note = None
     settled = None
     if rule is not None and before_model(rule):
@@ -332,31 +342,30 @@ def decide_email(
         )
         seconds = model_decision.wall_ms / 1000
         if model_decision.status is DecisionStatus.OK and model_decision.output is not None:
-            label = str(model_decision.output["label"])
-            status, decided_by = "labelled", "model"
-            reason = f"model, {model_decision.failed_checks} failed check(s) before passing"
-            overruled = overrule(label, signals, sender)
-            if overruled is not None:
-                brain.log(
-                    run,
-                    LogKind.DECISION,
-                    Actor.CODE,
-                    item_ref=item_ref,
-                    data={"label": overruled.label, "model_label": label, "settled_by": "code"},
-                )
-                label, decided_by, reason = overruled.label, "code", overruled.reason
-            if rule is not None:
-                outcome = apply_rule(
-                    rule,
-                    current=label,
-                    in_spam=signals.in_spam_folder,
-                    authenticated=authenticated,
-                    owner_label=owner_label,
-                )
-                rule_note = _log_rule(brain, run, item_ref, outcome, model_label=label)
-                if outcome.settled is not None:
-                    label, decided_by, reason = outcome.settled.label, "code", outcome.reason
-                    fired = outcome.settled.lessons
+            draft = _Draft(
+                label=str(model_decision.output["label"]),
+                reason=f"model, {model_decision.failed_checks} failed check(s) before passing",
+                fired=fired,
+                note=rule_note,
+            )
+            _after_model(
+                brain,
+                run,
+                item_ref,
+                draft,
+                rules=(rule, allow),
+                signals=signals,
+                sender=sender,
+                authenticated=authenticated,
+                owner_label=owner_label,
+            )
+            label, status, decided_by, reason = (
+                draft.label,
+                draft.status,
+                draft.decided_by,
+                draft.reason,
+            )
+            fired, rescued, rule_note = draft.fired, draft.rescued, draft.note
         elif model_decision.status is DecisionStatus.NEEDS_OWNER:
             label, status, decided_by = None, "needs_owner", "none"
             reason = "the answer failed its checks after every retry"
@@ -364,6 +373,8 @@ def decide_email(
             label, status, decided_by = None, "model_error", "none"
             reason = model_decision.reason
     planned = destination(label, in_spam=signals.in_spam_folder) if status == "labelled" else None
+    if rescued:
+        planned = RESCUED
     brain.log(
         run,
         LogKind.ACTION,
@@ -385,6 +396,76 @@ def decide_email(
     )
 
 
+@dataclass
+class _Draft:
+    """A model answer on its way through code's checks and the sender's rules."""
+
+    label: str | None
+    reason: str
+    fired: tuple[int, ...] = ()
+    note: str | None = None
+    status: str = "labelled"
+    decided_by: str = "model"
+    rescued: bool = False
+
+
+def _after_model(
+    brain: Brain,
+    run: Run,
+    item_ref: str,
+    draft: _Draft,
+    *,
+    rules: tuple[Lesson | None, Lesson | None],
+    signals: Signals,
+    sender: str,
+    authenticated: bool | None,
+    owner_label: str | None,
+) -> None:
+    """Code's say after the model: overrule junk, then the sender's label rule, then its
+    never-spam rule. Each step sees the label the one before it left, except that a never-spam
+    rule that applies to the model's own answer stops the spam-folder overrule: the owner has
+    rescued this sender, so it is no stranger."""
+    rule, allow = rules
+    label = str(draft.label)
+    allowed = allow is not None and _never_spam(allow, label, signals, authenticated, owner_label)
+    overruled = None if allowed else overrule(label, signals, sender)
+    if overruled is not None:
+        brain.log(
+            run,
+            LogKind.DECISION,
+            Actor.CODE,
+            item_ref=item_ref,
+            data={"label": overruled.label, "model_label": label, "settled_by": "code"},
+        )
+        draft.label, draft.decided_by, draft.reason = overruled.label, "code", overruled.reason
+    if rule is not None:
+        outcome = apply_rule(
+            rule,
+            current=draft.label,
+            in_spam=signals.in_spam_folder,
+            authenticated=authenticated,
+            owner_label=owner_label,
+        )
+        draft.note = _log_rule(brain, run, item_ref, outcome, model_label=str(draft.label))
+        if outcome.settled is not None:
+            draft.label, draft.decided_by, draft.reason = (
+                outcome.settled.label,
+                "code",
+                outcome.reason,
+            )
+            draft.fired = outcome.settled.lessons
+    if allow is not None:
+        kept = _never_spam(allow, draft.label, signals, authenticated, owner_label)
+        if not kept.fired:
+            draft.note = draft.note or kept.reason
+            return
+        _log_never_spam(brain, run, item_ref, kept, label=draft.label)
+        draft.fired = (*draft.fired, allow.id)
+        draft.reason, draft.rescued = kept.reason, kept.rescue
+        if kept.needs_owner:
+            draft.label, draft.status, draft.decided_by = None, "needs_owner", "code"
+
+
 def _log_rule(
     brain: Brain, run: Run, item_ref: str, outcome: RuleOutcome, *, model_label: str
 ) -> str | None:
@@ -403,6 +484,44 @@ def _log_rule(
         },
     )
     return None
+
+
+def _never_spam(
+    allow: Lesson,
+    label: str | None,
+    signals: Signals,
+    authenticated: bool | None,
+    owner_label: str | None,
+) -> NeverSpamOutcome:
+    return apply_never_spam(
+        allow,
+        current=label,
+        in_spam=signals.in_spam_folder,
+        authenticated=authenticated,
+        owner_label=owner_label,
+    )
+
+
+def _log_never_spam(
+    brain: Brain, run: Run, item_ref: str, kept: NeverSpamOutcome, *, label: str | None
+) -> None:
+    """Log a never-spam rule that rescued an email, or handed it to the owner."""
+    if kept.needs_owner:
+        brain.log(
+            run,
+            LogKind.NEEDS_OWNER,
+            Actor.CODE,
+            item_ref=item_ref,
+            data={"model_label": label, "settled_by": kept.reason},
+        )
+        return
+    brain.log(
+        run,
+        LogKind.DECISION,
+        Actor.CODE,
+        item_ref=item_ref,
+        data={"label": label, "planned_folder": RESCUED, "settled_by": kept.reason},
+    )
 
 
 def overrule(label: str, signals: Signals, sender: str) -> Settled | None:

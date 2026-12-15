@@ -469,3 +469,191 @@ def test_a_promoted_rule_fires_in_triage_and_is_no_longer_prunable(tmp_path: Pat
     text = render(world.brain)
     assert "## Corrections by" in text
     assert "code rule: this sender is promo" in text
+
+
+# --- the never-spam allowlist ------------------------------------------------------------------
+
+SHOP = "deals@shop.example"
+SHOP_AUTH = {
+    "Authentication-Results": "mta.yahoo.com; spf=pass smtp.mailfrom=bounce.shop.example; "
+    "dkim=pass header.d=shop.example"
+}
+
+
+def shop_mail(n: int, *, authenticated: bool = True) -> bytes:
+    return raw_email(
+        sender=f"Shop <{SHOP}>",
+        subject=f"Shop update {n}",
+        message_id=f"<shop{n}@shop.example>",
+        headers=SHOP_AUTH if authenticated else None,
+    )
+
+
+def world_with_shop_in_spam(tmp_path: Path, shop_answers: list[str], **kwargs: bool) -> World:
+    """The usual world plus two shop emails in the spam folder, read newest first."""
+    answers = ["cold_outreach", "personal", "receipts_bills", *shop_answers, "spam", "personal"]
+    world = make_world(tmp_path, answers)
+    for n in (1, 2):
+        world.imap.add("Bulk", shop_mail(n, **kwargs), sender=SHOP)
+    return world
+
+
+def never_spam_lessons(world: World) -> list[Lesson]:
+    return [
+        lesson
+        for lesson in world.brain.lessons()
+        if (lesson.rule or {}).get("type") == "sender_never_spam"
+    ]
+
+
+def test_one_rescue_makes_no_allowlist_lesson_and_two_do(tmp_path: Path) -> None:
+    world = world_with_shop_in_spam(tmp_path, ["spam", "spam"])
+    world.run()
+    shop = [m for m in world.imap.folders["Bulk"] if b"shop.example" in m.raw]
+    world.imap.owner_moves("Bulk", shop[0].uid, "INBOX")
+    with world.brain.run("corrections", dry_run=True) as run:
+        first = scan_corrections(world.brain, run, world.mail)
+    assert [c.not_label for c in first.recorded] == ["spam"]
+    assert never_spam_lessons(world) == []
+    world.imap.owner_moves("Bulk", shop[1].uid, "INBOX")
+    with world.brain.run("corrections", dry_run=True) as run:
+        second = scan_corrections(world.brain, run, world.mail)
+    (lesson,) = never_spam_lessons(world)
+    assert second.lessons == [lesson.id]
+    assert (lesson.status, lesson.scope) == (LessonStatus.CANDIDATE, f"sender:{SHOP}")
+    assert len(provenance(world.brain, lesson.id).corrections) == 2
+    # Nothing in the shop's world says spam, so a spam correction would cancel it.
+    assert contradictions(world.brain) == []
+
+
+def test_owner_labels_on_spam_folder_mail_count_as_rescues(tmp_path: Path) -> None:
+    world = world_with_shop_in_spam(tmp_path, ["spam", "spam"])
+    run_id = world.run().run_id
+    with world.brain.run("corrections", dry_run=True) as run:
+        for n in (1, 2):
+            correct(
+                world.brain,
+                run,
+                item(world, run_id, f"Shop update {n}"),
+                triage_run_id=run_id,
+                label="promo",
+            )
+            update_candidates(world.brain, run, SHOP)
+    (lesson,) = never_spam_lessons(world)
+    assert lesson.status is LessonStatus.CANDIDATE
+
+
+def test_a_rescue_and_a_spam_correction_cancel_the_allowlist(tmp_path: Path) -> None:
+    world = world_with_shop_in_spam(tmp_path, ["spam", "spam"])
+    world.imap.add("INBOX", shop_mail(3), sender=SHOP)
+    world.ollama.answers.insert(0, json.dumps({"label": "promo"}))
+    run_id = world.run().run_id
+    with world.brain.run("corrections", dry_run=True) as run:
+        for n, label in ((1, "promo"), (2, "newsletter")):
+            correct(
+                world.brain,
+                run,
+                item(world, run_id, f"Shop update {n}"),
+                triage_run_id=run_id,
+                label=label,
+            )
+        update_candidates(world.brain, run, SHOP)
+    (lesson,) = never_spam_lessons(world)
+    assert lesson.status is LessonStatus.CANDIDATE
+    # The owner then says the shop's inbox email is spam: the allowlist cancels.
+    with world.brain.run("corrections", dry_run=True) as run:
+        correct(
+            world.brain,
+            run,
+            item(world, run_id, "Shop update 3"),
+            triage_run_id=run_id,
+            label="spam",
+        )
+        update_candidates(world.brain, run, SHOP)
+    (lesson,) = never_spam_lessons(world)
+    assert lesson.status is LessonStatus.RETIRED
+    assert any(c.kind == "never_spam" for c in contradictions(world.brain))
+
+
+def promoted_allowlist(world: World) -> Lesson:
+    with world.brain.run("cli", dry_run=False) as run:
+        lesson = world.brain.add_candidate_lesson(
+            run,
+            f"Mail from {SHOP} is never spam.",
+            scope=f"sender:{SHOP}",
+            produced_by="test",
+            run_ids=[run.id],
+            rule={"type": "sender_never_spam"},
+        )
+        world.brain.promote_lesson(run, lesson, approved_by=Actor.OWNER)
+    (promoted,) = world.brain.lessons(statuses=[LessonStatus.PROMOTED])
+    return promoted
+
+
+def shop_decisions(report: object) -> dict[str, tuple[str | None, str, str | None]]:
+    return {
+        e.subject: (e.label, e.status, e.planned_folder)
+        for e in report.emails  # type: ignore[attr-defined]
+        if e.sender == SHOP
+    }
+
+
+def test_an_allowlisted_sender_is_rescued_and_model_says_spam_goes_to_the_owner(
+    tmp_path: Path,
+) -> None:
+    # Newest first: shop 2 the model calls spam, shop 1 promo.
+    world = world_with_shop_in_spam(tmp_path, ["spam", "promo"])
+    promoted_allowlist(world)
+    report = world.run()
+    assert shop_decisions(report) == {
+        "Shop update 1": ("promo", "labelled", "Hugo/Rescued"),
+        "Shop update 2": (None, "needs_owner", None),
+    }
+    (fired,) = world.brain.lessons(statuses=[LessonStatus.PROMOTED])
+    assert fired.fired_count == 2
+    # Nothing was moved: the run was a dry run, and nothing ever goes to spam.
+    assert world.imap.changes() == []
+    assert "code rule: this sender is never spam" in render(world.brain)
+
+
+def test_an_unauthenticated_sender_is_not_rescued_by_the_allowlist(tmp_path: Path) -> None:
+    world = world_with_shop_in_spam(tmp_path, ["spam", "promo"], authenticated=False)
+    promoted_allowlist(world)
+    report = world.run()
+    # Both stay in the spam folder, labelled as without the rule: nothing is rescued, and the
+    # model's spam is not handed to the owner either.
+    assert shop_decisions(report) == {
+        "Shop update 1": ("promo", "labelled", None),
+        "Shop update 2": ("spam", "labelled", None),
+    }
+    (unfired,) = world.brain.lessons(statuses=[LessonStatus.PROMOTED])
+    assert unfired.fired_count == 0
+
+
+def test_the_allowlist_never_sends_mail_to_spam_or_touches_the_inbox(tmp_path: Path) -> None:
+    world = world_with_shop_in_spam(tmp_path, ["spam", "spam"])
+    world.imap.add("INBOX", shop_mail(3), sender=SHOP)
+    world.ollama.answers.insert(0, json.dumps({"label": "promo"}))
+    promoted_allowlist(world)
+    decided = shop_decisions(world.run())
+    assert decided["Shop update 3"] == ("promo", "labelled", "Hugo/Promo")
+    assert all(
+        status == "needs_owner" for _, status, _ in (decided[f"Shop update {n}"] for n in (1, 2))
+    )
+
+
+def test_replay_lists_the_spam_folder_mail_the_allowlist_would_rescue(tmp_path: Path) -> None:
+    world = world_with_shop_in_spam(tmp_path, ["spam", "promo"])
+    world.run()
+    lesson = promoted_allowlist(world)
+    # Without the rule, a stranger's promo in the spam folder was overruled to spam: the
+    # replay still sees the model's own answer, as triage would.
+    changes = {c.ref: c for c in ledger_changes(world.brain, lesson)}
+    assert sorted((c.old, c.new, c.action) for c in changes.values()) == [
+        ("spam", "needs_owner", "hand to the owner (model said spam)"),
+        ("spam", "promo", "rescue to Hugo/Rescued"),
+    ]
+    eval_dir = tmp_path / "eval"
+    write_eval_set(eval_dir, ROWS)
+    eval_set = load_eval_set(eval_dir, "dev")
+    assert dev_changes(lesson, eval_set, {"emails": []}) == []

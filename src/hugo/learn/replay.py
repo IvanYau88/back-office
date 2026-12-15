@@ -8,6 +8,10 @@ against the dev baseline. The test set is never used: lessons are tuned on dev o
 A changed email is a fix when the owner's answer agrees with the new label, wrong when it does
 not, and uncorrected when the owner never said anything about it. A good lesson fixes the
 emails it came from and changes nothing the owner did not correct.
+
+A never-spam rule changes where an email goes, not its label: replay lists each spam-folder
+email in the ledger it would rescue to Hugo/Rescued, or hand to the owner because the model
+said spam. The dev set keeps no authentication result, so it changes no dev email.
 """
 
 from collections.abc import Mapping, Sequence
@@ -19,7 +23,15 @@ from hugo.brain.store import Actor, Brain, Lesson, LessonKind, LessonStatus, Log
 from hugo.evals.dataset import EvalSet
 from hugo.evals.gate import GateResult
 from hugo.learn.corrections import corrections, owner_label_for
-from hugo.triage.rules import RuleOutcome, apply_rule, before_model, rule_for
+from hugo.triage.pipeline import RESCUED
+from hugo.triage.rules import (
+    RuleOutcome,
+    apply_never_spam,
+    apply_rule,
+    before_model,
+    never_spam_for,
+    rule_for,
+)
 
 DEV = "dev"
 
@@ -32,6 +44,7 @@ class ReplayChange:
     old: str | None
     new: str
     owner: str | None  # the owner's label for it, or "not X", or None
+    action: str | None = None  # a never-spam rule's move, for example "rescue to Hugo/Rescued"
 
     @property
     def verdict(self) -> str:
@@ -49,7 +62,7 @@ def check_replayable(lesson: Lesson) -> str:
     if lesson.status is LessonStatus.RETIRED:
         raise ValueError(f"lesson {lesson.id} is retired")
     sender = lesson.scope.split(":", 1)[1]
-    if not rule_for(sender, lesson):
+    if not (rule_for(sender, lesson) or never_spam_for(sender, lesson)):
         raise ValueError(f"lesson {lesson.id} is not a rule code can apply")
     return sender
 
@@ -58,6 +71,8 @@ def ledger_changes(brain: Brain, lesson: Lesson) -> list[ReplayChange]:
     """Every email in the message ledger whose label the rule would change."""
     sender = check_replayable(lesson)
     said = _owner_answers(brain, sender)
+    if never_spam_for(sender, lesson):
+        return _never_spam_changes(brain, lesson, sender, said)
     changes = []
     for row in brain.conn.execute(
         "SELECT * FROM messages WHERE sender = ? AND status = 'labelled' ORDER BY id", (sender,)
@@ -94,6 +109,8 @@ def dev_changes(
     sender = check_replayable(lesson)
     if eval_set.name != DEV:
         raise ValueError("a lesson is replayed on the dev set only, never the test set")
+    if never_spam_for(sender, lesson):
+        return []
     labels = {r["id"]: r.get("label") for r in baseline["emails"]}
     changes = []
     for email in eval_set.emails:
@@ -156,6 +173,56 @@ def record_replay(
             },
         )
     return replay_id
+
+
+def _never_spam_changes(
+    brain: Brain, lesson: Lesson, sender: str, said: Mapping[str, str]
+) -> list[ReplayChange]:
+    """Every spam-folder email in the ledger the never-spam rule would rescue or hand over."""
+    changes = []
+    for row in brain.conn.execute(
+        "SELECT * FROM messages WHERE sender = ? AND status = 'labelled' AND in_spam = 1 "
+        "ORDER BY id",
+        (sender,),
+    ):
+        record = message_record(row)
+        ref = f"yahoo:{record.folder}:{record.uidvalidity}:{record.uid}"
+        # As in triage, the rule sees the model's own answer, before the stranger overrule.
+        model_label = _model_label(brain, record.run_id, ref) or record.label
+        outcome = apply_never_spam(
+            lesson,
+            current=model_label,
+            in_spam=True,
+            authenticated=record.authenticated,
+            owner_label=owner_label_for(brain, record.message_id),
+        )
+        if not outcome.fired or model_label is None:
+            continue
+        rescue = outcome.rescue
+        changes.append(
+            ReplayChange(
+                where="ledger",
+                ref=ref,
+                sender=sender,
+                old=record.label,
+                new=model_label if rescue else "needs_owner",
+                owner=said.get(record.message_id) if record.message_id else None,
+                action=f"rescue to {RESCUED}" if rescue else "hand to the owner (model said spam)",
+            )
+        )
+    return changes
+
+
+def _model_label(brain: Brain, run_id: str, item_ref: str) -> str | None:
+    """The model's own label for an email in a triage run, from the raw log, or None."""
+    if not run_id:
+        return None
+    row = brain.conn.execute(
+        "SELECT json_extract(data, '$.output.label') FROM raw_log WHERE run_id = ? "
+        "AND item_ref = ? AND kind = 'decision' AND actor = 'hugo' ORDER BY id LIMIT 1",
+        (run_id, item_ref),
+    ).fetchone()
+    return str(row[0]) if row is not None and row[0] is not None else None
 
 
 def _apply(

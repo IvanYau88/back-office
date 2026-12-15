@@ -105,8 +105,12 @@ def _lesson_detail(lesson: Lesson) -> str:
         f"runs {runs}, fired {lesson.fired_count} time(s)"
     )
     if lesson.rule is not None:
-        verb = "is" if lesson.rule.get("type") == "sender_label" else "is not"
-        detail += f", code rule: this sender {verb} {lesson.rule.get('label')}"
+        kind = lesson.rule.get("type")
+        if kind == "sender_never_spam":
+            detail += ", code rule: this sender is never spam (rescued when authenticated)"
+        else:
+            verb = "is" if kind == "sender_label" else "is not"
+            detail += f", code rule: this sender {verb} {lesson.rule.get('label')}"
     if lesson.last_fired_at:
         detail += f", last {lesson.last_fired_at}"
     return detail
