@@ -22,7 +22,13 @@ from hugo.model.backends import make_backend
 from hugo.model.client import ModelClient
 from hugo.model.trace import TraceWriter
 from hugo.money import holdings, net, news, quant, screen, view
-from hugo.money.daily import MoneyBriefJob, MoneyDailyJob, run_daily, write_reasons
+from hugo.money.daily import (
+    MoneyBriefJob,
+    MoneyDailyJob,
+    brief_pointer,
+    run_daily,
+    write_reasons,
+)
 from hugo.money.holdings import HoldingsError
 from hugo.money.net import Close, FetchError, FetchPolicyError, Quote
 from hugo.notify.dispatch import dispatch
@@ -899,3 +905,18 @@ def test_an_empty_money_tab_asks_for_an_account(brain: Brain) -> None:
     html = page.main(view.money(brain, zone=UTC, now=NOW), csrf="t", today="2026-12-16")  # type: ignore[arg-type]
     assert 'action="/money/account"' in html
     assert "Never an account number" in html
+
+
+def test_with_no_holdings_the_daily_job_writes_no_brief(
+    brain: Brain, money_config: AppConfig
+) -> None:
+    run_daily(
+        brain,
+        brain.start_run("money-daily", dry_run=False),
+        money_config,
+        made_up_market(),
+        None,
+        now=NOW,
+    )
+    assert brain.conn.execute("SELECT count(*) FROM money_briefs").fetchone()[0] == 0
+    assert brief_pointer(brain) is None
