@@ -15,6 +15,7 @@ import pytest
 from hugo.board.server import CSRF_HEADER
 from hugo.brain.store import Brain
 from hugo.config import AppConfig, ConfigError, VoiceConfig, load_config
+from hugo.runtime.wake import Waker, wake_path
 from hugo.screens.store import (
     ASK_SKILL,
     Answer,
@@ -257,6 +258,15 @@ def test_a_spoken_question_becomes_an_ordinary_question(call: Call) -> None:
     assert "needs me" not in logged  # raw_log carries the id, never the words
     assert call.get(f"/ask/voice/status?id={asked}")[2] == b'{"status": "pending"}'
     assert call.get(f"/ask/voice/reply?id={asked}")[0] == 404  # nothing to say yet
+
+
+def test_a_spoken_question_wakes_the_worker(call: Call) -> None:
+    waker = Waker(wake_path(call.board.db))
+    assert waker.open()
+    status, said = call.send(tone_wav(1.2))
+    assert (status, "id" in said) == (200, True)
+    assert waker.wait(0)  # already nudged: the worker starts on it at once
+    waker.close()
 
 
 def test_the_reply_is_read_aloud_once_the_worker_answers(call: Call) -> None:

@@ -26,6 +26,7 @@ from hugo.config import (
 from hugo.runtime.clock import iso
 from hugo.runtime.scheduler import ensure_timers
 from hugo.runtime.store import EventKind
+from hugo.runtime.wake import wake_path
 from hugo.runtime.worker import Worker
 from hugo.screens.job import AskJob
 from hugo.secret import Secret
@@ -72,6 +73,7 @@ def _answer_questions(config: AppConfig) -> None:
         {EventKind.ASK_QUESTION: AskJob(real, open_model=lambda b: model_client(real, b))},
         clock=lambda: datetime.now(UTC),
         db_path=real.paths.state_db,
+        wake_file=wake_path(real.paths.state_db),
     )
     worker.start()
     worker.run_forever()

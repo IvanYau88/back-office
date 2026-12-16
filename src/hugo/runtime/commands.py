@@ -34,6 +34,7 @@ from hugo.runtime.store import (
     outbox,
     timers,
 )
+from hugo.runtime.wake import wake_path
 from hugo.runtime.worker import BatchReport, Worker
 from hugo.screens.job import AskJob
 from hugo.secrets_env import SecretsError, yahoo_account
@@ -152,6 +153,7 @@ def _worker(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
         },
         clock=system_clock,
         db_path=config.paths.state_db,
+        wake_file=wake_path(config.paths.state_db),
         after_commit=mirror_after_runs(config.paths.memory_mirror),
     )
     try:

@@ -201,7 +201,10 @@ def document(title: str, body: str, *, page: str, refresh: int | None = None) ->
 
 def _nav_link(href: str, icon: str, text: str, *, on: bool, count: str = "") -> str:
     current = ' aria-current="page"' if on else ""
-    return f'<a href="{href}" class="{"on" if on else ""}"{current}>{_icon(icon)}{text}{count}</a>'
+    return (
+        f'<a href="{href}" class="{"on" if on else ""}"{current}>'
+        f'{_icon(icon)}<span class="label">{text}</span>{count}</a>'
+    )
 
 
 def _count(n: int, *, hot: bool = False) -> str:

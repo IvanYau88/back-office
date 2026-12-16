@@ -240,6 +240,8 @@ a.area:hover { border-color: var(--line2); background: var(--hover); }
 .stage canvas { width: 480px; max-width: 100%; height: auto; aspect-ratio: 8 / 5; }
 .msgs { flex: 1; overflow: auto; padding: 32px max(40px, calc(50% - 400px)); display: flex;
   flex-direction: column; gap: 20px; }
+/* The answer fades out above the composer instead of ending on a cut edge. */
+.msgs { mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent); }
 .ask { align-self: flex-end; background: var(--raised); border-radius: 12px; padding: 8px 16px;
   max-width: 70%; }
 .answer { max-width: 620px; }
@@ -532,7 +534,8 @@ table.lots td.mono { font-family: var(--mono); }
   .areas { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 900px) {
-  .app { grid-template-columns: minmax(0, 1fr); background: none; }
+  .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr);
+    min-height: 100dvh; background: none; }
   nav[aria-label="The Hub"] { height: auto; z-index: 2; flex-direction: row; align-items: center;
     background: var(--deep);
     gap: 4px; padding: 8px 12px; border-right: 0; border-bottom: 1px solid var(--line);
@@ -540,6 +543,10 @@ table.lots td.mono { font-family: var(--mono); }
   .word { margin: 0 8px 0 0; padding: 0 4px; }
   .nav { flex-direction: row; }
   .nav a { height: 32px; padding: 0 10px; gap: 8px; white-space: nowrap; }
+  /* The bar fits the screen: the page you are on keeps its name, the others show their icon
+     and count, and their names stay for screen readers. */
+  .nav a:not(.on) .label { position: absolute; width: 1px; height: 1px; overflow: hidden;
+    clip-path: inset(50%); white-space: nowrap; }
   .nav .off, .group, .foot { display: none; }
   .nav.settings { margin: 0; }
   main { padding: 16px 20px 40px; }
@@ -550,8 +557,14 @@ table.lots td.mono { font-family: var(--mono); }
   .choices.grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .areas { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .legend { grid-template-columns: minmax(0, 1fr); }
-  .chat { height: calc(100vh - 140px); min-height: 480px; }
-  .msgs, .composer { padding-left: 0; padding-right: 0; }
+  /* The page scrolls, not the answer: the composer (or a call's bar) stays at the bottom of
+     the screen and keeps its own room, so it never covers the end of an answer. */
+  main:has(.chat) { padding-bottom: 0; display: flex; flex-direction: column; }
+  .chat { flex: 1; height: auto; min-height: 0; }
+  .msgs { overflow: visible; padding: 16px 0; mask-image: none; }
+  .ask { scroll-margin-top: 64px; }
+  .composer { position: sticky; bottom: 0; z-index: 1; background: var(--bg);
+    padding: 12px 0 max(16px, env(safe-area-inset-bottom)); }
   .screen.grid { grid-template-columns: minmax(0, 1fr); }
   .pipeline { grid-auto-flow: row; }
   .pipeline li, .pipeline li:first-child, .pipeline li:last-child { border-radius: 8px; }
@@ -559,7 +572,9 @@ table.lots td.mono { font-family: var(--mono); }
   .mforms { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 480px) {
-  .nav a { font-size: 13px; }
+  .word { display: none; }
+  nav[aria-label="The Hub"] { gap: 2px; }
+  .nav a { font-size: 13px; padding: 0 7px; gap: 6px; }
   h1 { font-size: 24px; line-height: 28px; }
   .figure { font-size: 28px; }
   .area { padding: 16px; }

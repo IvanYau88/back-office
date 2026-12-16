@@ -38,6 +38,7 @@ This file is the project's committed home for project-intrinsic agent knowledge:
   The model sees `triage/signals.py` `model_input` only, never a raw email; `mail/message.py` strips hidden content first.
   Lint autofixes have turned `\u` escapes into literal invisible characters twice: write them as raw-string regex escapes or `\N{NAME}`.
 - Network: only `src/hugo/notify/discord.py` and `src/hugo/money/net.py` open HTTPS connections, and `src/hugo/voice/client.py` is the board's only connection to the voice service on 127.0.0.1.
+  The board also nudges the worker after storing a question, through the `AF_UNIX` socket file `data/worker.wake` (`runtime/wake.py`), which carries no data and is never a network listener.
   `money/net.py` fetches prices and feeds from the hosts in its `ALLOWED_HOSTS`, sending only ticker symbols, and QuantStats is called only with pandas Series, so it never downloads.
 - Notifications: `discord.py` is Hugo's Discord bot, making only the requests `notify/policy.py` `check_request` allows (post a message, add its own reaction, list who reacted, in one channel), with a message `policy.message` builds from counts; never send stored text, and unit tests fail on any real HTTPS connection or fetch (`tests/conftest.py`).
   A reaction only acknowledges or snoozes an outbox entry: the reaction code must never import approvals, mail, or the model (`tests/test_reactions.py` checks this).

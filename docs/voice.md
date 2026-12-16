@@ -66,7 +66,7 @@ The plan was to measure faster-whisper on the CPU against whisper.cpp on the GPU
 - The GPU is reachable only from Windows: gemma4 runs in the Windows Ollama, and WSL has no ROCm device (`/dev/kfd`) and no Vulkan driver for the card.
 - whisper.cpp publishes no Windows build with Vulkan or ROCm (as of v1.8.4, its releases are CPU, BLAS, and CUDA only), and building one needs the Visual Studio C++ tools, CMake, and the Vulkan SDK on Windows, which were not approved installs.
 - So the GPU leg was not measured, and faster-whisper on the CPU runs; `Transcriber` is the one place a GPU backend would plug in.
-- Speech to text is under 1 s of a turn of about 10 s (below), so a GPU could save at most about half a second; the worker's 5-second look for events is the bigger lever.
+- Speech to text is under 1 s of a turn of about 5 s (below), so a GPU could save at most about half a second; the model's planning and summary are the bigger part.
 
 faster-whisper, int8 on the 16-thread CPU, on the 27 dev questions read by Piper (word error rate ignores case and punctuation; "3" heard as "three" counts as an error):
 
@@ -96,18 +96,21 @@ Every dev mishearing still planned the right screen ("Breakdown last night's sor
 
 ## One turn, end to end
 
-Measured in Chrome with a recorded question as the microphone, on the made-up world, with the real worker, gemma4, Whisper, and Piper: from the end of the question to the reply starting to play took 9.8 s.
+Measured in Chrome with a recorded question as the microphone, on the made-up world, with the real worker, gemma4, Whisper, and Piper: from the end of the question to the reply starting to play took 4.9 to 5.4 s over three new questions, down from 9.8 s before the board woke the worker.
+Asking the same question again took 2.6 to 3.8 s, probably because the local model reuses its cached prompt.
 
 | Step | Time | How it was measured |
 | --- | --- | --- |
 | The pause that ends the question | 0.9 s | fixed in `board.js` |
 | Upload and speech to text | about 0.8 s | the spoken eval's per-question times |
-| The worker noticing the question | 3 s in this turn, up to 5 s | `questions.created_at` to the run's `started_at` |
+| The worker noticing the question | under 15 ms | a typed question was already claimed when the board's reply reached the client |
 | Planning, fetching, and a summary | 3 s in this turn, 2.3 to 4.3 s on the dev set | the run's duration, and the eval |
 | The page noticing the answer | up to 0.7 s | `board.js` looks every 0.7 s |
 | Piper reading the reply | about 0.2 s | `hugo voice say` |
 
-The worker's 5-second look is the largest part that is not the model; a shorter look for Ask Hugo questions is the clearest next speed-up.
+The board nudges the worker through `data/worker.wake`, a Unix socket file that only the worker holding the lease listens on (`runtime/wake.py`).
+The nudge carries nothing, so a lost one costs only the wait until the worker's regular 5-second look.
+The page's 0.7-second look for the answer is now the largest part that is not the model.
 
 ## Screens
 

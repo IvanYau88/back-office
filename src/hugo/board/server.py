@@ -66,6 +66,7 @@ from hugo.money import holdings
 from hugo.money.holdings import MONEY_SKILL
 from hugo.runtime.actions import action, approve, reject
 from hugo.runtime.store import RUNTIME_SKILL, mark_shown, outbox
+from hugo.runtime.wake import wake, wake_path
 from hugo.screens.store import ASK_SKILL, Question, add_question, question
 from hugo.secret import Secret
 from hugo.voice.client import VoiceClient
@@ -171,6 +172,11 @@ class BoardApp:
             yield brain
         finally:
             brain.close()
+
+    def wake_worker(self) -> None:
+        """Nudge the worker after a question is committed, so it starts on it at once; with
+        no worker listening, its regular look finds the question."""
+        wake(wake_path(self.db_path))
 
     def allowed_hosts(self) -> set[str]:
         listen, port = self.config.board.listen, self.config.board.port
@@ -487,9 +493,11 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
             """Store a free question and its event; the worker answers it, never the board."""
             try:
                 with app.brain() as brain, brain.run(ASK_SKILL, dry_run=False) as run:
-                    return add_question(brain, run, form.get("text", ""), now=app.clock()), None
+                    asked = add_question(brain, run, form.get("text", ""), now=app.clock())
             except ValueError as exc:
                 return None, ("bad", str(exc).capitalize() + ".")
+            app.wake_worker()
+            return asked, None
 
         # --- a call: voice only asks -----------------------------------------------------
 
@@ -520,6 +528,8 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                 with app.brain() as brain:
                     status, value = ask_by_voice(brain, app.voice(), audio, kind, now=app.clock())
                 del audio
+                if "id" in value:
+                    app.wake_worker()
                 self._json(status, value)
 
         def _voice_get(self, path: str, query: str) -> None:

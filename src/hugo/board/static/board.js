@@ -72,7 +72,9 @@
 
   // Hugo: a wire sphere with two eyes. Filled marks on the orbit are events the worker is
   // running, rings are things waiting on the owner; both counts come from the page, which
-  // code read from state.db. The sphere turns only while something is running.
+  // code read from state.db. The sphere turns only while something is running, or while a
+  // call is on: `data-call` (set by `followCall`) slows it to listen, speeds it up to think,
+  // and moves its eyes as it hears and speaks.
   const drawHugo = (canvas) => {
     const cx = canvas.getContext("2d");
     if (!cx) return;
@@ -106,17 +108,28 @@
     const css = (name) => getComputedStyle(root).getPropertyValue(name).trim();
     const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(",");
     let ang = 0.6;
+    const SPIN = { listening: 0.002, hearing: 0.002, thinking: 0.008, speaking: 0.002 };
+    const spin = () => SPIN[canvas.dataset.call] ?? (running > 0 ? 0.004 : 0);
+    // Eye height: wider while hearing, narrowed in thought, and moving while speaking.
+    const eyes = () => {
+      const call = canvas.dataset.call;
+      if (call === "hearing") return 34;
+      if (call === "thinking") return 18;
+      if (call === "speaking") return 16 + 12 * Math.abs(Math.sin(performance.now() / 140));
+      return 28;
+    };
     const draw = () => {
       const ac = css("--accent"), ey = css("--eyes"), mk = css("--mark");
       cx.clearRect(0, 0, W, H);
-      const n = Math.min(running + waiting, 24), marks = [];
+      const busy = canvas.dataset.call === "thinking" ? Math.max(running, 1) : running;
+      const n = Math.min(busy + waiting, 24), marks = [];
       for (let i = 0; i < n; i++) {
         const a = ang * 0.6 + (i * 2 * Math.PI) / n;
         marks.push({
           x: W / 2 + Math.cos(a) * 400,
           y: H / 2 + 40 + Math.sin(a) * 110,
           front: Math.sin(a) > 0,
-          run: i < running,
+          run: i < busy,
         });
       }
       const mark = (m) => {
@@ -149,9 +162,10 @@
         cx.fill();
       }
       cx.fillStyle = ey;
+      const h = eyes();
       for (const dx of [-22, 22]) {
         cx.beginPath();
-        cx.roundRect(W / 2 + dx - 6, H / 2 - 14, 12, 28, 6);
+        cx.roundRect(W / 2 + dx - 6, H / 2 - h / 2, 12, h, 6);
         cx.fill();
       }
       marks.filter((m) => m.front).forEach(mark);
@@ -160,21 +174,20 @@
     let frame = 0;
     const tick = () => {
       if (!canvas.isConnected) return; // a call swapped this conversation out
-      ang += 0.004;
+      ang += spin();
       draw();
       frame = requestAnimationFrame(tick);
     };
     const start = () => {
       cancelAnimationFrame(frame);
       frame = 0;
-      if (running > 0 && !reduced.matches) frame = requestAnimationFrame(tick);
+      const turning = spin() > 0 && !reduced.matches;
+      canvas.dataset.turning = String(turning);
+      if (turning) frame = requestAnimationFrame(tick);
       else draw();
     };
-    canvas.dataset.turning = String(running > 0 && !reduced.matches);
-    reduced.addEventListener("change", () => {
-      canvas.dataset.turning = String(running > 0 && !reduced.matches);
-      start();
-    });
+    canvas.hugoRestart = start;
+    reduced.addEventListener("change", start);
     listeners.push(draw);
     matchMedia("(prefers-color-scheme: light)").addEventListener("change", draw);
     start();
@@ -191,6 +204,25 @@
     thinking: ["Thinking", "Hugo is working on your question"],
     speaking: ["Speaking", "Hugo listens again when it is done"],
     ended: ["Call ended", ""],
+  };
+  // What the sphere's caption says while a call is on; the page's own words come back after.
+  const STAGE = {
+    listening: "listening",
+    hearing: "hearing you",
+    thinking: "thinking about your question",
+    speaking: "speaking",
+  };
+  const followCall = (state) => {
+    const canvas = document.getElementById("hugo");
+    const caption = document.getElementById("hugo-state");
+    if (!canvas || !caption) return;
+    caption.dataset.words ??= caption.textContent;
+    const words = STAGE[state] ?? caption.dataset.words;
+    caption.textContent = words;
+    canvas.setAttribute("aria-label", `Hugo, ${words}`);
+    if (STAGE[state]) canvas.dataset.call = state;
+    else delete canvas.dataset.call;
+    canvas.hugoRestart?.();
   };
   const TYPES = ["audio/webm;codecs=opus", "audio/mp4", "audio/ogg;codecs=opus", "audio/webm"];
   const TICK = 50, SILENCE = 900, MIN_SPEECH = 250, MAX_TURN = 20000, MAX_QUIET = 10000;
@@ -219,6 +251,7 @@
       word.textContent = WORDS[state][0];
       hint.textContent = text ?? WORDS[state][1];
       if (state !== "listening" && state !== "hearing") level.className = "level";
+      followCall(state);
     };
     const openBar = () => {
       bar.hidden = false;
@@ -227,6 +260,8 @@
     };
     const closeBar = () => {
       bar.hidden = true;
+      bar.dataset.state = "idle";
+      followCall(null);
       composer.classList.remove("in-call");
       button.classList.remove("held");
       input.placeholder = "Ask Hugo";
@@ -371,10 +406,16 @@
       history.replaceState(null, "", `/ask?id=${id}`);
       const canvas = document.getElementById("hugo");
       if (canvas) drawHugo(canvas);
-      // The question at the top, so the answer reads from its start.
+      followCall(bar.dataset.state);
+      // The question at the top, so the answer reads from its start: the answer scrolls on
+      // a wide screen, and the page itself on a phone.
       const msgs = convo.querySelector(".msgs");
       const asked = msgs?.querySelector(".ask");
-      if (msgs && asked) msgs.scrollTop = asked.offsetTop - msgs.offsetTop - 16;
+      if (msgs && asked && msgs.scrollHeight > msgs.clientHeight) {
+        msgs.scrollTop = asked.offsetTop - msgs.offsetTop - 16;
+      } else if (asked) {
+        asked.scrollIntoView({ block: "start" });
+      }
     };
     const answered = async (id, mine) => {
       const until = performance.now() + GIVE_UP;
@@ -510,6 +551,9 @@
       option.addEventListener("click", () => setTheme(option.dataset.theme, true));
     });
     document.querySelectorAll('select[data-pick="money"]').forEach(wirePicker);
+    // On the narrowest phones the top bar scrolls: start with this page's link in view.
+    document.querySelector('nav[aria-label="The Hub"] a.on')
+      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
     const canvas = document.getElementById("hugo");
     if (canvas) drawHugo(canvas);
     const call = document.getElementById("call");
