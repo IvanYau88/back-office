@@ -1,6 +1,8 @@
-"""What Hugo says aloud on a call: only text that code wrote, or the summary that already
-passed its checks. Figures come from the stored answer, which code fetched and formatted;
-never an email's subject or sender, which stay on screen.
+"""What Hugo says aloud on a call, in the first person: the same reply the screen leads with.
+
+That is code's fixed text (small talk, a refusal), or the model's reply that passed its checks,
+which may name an email's sender and subject from what triage stored. Without a reply, a line
+code builds from the stored figures, which code fetched and formatted.
 
 The board's side: this never imports the model or the speech libraries.
 """
@@ -8,25 +10,27 @@ The board's side: this never imports the model or the speech libraries.
 import io
 import wave
 
-from hugo.screens.render import REFUSALS
+from hugo.screens.render import CANT, REFUSALS
 from hugo.screens.store import INVALID_PLAN, Question
 from hugo.screens.tools import Data
 
 SAID_PER_BLOCK = 4  # figures read aloud from one block; the rest are on screen
 ON_SCREEN = "The rest is on screen."
+FOUND = "Here's what I found."
 
 # Fixed lines for a turn that never became a question.
 PHRASES = {
     "missed": "Sorry, I did not catch that. Try again.",
-    "unusable": "I could not use that question. Try asking it another way.",
-    "failed": "I could not answer that: the local model did not reply. Try again later.",
+    "unusable": "I couldn't use that question. Try asking it another way.",
+    "failed": "I couldn't answer that: the local model didn't reply. Try again later.",
 }
 
 
 def spoken_reply(question: Question) -> str:
-    """The reply to a question the worker finished: a refusal, the summary, or figures."""
+    """The reply to a question the worker finished: a refusal, the reply, or figures."""
     if question.status == "refused":
-        return REFUSALS.get(question.refusal or INVALID_PLAN, REFUSALS[INVALID_PLAN])
+        why = REFUSALS.get(question.refusal or INVALID_PLAN, REFUSALS[INVALID_PLAN])
+        return f"{CANT} {why}"
     if question.status != "answered" or question.answer is None:
         return PHRASES["failed"]
     if question.summary:
@@ -34,7 +38,7 @@ def spoken_reply(question: Question) -> str:
     blocks = [b.data for b in question.answer.blocks]
     if not blocks:
         return ON_SCREEN
-    said = _block(blocks[0])
+    said = f"{FOUND} {_block(blocks[0])}"
     return f"{said} {ON_SCREEN}" if len(blocks) > 1 else said
 
 

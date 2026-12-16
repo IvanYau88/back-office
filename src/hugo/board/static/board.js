@@ -201,8 +201,8 @@
   const WORDS = {
     listening: ["Listening", "Ask a question, then pause"],
     hearing: ["Hearing you", "Pause when you are done"],
-    thinking: ["Thinking", "Hugo is working on your question"],
-    speaking: ["Speaking", "Hugo listens again when it is done"],
+    thinking: ["Thinking", "Working on your question"],
+    speaking: ["Speaking", "I listen again when I'm done"],
     ended: ["Call ended", ""],
   };
   // What the sphere's caption says while a call is on; the page's own words come back after.
@@ -435,7 +435,7 @@
       clearInterval(timer);
       timer = 0;
       openBar();
-      show("thinking", "Hugo is turning that into words");
+      show("thinking", "Turning that into words");
       const clip = await stopRecording();
       recorder = null;
       if (mode === "hold") {

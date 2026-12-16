@@ -1,8 +1,9 @@
 """A stored answer drawn for The Hub: each block from the data a tool fetched.
 
 Every stored value is escaped. Charts are inline SVG with classes and attributes only, as the
-board's CSP allows no inline style. The summary, the only words the model wrote, is shown apart
-from the figures and marked as Hugo's; without one, a summary block draws its figures instead.
+board's CSP allows no inline style. The reply comes first, in the first person, and the cards
+under it back it up; a reply the model wrote is marked as checked against those figures, and
+without one a line code wrote introduces the cards.
 This module never imports the model.
 """
 
@@ -31,11 +32,14 @@ STACK_COLOURS = (
     "c-spam",
 )
 REFUSALS = {
-    "action": "Ask Hugo only shows what Hugo knows; it cannot do things for you from here.",
-    "no_data": "Hugo keeps no data that answers that.",
-    "unclear": "Hugo could not tell what to show for that.",
-    INVALID_PLAN: "Hugo could not plan a screen for that after its checks.",
+    "action": "I can only look things up and tell you; I can't do things for you from here.",
+    "no_data": "I don't keep any data that answers that.",
+    "unclear": "I couldn't tell what you'd like to see.",
+    INVALID_PLAN: "I couldn't plan an answer for that that passed my checks.",
 }
+CANT = "I can't answer that yet."
+FOUND = "Here's what I found."  # above the cards when no checked reply came back
+CAN_ASK = "Things you can ask me"
 
 
 def _e(value: object) -> str:
@@ -43,31 +47,38 @@ def _e(value: object) -> str:
 
 
 def answer_html(question: Question) -> str:
-    """The answer bubble's contents: a refusal, or the summary and the blocks."""
+    """The answer bubble's contents: a refusal, or the reply and the cards that back it."""
     if question.status == "refused":
         return refusal_html(question.refusal or INVALID_PLAN)
     answer = question.answer
     if answer is None:
         return ""
+    if answer.chat:  # small talk: code's fixed reply, and what to ask
+        return f'<p class="reply">{_e(question.summary or "")}</p>{_can_ask()}'
+    reply = (
+        f'<p class="reply">{_e(question.summary)}</p>'
+        '<span class="stamp">written by the local model, checked against the figures below</span>'
+        if question.summary
+        else f'<p class="reply">{_e(FOUND)}</p>'
+    )
+    if not answer.blocks:
+        return reply
     layout = "grid" if answer.layout == "grid" and len(answer.blocks) > 1 else "stack"
     wide = _wide(answer.blocks) if layout == "grid" else [False] * len(answer.blocks)
-    summaries = [question.summary if b.block == "summary" else None for b in answer.blocks]
-    titles = _titles(answer.blocks, summaries)
+    titles = _titles(answer.blocks)
     blocks = "".join(
-        _block(b, said, title, wide=w)
-        for b, said, title, w in zip(answer.blocks, summaries, titles, wide, strict=True)
+        _block(b, title, wide=w) for b, title, w in zip(answer.blocks, titles, wide, strict=True)
     )
-    return f'<div class="screen {layout}">{blocks}</div>'
+    return f'{reply}<div class="screen {layout}">{blocks}</div>'
 
 
-def _titles(blocks: Sequence[Block], summaries: Sequence[str | None]) -> list[str | None]:
-    """Each block's card title, never one already shown above it. A summary the model wrote is
-    marked as Hugo's and needs no title; its tool's title stays for the block of figures."""
+def _titles(blocks: Sequence[Block]) -> list[str | None]:
+    """Each block's card title, never one already shown above it."""
     seen: set[str] = set()
     out: list[str | None] = []
-    for block, said in zip(blocks, summaries, strict=True):
+    for block in blocks:
         title: str | None = block.data.title
-        if said or title in seen:
+        if title in seen:
             title = None
         if title:
             seen.add(title)
@@ -75,17 +86,17 @@ def _titles(blocks: Sequence[Block], summaries: Sequence[str | None]) -> list[st
     return out
 
 
+def _can_ask() -> str:
+    can = "".join(f"<li>{_e(q)}</li>" for q in CAN_ANSWER)
+    return f'<div class="box can"><span class="stamp">{_e(CAN_ASK)}</span><ul>{can}</ul></div>'
+
+
 def refusal_html(refusal: str) -> str:
     why = REFUSALS.get(refusal, REFUSALS[INVALID_PLAN])
-    can = "".join(f"<li>{_e(q)}</li>" for q in CAN_ANSWER)
-    return (
-        f"<p>I can't answer that yet. {_e(why)}</p>"
-        f'<div class="box can"><span class="stamp">Questions Hugo can answer</span>'
-        f"<ul>{can}</ul></div>"
-    )
+    return f'<p class="reply">{_e(CANT)} {_e(why)}</p>{_can_ask()}'
 
 
-WIDE_BLOCKS = frozenset({"summary", "table", "line_chart", "item_list", "pipeline"})
+WIDE_BLOCKS = frozenset({"table", "line_chart", "item_list", "pipeline"})
 
 
 def _wide(blocks: Sequence[Block]) -> list[bool]:
@@ -103,9 +114,9 @@ def _wide(blocks: Sequence[Block]) -> list[bool]:
     return wide
 
 
-def _block(block: Block, summary: str | None, title: str | None, *, wide: bool) -> str:
+def _block(block: Block, title: str | None, *, wide: bool) -> str:
     data = block.data
-    body = BLOCK_DRAW[block.block](data, summary)
+    body = BLOCK_DRAW[block.block](data)
     span = " wide" if wide else ""
     head = f"<h3>{_e(title)}</h3>" if title else ""
     return f'<section class="block{span}">{head}{body or _empty(data)}</section>'
@@ -115,12 +126,8 @@ def _empty(data: Data) -> str:
     return f'<p class="empty">{_e(data.empty or "Nothing to show yet.")}</p>'
 
 
-def _summary(data: Data, summary: str | None) -> str:
-    if summary:
-        return (
-            f'<p class="said"><span class="who">Hugo</span>{_e(summary)}</p>'
-            '<span class="stamp">written by the local model, checked against the figures</span>'
-        )
+def _summary(data: Data) -> str:
+    """A summary block, which plans no longer name: an older answer's figures, as cards."""
     return _tiles(data.stats[:MAX_TILES]) if data.stats else _bars(data.counts)
 
 
@@ -143,15 +150,15 @@ def _q(text: str) -> str:
     return f'"{_e(text)}"'
 
 
-def _stat_tiles(data: Data, summary: str | None) -> str:
+def _stat_tiles(data: Data) -> str:
     return _tiles(data.stats[:MAX_TILES])
 
 
-def _comparison(data: Data, summary: str | None) -> str:
+def _comparison(data: Data) -> str:
     return _tiles(data.stats[:MAX_COMPARE], compare=True)
 
 
-def _table(data: Data, summary: str | None) -> str:
+def _table(data: Data) -> str:
     if not data.rows:
         return ""
     numeric = set(data.numeric)
@@ -189,11 +196,11 @@ def _bars(counts: Sequence[Count]) -> str:
     return f'<div class="shares">{rows}</div>'
 
 
-def _bar_chart(data: Data, summary: str | None) -> str:
+def _bar_chart(data: Data) -> str:
     return _bars(data.counts)
 
 
-def _stacked_bar(data: Data, summary: str | None) -> str:
+def _stacked_bar(data: Data) -> str:
     parts = [c for c in data.counts[: len(STACK_COLOURS)] if c.value > 0]
     total = sum(c.value for c in parts)
     if not parts or total <= 0:
@@ -216,7 +223,7 @@ def _stacked_bar(data: Data, summary: str | None) -> str:
     )
 
 
-def _pipeline(data: Data, summary: str | None) -> str:
+def _pipeline(data: Data) -> str:
     if not data.counts:
         return ""
     stages = "".join(
@@ -238,13 +245,13 @@ def _item(item: Item) -> str:
     return f'<div class="row">{inner}</div>'
 
 
-def _item_list(data: Data, summary: str | None) -> str:
+def _item_list(data: Data) -> str:
     if not data.items:
         return ""
     return f'<div class="box list">{"".join(_item(i) for i in data.items)}</div>'
 
 
-def _line_chart(data: Data, summary: str | None) -> str:
+def _line_chart(data: Data) -> str:
     """The Money tab's chart (`board.money.value_chart`): a dollar scale on a muted grid, a
     soft fill, and a dot at the newest point. Only `value_history` fills a series."""
     if len(data.series) < 2:
@@ -273,4 +280,4 @@ BLOCK_DRAW = {
     "comparison": _comparison,
 }
 
-__all__ = ["BLOCK_DRAW", "answer_html", "refusal_html"]
+__all__ = ["BLOCK_DRAW", "CANT", "FOUND", "REFUSALS", "answer_html", "refusal_html"]

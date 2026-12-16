@@ -142,7 +142,7 @@ def decode_audio(stream: io.BytesIO) -> Any:
                 chunks.extend(f.to_ndarray() for f in resampler.resample(frame))
             chunks.extend(f.to_ndarray() for f in resampler.resample(None))
     except (av.FFmpegError, ValueError, IndexError) as exc:
-        raise SpeechError("Hugo could not read that recording") from exc
+        raise SpeechError("I couldn't read that recording") from exc
     if not chunks:
         return np.zeros(0, dtype=np.float32)
     return np.concatenate([c.reshape(-1) for c in chunks]).astype(np.float32) / 32768.0

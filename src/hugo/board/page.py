@@ -694,7 +694,7 @@ def ask_page(data: Hub, ctx: Context, *, question: str | None, asked: Question |
     )
     composer = (
         '<div class="composer">'
-        f'<nav class="chips" aria-label="Questions Hugo can answer">{chips}</nav>'
+        f'<nav class="chips" aria-label="Questions you can ask">{chips}</nav>'
         '<form class="input" method="post" action="/ask">'
         f'<input type="hidden" name="csrf" value="{_e(ctx.csrf)}">'
         '<input name="text" placeholder="Ask Hugo" aria-label="Ask Hugo" '
@@ -735,7 +735,7 @@ def _asked(asked: Question, data: Hub, ctx: Context) -> tuple[str, int | None]:
         return f"{ask}{_stage(working, words='working on your question')}", ASK_REFRESH
     if asked.status == "pending":
         body = (
-            "<p>Hugo could not answer: the local model did not reply after its retries. "
+            "<p>I couldn't answer: the local model did not reply after my retries. "
             "Ask again once the worker is running.</p>"
         )
     else:
@@ -787,12 +787,12 @@ def answer(question: str, data: Hub, ctx: Context) -> str:
     if question == "sort":
         run = data.run
         if run is None:
-            return "<p>Hugo has not sorted any mail yet.</p>"
+            return "<p>I haven't sorted any mail yet.</p>"
         mode = "a dry run, so nothing moved" if run.dry_run else "a live run"
         lead = (
-            f"{_run_title(run, ctx)} at {clock(run.started_at, ctx)}, Hugo sorted "
-            f"{_plural(len(run.rows), 'email')} in {mode}. "
-            f"{_plural(run.sent_to_owner, 'email')} went to you."
+            f"{_run_title(run, ctx)} at {clock(run.started_at, ctx)}, I sorted "
+            f"{_plural(len(run.rows), 'email')} in {mode}, "
+            f"and sent {_plural(run.sent_to_owner, 'email')} to you."
         )
         return f'<p>{_e(lead)}</p><div class="box">{sort_figure(run, ctx)}</div>'
     late = data.jobs.overdue

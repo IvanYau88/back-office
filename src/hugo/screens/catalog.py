@@ -69,11 +69,6 @@ class ToolSpec:
 BLOCKS: dict[str, BlockSpec] = {
     b.name: b
     for b in (
-        BlockSpec(
-            "summary",
-            "one or two checked sentences about a tool's figures",
-            frozenset({Shape.STATS, Shape.COUNTS}),
-        ),
         BlockSpec("stat_tiles", "a row of labelled figures", frozenset({Shape.STATS})),
         BlockSpec("table", "rows and columns", frozenset({Shape.ROWS})),
         BlockSpec("line_chart", "a value over time", frozenset({Shape.SERIES})),
@@ -182,6 +177,7 @@ REFUSALS = tuple(r.value for r in Refusal)
 # What Ask Hugo says it can answer, when it cannot answer the question asked.
 CAN_ANSWER = (
     "What needs me today?",
+    "What's my latest email?",
     "How did last night's sort go?",
     "Show my job applications by stage",
     "How is my portfolio doing this year?",
@@ -294,8 +290,6 @@ def plan_problems(output: Mapping[str, Any], question: str) -> list[str]:
         if key in seen:
             problems.append(f"block {n} repeats an earlier block")
         seen.add(key)
-    if sum(1 for b in blocks if isinstance(b, Mapping) and b.get("block") == "summary") > 1:
-        problems.append("a plan has at most one summary block")
     return problems
 
 

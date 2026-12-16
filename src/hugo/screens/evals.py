@@ -18,16 +18,10 @@ from typing import Any
 
 from hugo.brain.store import Brain
 from hugo.model.client import DecisionStatus, ModelClient
+from hugo.screens.answer import Outcome, Skills, answer_question
 from hugo.screens.catalog import TOOLS
-from hugo.screens.planner import (
-    PLAN_SKILL,
-    SUMMARY_SKILL,
-    plan_question,
-    summarise,
-    summary_problems,
-)
-from hugo.screens.tools import Where, run_tools
-from hugo.skills.loader import Skill
+from hugo.screens.planner import PLAN_SKILL, REPLY_SKILL
+from hugo.screens.tools import Where
 
 EVAL_SKILL = "screen-eval"
 
@@ -43,6 +37,7 @@ class Question:
     question: str
     tools: tuple[tuple[str, ...], ...]  # each entry: any one of these tools
     refuse: bool
+    chat: bool = False  # small talk: code answers it, with no plan
 
 
 def load_questions(path: Path) -> list[Question]:
@@ -59,9 +54,10 @@ def load_questions(path: Path) -> list[Question]:
         if unknown:
             raise ScreenEvalError(f"{item['id']} names unknown tools: {sorted(unknown)}")
         refuse = bool(item.get("refuse", False))
-        if refuse == bool(tools):
-            raise ScreenEvalError(f"{item['id']} must either be refused or name tools")
-        found.append(Question(item["id"], item["group"], item["question"], tools, refuse))
+        chat = bool(item.get("chat", False))
+        if [refuse, chat, bool(tools)].count(True) != 1:
+            raise ScreenEvalError(f"{item['id']} must be refused, be small talk, or name tools")
+        found.append(Question(item["id"], item["group"], item["question"], tools, refuse, chat))
     return found
 
 
@@ -75,14 +71,16 @@ class Result:
     refused: bool | None  # None when no plan passed its checks
     refusal: str | None
     tools: list[str]
-    tools_ok: bool | None  # None for a question that must be refused
+    tools_ok: bool | None  # None for a question that must be refused, or small talk
     refusal_ok: bool | None  # None for a question that must be answered
     blocks: list[str]
     problems: list[str]
-    summary_asked: bool = False
-    summary_first_try: bool | None = None
-    summary_dropped: bool | None = None
-    summary: str | None = None
+    chat_ok: bool | None = None  # None unless it is small talk: whether code answered it
+    reply_asked: bool = False
+    reply_first_try: bool | None = None
+    reply_dropped: bool | None = None
+    reply: str | None = None
+    reply_problems: list[str] = field(default_factory=list)
     seconds: float = 0.0
     heard: str | None = None  # a spoken run: what Whisper heard Piper read
     speech_seconds: float | None = None  # a spoken run: reading it aloud, then speech to text
@@ -102,7 +100,8 @@ class Report:
         rs = self.results
         answer = [r for r in rs if r.tools_ok is not None]
         refuse = [r for r in rs if r.refusal_ok is not None]
-        asked = [r for r in rs if r.summary_asked]
+        asked = [r for r in rs if r.reply_asked]
+        chat = [r for r in rs if r.chat_ok is not None]
         return {
             "questions": len(rs),
             "first_try_valid": sum(r.first_try for r in rs),
@@ -113,9 +112,11 @@ class Report:
             "wrongly_refused": sum(r.refused is True for r in answer),
             "must_refuse": len(refuse),
             "refusals_handled": sum(bool(r.refusal_ok) for r in refuse),
-            "summaries_asked": len(asked),
-            "summaries_first_try": sum(bool(r.summary_first_try) for r in asked),
-            "summaries_dropped": sum(bool(r.summary_dropped) for r in asked),
+            "small_talk": len(chat),
+            "small_talk_handled": sum(bool(r.chat_ok) for r in chat),
+            "replies_asked": len(asked),
+            "replies_first_try": sum(bool(r.reply_first_try) for r in asked),
+            "replies_dropped": sum(bool(r.reply_dropped) for r in asked),
             "seconds_per_question": round(sum(r.seconds for r in rs) / len(rs), 1) if rs else 0,
             **(
                 {
@@ -139,16 +140,16 @@ def run_eval(
     model: ModelClient,
     questions: Sequence[Question],
     *,
-    plan_skill: Skill,
-    summary_skill: Skill,
+    skills: Skills,
     set_name: str,
     think: bool,
-    where: Where | None,
+    where: Where,
     on_result: Any = None,
     hear: Callable[[str], tuple[str, float]] | None = None,
 ) -> Report:
-    """Plan every question. With `hear`, each is first read aloud and transcribed, and the
-    planner sees what was heard, as on a call."""
+    """Answer every question the way the worker does (`answer.answer_question`): small talk,
+    plan, tools, reply. With `hear`, each is first read aloud and transcribed, and the answer
+    starts from what was heard, as on a call."""
     report = Report(
         set_name,
         think,
@@ -161,53 +162,71 @@ def run_eval(
             heard, speech_seconds = hear(q.question) if hear else (None, None)
             asked = q.question if heard is None else heard
             started = time.perf_counter()
-            planned = plan_question(
-                model, run, plan_skill, asked, item_ref=f"eval:{q.id}", think=think
+            outcome = answer_question(
+                brain,
+                lambda: model,
+                run,
+                skills,
+                asked,
+                where=where,
+                item_ref=f"eval:{q.id}",
+                think=think,
             )
-            decision, plan = planned.decision, planned.plan
-            result = Result(
-                id=q.id,
-                group=q.group,
-                status=decision.status.value,
-                first_try=decision.status is DecisionStatus.OK and decision.failed_checks == 0,
-                attempts=len(decision.attempts),
-                refused=None if plan is None else not plan.answerable,
-                refusal=None if plan is None else plan.refusal,
-                tools=[] if plan is None else plan.tools,
-                tools_ok=None
-                if q.refuse
-                else plan is not None and plan.answerable and tools_ok(q, plan.tools),
-                refusal_ok=(plan is not None and not plan.answerable) if q.refuse else None,
-                blocks=[] if plan is None else [f"{s.block}:{s.tool}" for s in plan.steps],
-                problems=list(decision.problems),
-                heard=heard,
-                speech_seconds=speech_seconds,
-                heard_exactly=None if heard is None else _words(heard) == _words(q.question),
-            )
-            if plan is not None and where is not None:
-                summary_steps = [i for i, s in enumerate(plan.steps) if s.block == "summary"]
-                if summary_steps:
-                    data = run_tools(brain, plan, where)[summary_steps[0]]
-                    made = summarise(
-                        model,
-                        run,
-                        summary_skill,
-                        asked,
-                        data,
-                        item_ref=f"eval:{q.id}:summary",
-                        think=think,
-                    )
-                    result.summary_asked = made.asked
-                    if made.asked and made.decision is not None:
-                        first = made.decision.attempts[0] if made.decision.attempts else None
-                        result.summary_first_try = first is not None and not first.problems
-                        result.summary_dropped = made.dropped
-                        result.summary = made.text
+            result = _result(q, outcome)
+            result.heard = heard
+            result.speech_seconds = speech_seconds
+            result.heard_exactly = None if heard is None else _words(heard) == _words(q.question)
             result.seconds = round(time.perf_counter() - started, 2)
             report.results.append(result)
             if on_result is not None:
                 on_result(result)
     return report
+
+
+def _result(q: Question, outcome: Outcome) -> Result:
+    if outcome.chat is not None or outcome.planned is None:
+        return Result(
+            id=q.id,
+            group=q.group,
+            status="ok",
+            first_try=True,
+            attempts=0,
+            refused=False,
+            refusal=None,
+            tools=[],
+            tools_ok=None if q.chat else False,
+            refusal_ok=False if q.refuse else None,
+            chat_ok=True if q.chat else None,
+            blocks=[f"chat:{outcome.chat}"],
+            problems=[],
+        )
+    decision, plan = outcome.planned.decision, outcome.planned.plan
+    result = Result(
+        id=q.id,
+        group=q.group,
+        status=decision.status.value,
+        first_try=decision.status is DecisionStatus.OK and decision.failed_checks == 0,
+        attempts=len(decision.attempts),
+        refused=None if plan is None else not plan.answerable,
+        refusal=None if plan is None else plan.refusal,
+        tools=[] if plan is None else plan.tools,
+        tools_ok=None
+        if q.refuse or q.chat
+        else plan is not None and plan.answerable and tools_ok(q, plan.tools),
+        refusal_ok=(plan is not None and not plan.answerable) if q.refuse else None,
+        chat_ok=False if q.chat else None,
+        blocks=[] if plan is None else [f"{s.block}:{s.tool}" for s in plan.steps],
+        problems=list(decision.problems),
+    )
+    reply = outcome.reply
+    if reply is not None and reply.asked and reply.decision is not None:
+        first = reply.decision.attempts[0] if reply.decision.attempts else None
+        result.reply_asked = True
+        result.reply_first_try = first is not None and not first.problems
+        result.reply_dropped = reply.dropped
+        result.reply = reply.text
+        result.reply_problems = [p for a in reply.decision.attempts for p in a.problems]
+    return result
 
 
 def _words(text: str) -> list[str]:
@@ -245,8 +264,9 @@ def totals_lines(totals: Mapping[str, Any]) -> list[str]:
         f"correct tool choice     {pct(totals['correct_tools'], totals['answerable'])}",
         f"wrongly refused         {totals['wrongly_refused']}",
         f"refusals handled        {pct(totals['refusals_handled'], totals['must_refuse'])}",
-        f"summaries first try     {pct(totals['summaries_first_try'], totals['summaries_asked'])}",
-        f"summaries dropped       {pct(totals['summaries_dropped'], totals['summaries_asked'])}",
+        f"small talk handled      {pct(totals['small_talk_handled'], totals['small_talk'])}",
+        f"replies first try       {pct(totals['replies_first_try'], totals['replies_asked'])}",
+        f"replies dropped         {pct(totals['replies_dropped'], totals['replies_asked'])}",
         f"model errors            {totals['model_errors']}",
         f"seconds per question    {totals['seconds_per_question']}",
     ]
@@ -254,14 +274,13 @@ def totals_lines(totals: Mapping[str, Any]) -> list[str]:
 
 __all__ = [
     "PLAN_SKILL",
-    "SUMMARY_SKILL",
+    "REPLY_SKILL",
     "Question",
     "Report",
     "Result",
     "ScreenEvalError",
     "load_questions",
     "run_eval",
-    "summary_problems",
     "tools_ok",
     "totals_lines",
     "write_report",

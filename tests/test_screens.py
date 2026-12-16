@@ -9,6 +9,7 @@ import sys
 from collections.abc import Iterator
 from dataclasses import replace
 from datetime import UTC, datetime
+from html import unescape
 from pathlib import Path
 from typing import Any
 
@@ -23,8 +24,9 @@ from hugo.runtime.store import EventKind, events
 from hugo.runtime.worker import Worker
 from hugo.screens import tools as screen_tools
 from hugo.screens.catalog import LABELS, TOOLS, Plan, Step, plan_problems, plan_schema
+from hugo.screens.chat import REPLIES, Chat, small_talk
 from hugo.screens.job import AskJob
-from hugo.screens.planner import PLAN_SKILL, SUMMARY_SKILL, summary_problems
+from hugo.screens.planner import PLAN_SKILL, REPLY_SKILL, reply_problems
 from hugo.screens.render import answer_html
 from hugo.screens.store import Answer, Block, Question, add_question, question
 from hugo.screens.tools import Count, Data, Item, Stat, Where, read_only, run_tools
@@ -140,7 +142,7 @@ def test_every_planner_example_passes_the_code_checks() -> None:
         ([block("table", "emails", stage="offer")], "emails takes label"),
         ([block("table", "emails", sender="Acme Bank")], "not in the question"),
         ([block("table", "emails", label="urgent")], "label must be one of"),
-        ([block("summary", "emails"), block("summary", "holdings")], "at most one summary"),
+        ([block("summary", "emails")], "is not a block"),
         ([], "1 to 4 blocks"),
     ],
 )
@@ -194,26 +196,45 @@ def test_tool_arguments_filter(world: Brain) -> None:
     assert {row[0] for row in held.rows} == {"Roth IRA"}
 
 
-# --- the summary check -------------------------------------------------------------------------
+# --- the reply check ---------------------------------------------------------------------------
 
-FACTS = {"Emails sorted": "42", "Sent to you": "3", "Promos": "18"}
+FOUND = [{"about": "Mail sort of Dec 15", "figures": {"Emails sorted": "42", "Sent to you": "3"}}]
 
 
-def test_a_summary_with_a_number_not_in_the_data_is_dropped() -> None:
-    assert summary_problems("Hugo sorted 42 emails and sent 3 to you.", FACTS, "sort?") == []
-    problems = summary_problems("Hugo sorted 43 emails.", FACTS, "sort?")
+def test_a_reply_with_a_number_not_in_the_data_is_dropped() -> None:
+    assert reply_problems("I sorted 42 emails and sent 3 to you.", FOUND) == []
+    problems = reply_problems("I sorted 43 emails.", FOUND)
     assert problems
     assert "43" in problems[0]
 
 
-def test_a_summary_with_a_name_not_in_the_data_is_dropped() -> None:
-    problems = summary_problems("Most were promos from Amazon.", FACTS, "sort?")
+def test_a_reply_with_a_name_not_in_the_data_is_dropped() -> None:
+    problems = reply_problems("Most were promos from Amazon.", FOUND)
     assert any("Amazon" in p for p in problems)
 
 
-def test_a_long_summary_is_dropped() -> None:
-    text = "Hugo sorted 42 emails. It sent 3 to you. Promos were 18."
-    assert summary_problems(text, FACTS, "sort?")
+def test_a_first_person_reply_passes_and_hugo_in_the_third_person_does_not() -> None:
+    text = "I'm done: I sorted 42 emails, and here's the thing, I sent 3 to you."
+    assert reply_problems(text, FOUND) == []
+    assert any("first person" in p for p in reply_problems("Hugo sorted 42 emails.", FOUND))
+
+
+def test_a_long_reply_is_dropped() -> None:
+    text = "I sorted 42 emails. I sent 3 to you. That is all. Nothing else came."
+    assert reply_problems(text, FOUND)
+    assert reply_problems("I sorted 42 emails. " * 20, FOUND)
+
+
+def test_a_reply_may_name_what_an_emails_row_holds(world: Brain) -> None:
+    [mail] = run_tools(
+        world, Plan(True, "none", "stack", (Step("item_list", "emails", {"limit": 1}),)), WHERE
+    )
+    facts = mail.reply_facts()
+    [row] = facts["rows"]
+    assert set(row) == {"Date", "From", "Subject", "Label", "Needs you", "Excerpt"}
+    assert row["Needs you"] in {"yes", "no"}
+    who = row["From"].split()[0]
+    assert reply_problems(f"Your latest email is from {who}.", [facts]) == []
 
 
 # --- the worker's job, through the real model client ------------------------------------------
@@ -228,19 +249,18 @@ def test_a_question_is_answered_with_data_from_code(
         tmp_path,
         "How did last night's sort go?",
         [
-            plan(block("summary", "sort_counts"), block("stacked_bar", "sort_counts")),
-            json.dumps({"summary": "Hugo sorted 8 emails and sent 1 to you."}),
+            plan(block("stat_tiles", "sort_counts"), block("stacked_bar", "sort_counts")),
+            json.dumps({"reply": "I sorted 8 emails and sent 1 to you."}),
         ],
     )
     stored = question(world, asked)
     assert stored is not None
     assert stored.status == "answered"
-    assert stored.summary == "Hugo sorted 8 emails and sent 1 to you."
+    assert stored.summary == "I sorted 8 emails and sent 1 to you."
     assert stored.answer is not None
-    assert [b.block for b in stored.answer.blocks] == ["summary", "stacked_bar"]
+    assert [b.block for b in stored.answer.blocks] == ["stat_tiles", "stacked_bar"]
     html = answer_html(stored)
-    assert "Hugo sorted 8 emails" in html
-    assert "<svg" in html
+    assert html.index("I sorted 8 emails") < html.index("<svg")  # the reply leads, cards follow
 
 
 def test_the_planner_never_sees_stored_data(
@@ -253,8 +273,8 @@ def test_the_planner_never_sees_stored_data(
         "What are my holdings?",
         [plan(block("table", "holdings"), block("table", "emails"))],
     )
-    assert len(ollama.chats) == 1  # a plan without a summary block makes one call
-    sent = everything_sent(ollama)
+    assert len(ollama.chats) == 2  # the plan, then the reply from what the tools fetched
+    sent = "\n".join(m["content"] for m in ollama.chats[0]["messages"])
     assert "What are my holdings?" in sent
     stored = [r[0] for r in world.conn.execute("SELECT subject FROM messages")]
     stored += [r[0] for r in world.conn.execute("SELECT company FROM applications")]
@@ -292,7 +312,7 @@ def test_a_plan_with_literal_numbers_is_refused_and_runs_no_tool(
     assert len(ollama.chats) == 3  # the first try and two retries, each with its exact error
     assert "additional" in ollama.chats[1]["messages"][-1]["content"].lower()
     assert ran == []
-    assert "I can't answer that yet" in answer_html(stored)
+    assert "I can't answer that yet" in unescape(answer_html(stored))
 
 
 def test_a_refused_question_never_runs_a_tool(
@@ -302,28 +322,29 @@ def test_a_refused_question_never_runs_a_tool(
         raise AssertionError("a refused question ran a tool")
 
     monkeypatch.setattr(screen_tools, "run_tools", boom)
-    monkeypatch.setattr("hugo.screens.job.run_tools", boom)
+    monkeypatch.setattr("hugo.screens.answer.run_tools", boom)
     asked, _ = answer_with(
         world, screens_config, tmp_path, "Unsubscribe me from every promo", [REFUSE_ACTION]
     )
     stored = question(world, asked)
     assert stored is not None
     assert stored.refusal == "action"
-    html = answer_html(stored)
+    html = unescape(answer_html(stored))
     assert "I can't answer that yet" in html
-    assert "Questions Hugo can answer" in html
+    assert "Things you can ask me" in html
+    assert "Hugo" not in html
 
 
-def test_a_summary_that_invents_a_number_is_dropped_and_the_figures_show(
+def test_a_reply_that_invents_a_number_is_dropped_and_the_figures_show(
     world: Brain, screens_config: AppConfig, tmp_path: Path
 ) -> None:
-    bad = json.dumps({"summary": "Hugo sorted 9999 emails last night."})
+    bad = json.dumps({"reply": "I sorted 9999 emails last night."})
     asked, _ollama = answer_with(
         world,
         screens_config,
         tmp_path,
         "How did the sort go?",
-        [plan(block("summary", "sort_counts")), bad, bad, bad],
+        [plan(block("stat_tiles", "sort_counts")), bad, bad, bad],
     )
     stored = question(world, asked)
     assert stored is not None
@@ -331,7 +352,8 @@ def test_a_summary_that_invents_a_number_is_dropped_and_the_figures_show(
     assert stored.summary is None
     html = answer_html(stored)
     assert "9999" not in html
-    assert 'class="tile"' in html  # the summary block draws its figures instead
+    assert 'class="tile"' in html
+    assert "Here's what I found." in unescape(html)  # code's line leads the cards instead
 
 
 def test_the_question_text_never_reaches_raw_log_or_events(
@@ -343,7 +365,7 @@ def test_the_question_text_never_reaches_raw_log_or_events(
         screens_config,
         tmp_path,
         text,
-        [plan(block("summary", "emails", sender="amazon")), json.dumps({"summary": "None."})],
+        [plan(block("stat_tiles", "emails", sender="amazon")), json.dumps({"reply": "None."})],
     )
     logged = " ".join(r[0] for r in world.conn.execute("SELECT data FROM raw_log"))
     payloads = " ".join(json.dumps(dict(e.payload)) for e in events(world))
@@ -465,8 +487,12 @@ def test_the_board_side_of_screens_never_imports_the_model() -> None:
     assert loaded.stdout.strip() == "[]"
 
 
-def test_the_summary_skill_loads() -> None:
-    assert load_skill(REPO / "skills", SUMMARY_SKILL).output_schema["required"] == ["summary"]
+def test_the_reply_skill_loads_and_its_examples_pass_the_check() -> None:
+    skill = load_skill(REPO / "skills", REPLY_SKILL)
+    assert skill.output_schema["required"] == ["reply"]
+    assert skill.examples
+    for example in skill.examples:
+        assert reply_problems(example.output["reply"], example.input["found"]) == []
 
 
 def test_the_screens_migration_keeps_every_event(tmp_path: Path) -> None:
@@ -525,13 +551,14 @@ def test_a_half_block_without_a_partner_spans_the_grid() -> None:
 
     data = Data(tool="metrics", title="x")
     kinds = ["summary", "stat_tiles", "comparison", "stat_tiles", "line_chart"]
-    assert _wide([Block(k, data) for k in kinds]) == [True, False, False, True, True]
+    assert _wide([Block(k, data) for k in kinds]) == [False, False, False, False, True]
+    assert _wide([Block(k, data) for k in kinds[1:]]) == [False, False, True, True]
 
 
 def test_a_number_only_the_question_holds_is_not_a_fact() -> None:
     facts = {"Change in percent": "+11.8%"}
     text = "Your portfolio gained 40% this year."
-    problems = summary_problems(text, facts, "Portfolio value, last 365 days")
+    problems = reply_problems(text, [{"about": "Portfolio value, last 365 days", "figures": facts}])
     assert any("40" in p for p in problems)
 
 
@@ -541,7 +568,7 @@ def _answered(blocks: list[Block], summary: str | None = None) -> Question:
     )
 
 
-def test_no_card_title_repeats_and_a_written_summary_has_none() -> None:
+def test_no_card_title_repeats() -> None:
     metrics = Data(tool="metrics", title="Portfolio metrics of Dec 16")
     metrics.stats = [Stat("Value", "$1.00")]
     history = Data(tool="value_history", title="Portfolio value, last 365 days")
@@ -550,8 +577,8 @@ def test_no_card_title_repeats_and_a_written_summary_has_none() -> None:
     blocks = [Block("summary", metrics), Block("line_chart", history), Block("stat_tiles", metrics)]
     html = answer_html(_answered(blocks, "The value is $1.00."))
     assert re.findall(r"<h3>([^<]*)</h3>", html) == [
-        "Portfolio value, last 365 days",
         "Portfolio metrics of Dec 16",
+        "Portfolio value, last 365 days",
     ]
     html = answer_html(_answered([Block("stat_tiles", metrics), Block("comparison", metrics)]))
     assert html.count("<h3>Portfolio metrics of Dec 16</h3>") == 1
@@ -579,3 +606,56 @@ def test_metric_tiles_carry_their_count_so_rows_lay_out_evenly(count: int) -> No
     assert f'class="tiles n{count}"' in html
     css = (Path(__file__).resolve().parents[1] / "src/hugo/board/static/board.css").read_text()
     assert ".block .tiles { margin-bottom: 0; grid-template-columns: repeat(12," in css
+
+
+# --- small talk ---------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "kind"),
+    [
+        ("Hello.", Chat.GREETING),
+        ("Good morning, Hugo!", Chat.GREETING),
+        ("Hello, one, two, three. Just testing.", Chat.TESTING),
+        ("Can you hear me?", Chat.TESTING),
+        ("Thanks!", Chat.THANKS),
+        ("thank you so much", Chat.THANKS),
+        ("How are you?", Chat.HOW_ARE_YOU),
+        ("What can you do?", Chat.CAPABILITIES),
+        ("What can I ask you?", Chat.CAPABILITIES),
+        ("hi, what's my latest email?", None),
+        ("What's the weather?", None),
+        ("thanks, now show my holdings", None),
+    ],
+)
+def test_small_talk_is_spotted_only_when_every_word_is_small_talk(
+    text: str, kind: Chat | None
+) -> None:
+    assert small_talk(text) == kind
+
+
+def test_small_talk_replies_hold_no_figure_and_never_say_hugo() -> None:
+    for reply in REPLIES.values():
+        assert not re.search(r"\d", reply)
+        assert "Hugo" not in reply
+        assert reply.startswith(("Hi", "I", "You"))
+
+
+def test_a_greeting_is_answered_by_code_without_the_model(
+    world: Brain, screens_config: AppConfig, tmp_path: Path
+) -> None:
+    asked, ollama = answer_with(
+        world, screens_config, tmp_path, "Hello, one, two, three. Just testing.", []
+    )
+    assert ollama.chats == []
+    stored = question(world, asked)
+    assert stored is not None
+    assert stored.status == "answered"
+    assert stored.answer is not None
+    assert stored.answer.chat == "testing"
+    assert stored.summary == REPLIES[Chat.TESTING]
+    html = unescape(answer_html(stored))
+    assert "loud and clear" in html
+    assert "Things you can ask me" in html
+    assert "can't answer" not in html
+    assert "checked against" not in html  # code wrote it, not the model

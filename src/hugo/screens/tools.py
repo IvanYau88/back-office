@@ -50,6 +50,8 @@ STAGE_TITLES = {
     "closed": "Closed",
 }
 DEFAULT_LIMIT = 8
+REPLY_ROWS = 3  # rows of a tool the reply sees; the rest are on screen
+EXCERPT_CHARS = 160  # of an email's stored excerpt, for the reply
 
 
 @dataclass(frozen=True)
@@ -89,6 +91,9 @@ class Data:
     items: list[Item] = field(default_factory=list)
     series: list[tuple[str, float]] = field(default_factory=list)
     series_text: list[str] = field(default_factory=list)  # each point as people read it
+    # What a few rows say, field by field, for the reply: richer than a table cell (an
+    # email's excerpt, whether it needs the owner). Written by code like every other value.
+    records: list[dict[str, str]] = field(default_factory=list)
 
     def as_json(self) -> dict[str, Any]:
         return asdict(self)
@@ -107,6 +112,7 @@ class Data:
             items=[Item(**i) for i in raw.get("items", [])],
             series=[(str(d), float(v)) for d, v in raw.get("series", [])],
             series_text=[str(t) for t in raw.get("series_text", [])],
+            records=[{str(k): str(v) for k, v in r.items()} for r in raw.get("records", [])],
         )
 
     def has(self, shape: Shape) -> bool:
@@ -121,10 +127,34 @@ class Data:
         )
 
     def facts(self) -> dict[str, str]:
-        """The figures a summary may use: labels and their texts, never a subject or excerpt."""
+        """The labelled figures: each stat and count, by its label."""
         found = {s.label: s.text for s in self.stats}
         found.update({c.label: c.text for c in self.counts})
         return found
+
+    def reply_facts(self) -> dict[str, Any]:
+        """What the reply may use from this tool: its title, figures, and its first few rows
+        (`records` if the tool wrote them, else the table's or the list's own cells). Every
+        value was fetched and formatted by code."""
+        out: dict[str, Any] = {"about": self.title}
+        figures = self.facts()
+        if figures:
+            out["figures"] = figures
+        rows = self.records[:REPLY_ROWS] or [
+            dict(zip(self.columns, row, strict=False)) for row in self.rows[:REPLY_ROWS]
+        ]
+        if not rows and self.items:
+            rows = [
+                {"when": i.stamp, "what": i.title, **({"detail": i.detail} if i.detail else {})}
+                for i in self.items[:REPLY_ROWS]
+            ]
+        if rows:
+            out["rows"] = rows
+        if self.series_text:
+            out["first"], out["latest"] = self.series_text[0], self.series_text[-1]
+        if len(out) == 1:
+            out["nothing"] = self.empty
+        return out
 
 
 @dataclass(frozen=True)
@@ -161,13 +191,13 @@ def _limit(args: Mapping[str, Any]) -> int:
 
 def sort_counts(brain: Brain, args: Mapping[str, Any], where: Where, hub_: Hub) -> Data:
     run = last_triage_run(brain)
-    data = Data("sort_counts", "Last mail sort", empty="Hugo has not sorted any mail yet.")
+    data = Data("sort_counts", "Last mail sort", empty="I haven't sorted any mail yet.")
     if run is None:
         return data
     data.title = f"Mail sort of {_day(run.started_at, where)}"
     data.stats = [
         Stat("Emails sorted", str(len(run.rows))),
-        Stat("Sent to you", str(run.sent_to_owner), "Hugo was unsure"),
+        Stat("Sent to you", str(run.sent_to_owner), "I was unsure"),
         Stat("Moved", str(run.moved), "a dry run moves nothing" if run.dry_run else ""),
     ]
     labels = run.labels
@@ -186,7 +216,7 @@ def emails(brain: Brain, args: Mapping[str, Any], where: Where, hub_: Hub) -> Da
     title = "Emails"
     if label == "needs_owner":
         clauses.append("status <> 'labelled'")
-        title = "Emails Hugo sent to you"
+        title = "Emails I sent to you"
     elif label:
         clauses.append("label = ? AND status = 'labelled'")
         params.append(str(label))
@@ -229,7 +259,28 @@ def emails(brain: Brain, args: Mapping[str, Any], where: Where, hub_: Hub) -> Da
                 r["excerpt"] or "",
             )
         )
+        if len(data.records) < REPLY_ROWS:
+            data.records.append(
+                {
+                    "Date": _day(r["updated_at"], where),
+                    "From": who,
+                    "Subject": r["subject"] or "(no subject)",
+                    "Label": word,
+                    "Needs you": "yes" if _needs_owner(r["status"], r["label"]) else "no",
+                    "Excerpt": _clip(r["excerpt"] or "", EXCERPT_CHARS),
+                }
+            )
     return data
+
+
+def _needs_owner(status: str, label: str | None) -> bool:
+    """Mail that waits on the owner: what Hugo could not label, and what it marked important."""
+    return status != "labelled" or label == "important"
+
+
+def _clip(text: str, limit: int) -> str:
+    line = " ".join(text.split())
+    return line if len(line) <= limit else line[: limit - 1].rstrip() + "\N{HORIZONTAL ELLIPSIS}"
 
 
 def _label_word(label: str | None) -> str:
@@ -266,7 +317,7 @@ def runtime_status(brain: Brain, args: Mapping[str, Any], where: Where, hub_: Hu
         0
     ]
     stuck = sum(1 for d in hub_.decisions if d.kind == "stuck")
-    data = Data("runtime_status", "Hugo's runtime")
+    data = Data("runtime_status", "My status")
     data.stats = [
         Stat("Worker", "running" if hub_.worker_alive else "stopped"),
         Stat("Jobs running", str(hub_.running)),

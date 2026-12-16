@@ -49,7 +49,7 @@ def ask_by_voice(
     except VoiceOffError:
         return HTTPStatus.SERVICE_UNAVAILABLE, {"error": VOICE_OFF}
     if not text.strip():
-        return HTTPStatus.OK, {"say": "missed", "error": "Hugo did not catch that."}
+        return HTTPStatus.OK, {"say": "missed", "error": "I didn't catch that."}
     try:
         with brain.run(ASK_SKILL, dry_run=False) as run:
             asked = add_question(brain, run, text, now=now)

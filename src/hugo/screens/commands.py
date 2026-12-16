@@ -9,6 +9,7 @@ from typing import Any, TextIO
 from hugo.brain.store import Brain
 from hugo.config import AppConfig
 from hugo.runtime.clock import system_clock
+from hugo.screens.answer import Skills
 from hugo.screens.evals import (
     Result,
     ScreenEvalError,
@@ -17,7 +18,7 @@ from hugo.screens.evals import (
     totals_lines,
     write_report,
 )
-from hugo.screens.planner import PLAN_SKILL, SUMMARY_SKILL
+from hugo.screens.planner import PLAN_SKILL, REPLY_SKILL
 from hugo.screens.tools import Where
 from hugo.skills.loader import load_skill
 from hugo.voice.files import voice_files
@@ -61,8 +62,10 @@ def _eval(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
     brain = Brain.open(args.db)
     try:
         model = model_client(config, brain)
-        plan_skill = load_skill(config.paths.skills_dir, PLAN_SKILL)
-        summary_skill = load_skill(config.paths.skills_dir, SUMMARY_SKILL)
+        skills = Skills(
+            plan=load_skill(config.paths.skills_dir, PLAN_SKILL),
+            reply=load_skill(config.paths.skills_dir, REPLY_SKILL),
+        )
         where = Where(config.runtime.zone, system_clock(), config.jobs.quiet_days)
         hear = _hearing(config) if args.spoken else None
         thinks = {"off": [False], "on": [True], "both": [False, True]}[args.think]
@@ -71,8 +74,10 @@ def _eval(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
             print(f"{args.set}{spoken}, thinking {'on' if think else 'off'}:", file=out, flush=True)
 
             def tell(r: Result) -> None:
-                mark = "ok " if (r.tools_ok or r.refusal_ok) else "BAD"
-                drop = " summary dropped" if r.summary_dropped else ""
+                mark = "ok " if (r.tools_ok or r.refusal_ok or r.chat_ok) else "BAD"
+                drop = f" | {r.reply}" if r.reply else ""
+                if r.reply_dropped:
+                    drop = f" | reply dropped: {'; '.join(r.reply_problems)}"
                 if r.heard is not None:
                     drop += f" heard {r.speech_seconds:.2f}s: {r.heard}"
                 print(
@@ -86,8 +91,7 @@ def _eval(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
                 brain,
                 model,
                 questions,
-                plan_skill=plan_skill,
-                summary_skill=summary_skill,
+                skills=skills,
                 set_name=args.set,
                 think=think,
                 where=where,

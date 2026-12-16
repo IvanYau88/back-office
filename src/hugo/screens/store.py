@@ -31,20 +31,24 @@ class Block:
 class Answer:
     layout: str
     blocks: list[Block]
+    chat: str | None = None  # small talk that code answered (`chat.Chat`); it has no blocks
 
     def as_json(self) -> dict[str, Any]:
         return {
             "layout": self.layout,
             "blocks": [{"block": b.block, "data": b.data.as_json()} for b in self.blocks],
+            **({"chat": self.chat} if self.chat else {}),
         }
 
     @classmethod
     def from_json(cls, raw: Mapping[str, Any]) -> Answer:
+        chat = raw.get("chat")
         return cls(
             layout=str(raw.get("layout", "stack")),
             blocks=[
                 Block(str(b["block"]), Data.from_json(b["data"])) for b in raw.get("blocks", [])
             ],
+            chat=str(chat) if chat else None,
         )
 
 
@@ -55,7 +59,7 @@ class Question:
     status: str  # pending, answered, or refused
     refusal: str | None
     answer: Answer | None
-    summary: str | None
+    summary: str | None  # the reply: the model's, checked against the data, or code's for chat
     created_at: str
     answered_at: str | None
     event_status: str | None  # needs_owner when the worker gave up on it

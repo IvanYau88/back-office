@@ -77,7 +77,7 @@ def test_a_long_or_broken_recording_is_refused() -> None:
     speech = fake_speech(FakeWhisper(), FakePiper())
     with pytest.raises(SpeechError, match="one question at a time"):
         speech.transcriber.transcribe(tone_wav(31, rate=8000))
-    with pytest.raises(SpeechError, match="could not read"):
+    with pytest.raises(SpeechError, match="couldn't read"):
         speech.transcriber.transcribe(b"this is not audio at all" * 20)
 
 
@@ -130,7 +130,7 @@ def test_the_client_transcribes_and_speaks_through_the_service(voice: FakeVoice)
     assert client.transcribe(tone_wav(1.0), "audio/wav") == "Hello"
     assert client.speak("Hello there.").startswith(b"RIFF")
     assert voice.piper.said == ["Hello there."]
-    with pytest.raises(HeardError, match="could not read"):
+    with pytest.raises(HeardError, match="couldn't read"):
         client.transcribe(b"garbage" * 50, "audio/webm")
 
 
@@ -158,7 +158,7 @@ def _answered(brain: Brain, data: list[Data], summary: str | None = None) -> int
     return asked
 
 
-def test_the_reply_is_the_checked_summary_or_figures_code_wrote(tmp_path: Path) -> None:
+def test_the_reply_is_the_checked_reply_or_figures_code_wrote(tmp_path: Path) -> None:
     brain = Brain.open(tmp_path / "state.db")
     tiles = Data(
         "waiting",
@@ -172,17 +172,23 @@ def test_the_reply_is_the_checked_summary_or_figures_code_wrote(tmp_path: Path) 
         items=[Item("Dec 1", "Your secret subject", detail="sender@example.com")],
     )
     said = spoken_reply(question(brain, _answered(brain, [tiles])))  # type: ignore[arg-type]
-    assert said == "Waiting on you: Kind 1, 1; Kind 2, 2; Kind 3, 3; Kind 4, 4; and 2 more."
+    assert said == (
+        "Here's what I found. "
+        "Waiting on you: Kind 1, 1; Kind 2, 2; Kind 3, 3; Kind 4, 4; and 2 more."
+    )
     said = spoken_reply(question(brain, _answered(brain, [counts, mail])))  # type: ignore[arg-type]
-    assert said == "Last night: Important, 2. The rest is on screen."
+    assert said == "Here's what I found. Last night: Important, 2. The rest is on screen."
     said = spoken_reply(question(brain, _answered(brain, [mail])))  # type: ignore[arg-type]
-    assert said == "Emails: 1 entry, on screen."  # never a subject or a sender
+    # code's own line never reads out a subject or a sender; only a checked reply may
+    assert said == "Here's what I found. Emails: 1 entry, on screen."
     summed = _answered(brain, [tiles], summary="Two emails need you.")
     assert spoken_reply(question(brain, summed)) == "Two emails need you."  # type: ignore[arg-type]
     with brain.run(ASK_SKILL, dry_run=False) as run:
         refused = add_question(brain, run, "Approve them all", now=NOW)
         store_refusal(brain, run, refused, refusal="action", plan=None, now=NOW)
-    assert "cannot do things" in spoken_reply(question(brain, refused))  # type: ignore[arg-type]
+    assert "I can't answer that yet. I can only look things up" in spoken_reply(
+        question(brain, refused)
+    )  # type: ignore[arg-type]
     brain.close()
 
 
@@ -285,7 +291,7 @@ def test_the_reply_is_read_aloud_once_the_worker_answers(call: Call) -> None:
 
 def test_silence_and_unusable_questions_get_a_fixed_line(call: Call) -> None:
     call.voice.whisper.segments = []
-    assert call.send(tone_wav(1.0)) == (200, {"say": "missed", "error": "Hugo did not catch that."})
+    assert call.send(tone_wav(1.0)) == (200, {"say": "missed", "error": "I didn't catch that."})
     call.voice.whisper.segments = [FakeSegment(" " + "word " * 200)]
     status, said = call.send(tone_wav(1.0))
     assert (status, said["say"]) == (200, "unusable")
