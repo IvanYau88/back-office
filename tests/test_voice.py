@@ -186,9 +186,8 @@ def test_the_reply_is_the_checked_reply_or_figures_code_wrote(tmp_path: Path) ->
     with brain.run(ASK_SKILL, dry_run=False) as run:
         refused = add_question(brain, run, "Approve them all", now=NOW)
         store_refusal(brain, run, refused, refusal="action", plan=None, now=NOW)
-    assert "I can't answer that yet. I can only look things up" in spoken_reply(
-        question(brain, refused)
-    )  # type: ignore[arg-type]
+    said = spoken_reply(question(brain, refused))  # type: ignore[arg-type]
+    assert said.startswith("I can't answer that yet. I can only look things up")
     brain.close()
 
 
