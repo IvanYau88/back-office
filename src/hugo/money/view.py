@@ -54,7 +54,7 @@ def whole(value: float, *, sign: bool = False) -> str:
 def account_label(account: AccountRow | holdings.Account) -> str:
     """An account's name, with its kind only when the name does not already say it."""
     kind = account.kind_name if isinstance(account, AccountRow) else KIND_NAMES[account.kind]
-    if account.name.casefold() == kind.casefold():
+    if kind.casefold() in account.name.casefold():
         return account.name
     return f"{account.name} ({kind})"
 
@@ -203,6 +203,7 @@ class Scope:
     risk_note: str
     targets: Targets | None
     apy: float | None = None
+    cash: float = 0.0  # cash held in the scope at the newest close
 
 
 @dataclass
@@ -435,6 +436,7 @@ def _scopes(  # noqa: PLR0917 - what money() already read, passed on rather than
             risk=_risk_tiles(named),
             risk_note=_risk_note(named, has_shares=bool(rows), has_metrics=bool(named)),
             targets=_targets(rows, settings, funds),
+            cash=named.get("cash", 0.0),
         )
     whole_targets = page.scopes[ALL].targets
     for key, scope in page.scopes.items():
@@ -583,7 +585,7 @@ def _risk_note(named: Mapping[str, float], *, has_shares: bool, has_metrics: boo
         return "cash does not swing, so there are no risk numbers"
     days = named.get("mix_days")
     if days is None:
-        return "risk appears after the daily job fetches a few weeks of closes"
+        return "risk appears after the next daily update, or run hugo money update"
     newest = sorted(k.split(":", 1)[1] for k in named if k.startswith("mix_new:"))
     span = _span(days)
     note = f"today's mix over {span}" + (f", {newest[0]} is new" if newest else "")

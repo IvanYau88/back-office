@@ -662,3 +662,18 @@ def deck_keys(board: Board) -> list[str]:
 
 def message_id(board: Board, uid: int) -> int:
     return int(board.query("SELECT id FROM messages WHERE uid = ?", uid)[0][0])
+
+
+def test_a_money_entry_returns_to_the_account_it_was_sent_from(board: Board) -> None:
+    board.sign_in()
+    status, headers, _ = board.post("/money/account", name="Cash Plus", kind="cash", view="all")
+    assert (status, headers["Location"]) == (303, "/money?account=all")
+    status, headers, _ = board.post(
+        "/money/cash", account="Cash Plus", amount="100", date="2020-01-01", view="1"
+    )
+    assert (status, headers["Location"]) == (303, "/money?account=1")
+    _, _, page = board.request("GET", headers["Location"])
+    assert "Set the cash balance of Cash Plus." in page  # the flash survives the redirect
+    for bad in ("1?x=2", "../x", "<b>"):
+        status, headers, _ = board.post("/money/account", name="Other", kind="cash", view=bad)
+        assert headers["Location"] == "/money"

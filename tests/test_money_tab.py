@@ -174,6 +174,9 @@ def test_hugo_money_list_never_repeats_a_name(money_config: AppConfig) -> None:
     run = owner_run(brain)
     holdings.add_account(brain, run, "Brokerage", "brokerage")
     holdings.add_account(brain, run, "Fidelity", "roth_ira")
+    assert view.account_label(holdings.Account(9, "Cash Plus", holdings.AccountKind.CASH)) == (
+        "Cash Plus"
+    )
     brain.finish_run(run, RunStatus.DONE)
     brain.close()
     out = io.StringIO()
@@ -181,6 +184,7 @@ def test_hugo_money_list_never_repeats_a_name(money_config: AppConfig) -> None:
     assert "Brokerage (Brokerage)" not in out.getvalue()
     assert re.search(r"^ +\d+  Brokerage$", out.getvalue(), re.M)
     assert "Fidelity (Roth IRA)" in out.getvalue()
+    assert "Cash" not in out.getvalue()
 
 
 # --- settings ----------------------------------------------------------------------------------
@@ -427,7 +431,10 @@ def test_the_money_tab_draws_with_classes_only(brain: Brain, money_config: AppCo
     assert "IRS limit" in html
     assert "$6,250 of $5,000 target" in html
     assert "your setting" in html
-    assert re.search(r"cost \$[\d,]+</text>", html)
+    assert re.search(r"cost \+ cash \$[\d,]+</text>", html)  # All holds cash, so says so
+    broker = tab.main(data, csrf="t", today="2026-12-16", account=str(accounts["broker"].id))
+    assert re.search(r">cost \$[\d,]+</text>", broker)
+    assert 'name="view" value="all"' in html
     assert "not advice" in html.split('id="tgt-h"')[1].split("</h2>")[0]
 
 

@@ -257,7 +257,9 @@ def _contribute(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int
 def _list(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
     brain = _open(config)
     try:
-        page = view.money(brain, zone=config.runtime.zone, now=system_clock())
+        page = view.money(
+            brain, zone=config.runtime.zone, now=system_clock(), settings=config.money
+        )
     finally:
         brain.close()
     if not page.accounts:
@@ -321,7 +323,9 @@ def _update(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
 def _report(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
     brain = _open(config)
     try:
-        page = view.money(brain, zone=config.runtime.zone, now=system_clock())
+        page = view.money(
+            brain, zone=config.runtime.zone, now=system_clock(), settings=config.money
+        )
     finally:
         brain.close()
     if args.json:

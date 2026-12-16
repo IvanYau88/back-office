@@ -391,7 +391,10 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                     self._redirect(f"/ask?id={asked}" if asked else "/ask")
                 elif path in MONEY_FORMS:
                     session.flash = self._money(path, form)
-                    self._redirect("/money")
+                    view = form.get("view", "")
+                    # Back to the account the form was sent from: "all" or an id, never text.
+                    shown = view if view == "all" or (view.isascii() and view.isdigit()) else ""
+                    self._redirect(f"/money?account={shown}" if shown else "/money")
                 elif match is not None:
                     key = match.group("kind") + match.group("id")
                     session.flash = self._decide(session, key, form)

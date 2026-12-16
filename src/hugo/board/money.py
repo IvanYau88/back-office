@@ -90,7 +90,9 @@ def _tick(value: float, step: float) -> str:
     return f"${value:.0f}"
 
 
-def value_chart(series: Sequence[tuple[str, float, float]], *, cost_line: bool) -> str:
+def value_chart(
+    series: Sequence[tuple[str, float, float]], *, cost_line: bool, cost_name: str = "cost"
+) -> str:
     """Value over about three months, a line with a soft fill, against what was paid in as a
     dashed line labelled at its end. Ticks are round dollars on a muted grid."""
     if len(series) < 2:
@@ -127,12 +129,12 @@ def value_chart(series: Sequence[tuple[str, float, float]], *, cost_line: bool) 
         cost = (
             f'<polyline class="c-line" points="{cost_points}"/>'
             f'<text class="axis" x="{HERO_W - HERO_R}" y="{label_y:.1f}" text-anchor="end">'
-            f"cost {_e(whole(last[2]))}</text>"
+            f"{_e(cost_name)} {_e(whole(last[2]))}</text>"
         )
     hover = "".join(
         f'<rect class="hit" x="{x(points.index(p)) - 6:.1f}" y="{HERO_T}" width="12" '
         f'height="{plot_h}"><title>{_e(_day(p[0]))}: value {_e(dollars(p[1]))}'
-        + (f", cost {_e(dollars(p[2]))}" if cost_line else "")
+        + (f", {_e(cost_name)} {_e(dollars(p[2]))}" if cost_line else "")
         + "</title></rect>"
         for p in _thin(points, HOVER_POINTS)
     )
@@ -145,10 +147,11 @@ def value_chart(series: Sequence[tuple[str, float, float]], *, cost_line: bool) 
     if cost_line:
         legend += (
             f'<line class="c-key" x1="{mid + 4}" x2="{mid + 20}" y1="{key_y - 4}" '
-            f'y2="{key_y - 4}"/><text class="axis" x="{mid + 28}" y="{key_y}">cost</text>'
+            f'y2="{key_y - 4}"/><text class="axis" x="{mid + 28}" y="{key_y}">'
+            f"{_e(cost_name)}</text>"
         )
     said = f"Value {dollars(last[1])} on {_day(last[0])}" + (
-        f", against cost {dollars(last[2])}" if cost_line else ""
+        f", against {cost_name} {dollars(last[2])}" if cost_line else ""
     )
     return (
         f'<svg class="hero-chart" viewBox="0 0 {HERO_W} {HERO_H}" role="img" '
@@ -248,10 +251,10 @@ def hero(page: MoneyPage, scope: Scope, today: str) -> str:
                 f'<span class="chg muted">{_e(when)} '
                 f"{_e(percent(scope.day_return, sign=True))}</span>"
             )
-    has_cost = bool(scope.holdings)
-    return (
-        f'<div class="hero">{"".join(parts)}</div>{value_chart(scope.series, cost_line=has_cost)}'
-    )
+    # The line is what was paid in; with cash in the scope it counts the cash too, and says so.
+    name = "cost + cash" if scope.holdings and scope.cash > 0 else "cost"
+    chart = value_chart(scope.series, cost_line=bool(scope.holdings), cost_name=name)
+    return f'<div class="hero">{"".join(parts)}</div>{chart}'
 
 
 def _fund_meter(fund: Meter) -> str:
@@ -450,8 +453,11 @@ def _options(page: MoneyPage, *, holds_shares: bool) -> str:
     )
 
 
-def forms(page: MoneyPage, csrf: str, today: str) -> str:
-    token = f'<input type="hidden" name="csrf" value="{_e(csrf)}">'
+def forms(page: MoneyPage, csrf: str, today: str, view: str = "all") -> str:
+    token = (
+        f'<input type="hidden" name="csrf" value="{_e(csrf)}">'
+        f'<input type="hidden" name="view" value="{_e(view)}">'
+    )
     kinds = "".join(f'<option value="{k.value}">{_e(n)}</option>' for k, n in KIND_NAMES.items())
     trade = _options(page, holds_shares=True)
     every = _options(page, holds_shares=False)
@@ -544,7 +550,7 @@ def main(page: MoneyPage, *, csrf: str, today: str, account: str | None = None) 
         f"{lower}"
         '<section class="panel" aria-labelledby="rec-h"><div class="run-head">'
         '<h2 id="rec-h">Record a change</h2><span class="stamp">what you did at Vanguard; '
-        f"Hugo cannot trade</span></div>{forms(page, csrf, today)}</section>"
+        f"Hugo cannot trade</span></div>{forms(page, csrf, today, scope.key)}</section>"
     )
 
 
