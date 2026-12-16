@@ -60,3 +60,8 @@ reaction_poll_minutes = 3    # how often the bot checks its own messages for rea
 listen = "127.0.0.1"
 port = 8765
 tailscale = false
+
+[jobs]
+# Job tracking (`hugo jobs`), built from important mail and the owner's own entries.
+after_triage = true  # the runtime tracks new mail after each triage, read-only
+quiet_days = 14      # an open application with no news this long gets one follow-up nudge

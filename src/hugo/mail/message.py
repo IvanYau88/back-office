@@ -96,6 +96,7 @@ class MailMessage:
     automatic_sender: bool  # noreply@, notifications@ and similar
     hidden_characters: bool  # the subject or sender name carried characters a reader cannot see
     authenticated: bool = False  # the receiving server saw SPF or DKIM pass for sender_domain
+    references: tuple[str, ...] = ()  # the References header's Message-IDs, newest last
 
     @property
     def bulk(self) -> bool:
@@ -130,7 +131,17 @@ def parse_message(raw: bytes) -> MailMessage:
         automatic_sender=bool(address) and _AUTOMATIC_SENDER.match(address) is not None,
         hidden_characters=hidden_in_name + hidden_in_subject > 0,
         authenticated=sender_authenticated(message, address),
+        references=_references(_header(message, "References")),
     )
+
+
+MAX_REFERENCES = 20
+_MESSAGE_ID = re.compile(r"<[^<>\s]{1,298}>")
+
+
+def _references(raw: str) -> tuple[str, ...]:
+    """The last `MAX_REFERENCES` Message-IDs of a References header."""
+    return tuple(_MESSAGE_ID.findall(raw)[-MAX_REFERENCES:])
 
 
 # The authserv-id Yahoo's receiving servers put on the Authentication-Results header they add.

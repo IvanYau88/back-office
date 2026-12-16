@@ -17,6 +17,7 @@ from pathlib import Path
 from hugo.brain.mailstate import ACCOUNT
 from hugo.brain.store import Actor, Brain, LogKind, Run
 from hugo.config import AppConfig
+from hugo.jobsearch.run import track_ledger
 from hugo.mail.imap import MailClient
 from hugo.model.client import ModelClient
 from hugo.runtime.actions import propose_moves
@@ -125,6 +126,11 @@ class TriageJob:
             report = triage_in_run(
                 brain, run, model, mail, skill, plan=plan, history_days=config.triage.history_days
             )
+            tracked = (
+                track_ledger(brain, run, model, mail, config, now=self._clock())
+                if config.jobs.after_triage
+                else None
+            )
         finally:
             mail.close()
         errors = sum(1 for e in report.emails if e.status == "model_error")
@@ -145,11 +151,13 @@ class TriageJob:
             needs_owner=[
                 (f"yahoo:{r['folder']}:{r['uidvalidity']}:{r['uid']}", r["message_id"])
                 for r in rows
-            ],
+            ]
+            + [(f"jobs:{e.ref}", e.message_id) for e in (tracked.needs_owner if tracked else [])],
             counts={
                 "emails": len(report.emails),
                 "skipped": report.skipped,
                 "actions_proposed": len(proposed),
+                "job_emails": len(tracked.emails) if tracked else 0,
             },
         )
 

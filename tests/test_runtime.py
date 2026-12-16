@@ -19,6 +19,7 @@ from hugo.brain.mailstate import MessageRecord, record_message
 from hugo.brain.store import Brain, Run, UnsafeLogDataError
 from hugo.cli import main
 from hugo.config import AppConfig, ConfigError, RuntimeConfig
+from hugo.jobsearch import store as jobs_store
 from hugo.mail.imap import MailClient, MailError
 from hugo.model.backends import make_backend
 from hugo.model.client import ModelClient
@@ -538,7 +539,7 @@ def test_nightly_triage_runs_the_dry_run_triage_through_the_worker(
     report = worker.run_once()
     assert report is not None
     assert report.status == "done", report
-    assert report.counts == {"emails": 6, "skipped": 0, "actions_proposed": 4}
+    assert report.counts == {"emails": 6, "skipped": 0, "actions_proposed": 4, "job_emails": 0}
     assert store.event(world.brain, event_id).status is EventStatus.DONE
     assert world.imap.changes() == []  # a dry run: EXAMINE only, no SELECT and no MOVE
     assert all(n == 1 for n in world.decisions().values())
@@ -575,6 +576,30 @@ def test_a_worker_killed_during_a_model_call_retries_once_and_repeats_nothing(
     assert lost == 1
 
 
+def test_job_tracking_runs_after_the_nightly_triage_and_sets_a_followup(
+    tmp_path: Path, config: AppConfig
+) -> None:
+    world = triage_world(tmp_path, config)
+    world.ollama.answers[0] = json.dumps({"label": "important"})  # Dana's pitch
+    world.ollama.answers += [
+        json.dumps({"match": "new"}),
+        json.dumps({"company_quote": "", "role_quote": ""}),
+        json.dumps({"stage": "no_change"}),
+    ]
+    nightly(world)
+    worker = world.worker("w")
+    worker.start()
+    report = worker.run_once()
+    assert report is not None
+    assert report.status == "done", report
+    assert report.counts["job_emails"] == 1
+    (app,) = jobs_store.applications(world.brain)
+    assert (app.company, app.stage) == ("Growthco", "applied")
+    assert store.timer(world.brain, f"application-followup:{app.id}") is not None
+    assert world.imap.changes() == []
+    assert world.ollama.answers == []
+
+
 def test_a_worker_killed_after_the_work_but_before_the_commit_repeats_nothing(
     tmp_path: Path, config: AppConfig
 ) -> None:
@@ -596,7 +621,7 @@ def test_a_worker_killed_after_the_work_but_before_the_commit_repeats_nothing(
     report = restarted.run_once()
     assert report is not None
     assert report.status == "done"
-    assert report.counts == {"emails": 0, "skipped": 6, "actions_proposed": 0}
+    assert report.counts == {"emails": 0, "skipped": 6, "actions_proposed": 0, "job_emails": 0}
     assert store.event(world.brain, event_id).attempts == 2
     assert all(n == 1 for n in world.decisions().values())
     assert len(world.decisions()) == 6

@@ -39,11 +39,13 @@ class EventKind(StrEnum):
     NEW_MAIL = "new_mail"
     ACTION_APPROVED = "action_approved"
     DISCORD_REACTION = "discord_reaction"
+    APPLICATION_FOLLOWUP = "application_followup"
 
 
 class TimerAction(StrEnum):
     TRIAGE_NIGHTLY = "triage_nightly"  # makes a triage_nightly event
     MAIL_POLL = "mail_poll"  # checks the inbox, and makes a new_mail event if mail arrived
+    APPLICATION_FOLLOWUP = "application_followup"  # a quiet application's one follow-up
 
 
 @dataclass(frozen=True)

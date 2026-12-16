@@ -24,6 +24,7 @@ from hugo.brain.store import Brain, FactStatus
 from hugo.config import DEV_SET, TEST_SET, AppConfig, ConfigError, load_config
 from hugo.evals.commands import add_eval_commands, set_argument
 from hugo.evals.dataset import EvalError
+from hugo.jobsearch.commands import add_jobs_commands
 from hugo.learn.commands import add_learn_commands
 from hugo.mail.imap import MailClient, MailError
 from hugo.mail.policy import MailPolicyError
@@ -106,6 +107,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_learn_commands(groups)
     add_runtime_commands(groups)
     add_board_commands(groups)
+    add_jobs_commands(groups)
 
     memory = groups.add_parser("memory", help="the memory mirror and recall").add_subparsers(
         dest="action", required=True

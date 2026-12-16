@@ -11,6 +11,7 @@ from hugo.brain.db import BrainError
 from hugo.brain.mirror import mirror_after_runs
 from hugo.brain.store import Actor, Brain, LogKind
 from hugo.config import AppConfig
+from hugo.jobsearch.followup import FollowupJob
 from hugo.notify.discord import DiscordBot
 from hugo.notify.dispatch import dispatch, recover_sending, summary
 from hugo.notify.policy import TEST_MESSAGE, NotifyPolicyError
@@ -133,6 +134,7 @@ def _worker(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
                 config, open_mail=lambda live: mail_client(config, live=live), clock=system_clock
             ),
             EventKind.DISCORD_REACTION: ReactionJob(config),
+            EventKind.APPLICATION_FOLLOWUP: FollowupJob(config),
         },
         clock=system_clock,
         db_path=config.paths.state_db,

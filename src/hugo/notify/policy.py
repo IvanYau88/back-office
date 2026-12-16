@@ -37,7 +37,8 @@ _SNOWFLAKE = re.compile(r"[1-9]\d{16,19}")
 _TOKEN = re.compile(r"[A-Za-z0-9_.-]{50,120}")
 _COUNT = r"[1-9]\d{0,3}"
 _PART = re.compile(
-    rf"(?P<n>{_COUNT}) (?P<what>emails? needs? you|Hugo jobs? needs? you|actions? waits? for you)"
+    rf"(?P<n>{_COUNT}) (?P<what>emails? needs? you|Hugo jobs? needs? you|actions? waits? for you"
+    rf"|applications? needs? a follow-up)"
 )
 
 
@@ -94,15 +95,15 @@ def check_request(method: str, path: str, *, channel: str) -> str:
     return path
 
 
-def message(*, emails: int, jobs: int, actions: int = 0) -> str:
+def message(*, emails: int, jobs: int, actions: int = 0, followups: int = 0) -> str:
     """The one sentence for these counts, such as "2 emails need you and 1 action waits for
     you, check Hugo." Code writes it; nothing stored goes in it."""
-    if min(emails, jobs, actions) < 0 or emails + jobs + actions == 0:
+    if min(emails, jobs, actions, followups) < 0 or emails + jobs + actions + followups == 0:
         raise NotifyPolicyError("a notification needs something to tell")
-    return check_message(_sentence(emails, jobs, actions))
+    return check_message(_sentence(emails, jobs, actions, followups))
 
 
-def _sentence(emails: int, jobs: int, actions: int) -> str:
+def _sentence(emails: int, jobs: int, actions: int, followups: int = 0) -> str:
     parts = []
     if emails:
         parts.append("1 email needs you" if emails == 1 else f"{emails} emails need you")
@@ -111,6 +112,12 @@ def _sentence(emails: int, jobs: int, actions: int) -> str:
     if actions:
         parts.append(
             "1 action waits for you" if actions == 1 else f"{actions} actions wait for you"
+        )
+    if followups:
+        parts.append(
+            "1 application needs a follow-up"
+            if followups == 1
+            else f"{followups} applications need a follow-up"
         )
     head = ", ".join(parts[:-1])
     text = f"{head} and {parts[-1]}" if head else parts[-1]
@@ -121,7 +128,7 @@ def check_message(text: str) -> str:
     """`text`, if it is exactly the sentence `message` builds for its own counts."""
     if text == TEST_MESSAGE:
         return text
-    counts = {"email": 0, "job": 0, "action": 0}
+    counts = {"email": 0, "job": 0, "action": 0, "application": 0}
     for match in _PART.finditer(text):
         word = match.group("what").split()[0].rstrip("s")
         key = "job" if word == "Hugo" else word
@@ -129,7 +136,7 @@ def check_message(text: str) -> str:
             raise NotifyPolicyError("a notification may only be one of Hugo's fixed sentences")
         counts[key] = int(match.group("n"))
     if not any(counts.values()) or text != _sentence(
-        counts["email"], counts["job"], counts["action"]
+        counts["email"], counts["job"], counts["action"], counts["application"]
     ):
         raise NotifyPolicyError("a notification may only be one of Hugo's fixed sentences")
     return text

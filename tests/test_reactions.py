@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from hugo.brain.db import SCHEMA_VERSION, migrate
+from hugo.brain.db import migrate
 from hugo.brain.store import Brain
 from hugo.config import AppConfig, NotifyChannel, NotifyConfig, RuntimeConfig
 from hugo.notify.discord import DiscordBot
@@ -418,7 +418,7 @@ def test_migration_10_keeps_every_row_and_lets_an_entry_be_sent_again(tmp_path: 
         INSERT INTO notify_items VALUES (3, 4);
         """
     )
-    assert migrate(conn) == SCHEMA_VERSION == 10
+    assert migrate(conn, target=10) == 10
     assert tuple(conn.execute("SELECT id, kind FROM events").fetchone()) == (9, "action_approved")
     send = conn.execute("SELECT kind, discord_message, reactions_added FROM notify_sends")
     assert tuple(send.fetchone()) == ("nudge", None, 0)

@@ -29,7 +29,7 @@ from hugo.brain.store import Actor, Brain, LogKind, Run
 from hugo.config import NotifyChannel, NotifyConfig, quiet_window
 from hugo.notify.discord import SendResult
 from hugo.notify.policy import message
-from hugo.runtime.base import ACTION_WAITING, EMAIL_NEEDS_OWNER
+from hugo.runtime.base import ACTION_WAITING, APPLICATION_QUIET, EMAIL_NEEDS_OWNER
 from hugo.runtime.clock import iso
 from hugo.runtime.store import LazyRun, LeaseLostError, lazy_run
 from hugo.runtime.worker import EVENT_NEEDS_OWNER
@@ -56,6 +56,9 @@ class DispatchReport:
     send_id: int | None
     status: str  # sent, retry, failed, held, or nothing
     why: str | None = None
+
+
+type Counts = tuple[int, int, int, int]  # emails, jobs, actions, follow-ups
 
 
 def in_quiet_hours(window: str, zone: ZoneInfo, now: datetime) -> bool:
@@ -108,8 +111,10 @@ def dispatch(
         claimed = _claim(brain, lazy, config, holder=holder, now=now)
         if isinstance(claimed, DispatchReport):
             return claimed
-        send_id, emails, jobs, actions, attempt = claimed
-        result = sender.send(message(emails=emails, jobs=jobs, actions=actions))
+        send_id, (emails, jobs, actions, followups), attempt = claimed
+        result = sender.send(
+            message(emails=emails, jobs=jobs, actions=actions, followups=followups)
+        )
         report = _record(brain, lazy.get(), send_id, attempt, result, sender=sender, now=now)
         if result.ok and result.message_id:
             add_reactions(brain, lazy.get(), sender, send_id, result.message_id)
@@ -140,7 +145,7 @@ def add_reactions(brain: Brain, run: Run, sender: Reactor, send_id: int, message
 
 def _claim(
     brain: Brain, lazy: LazyRun, config: NotifyConfig, *, holder: str, now: datetime
-) -> DispatchReport | tuple[int, int, int, int, int]:
+) -> DispatchReport | tuple[int, Counts, int]:
     """Claim the next send, and commit the claim before anything is sent."""
     with brain.transaction():
         held = brain.conn.execute(
@@ -171,10 +176,15 @@ def _claim(
         if sent_today >= config.max_per_day:
             return DispatchReport(None, "held", "daily limit")
         run = lazy.get()
-        emails, jobs, actions = _counts(brain, new)
+        emails, jobs, actions, followups = _counts(brain, new)
         if due:
             again = still_open(brain, due)
-            emails, jobs, actions = emails + again[0], jobs + again[1], actions + again[2]
+            emails, jobs, actions, followups = (
+                emails + again[0],
+                jobs + again[1],
+                actions + again[2],
+                followups + again[3],
+            )
             brain.conn.executemany(
                 "UPDATE outbox SET remind_at = NULL WHERE id = ?", [(i,) for i in due]
             )
@@ -183,16 +193,27 @@ def _claim(
             kind = "nudge" if len(new) > len(due) else "reminder"
             cursor = brain.conn.execute(
                 "INSERT INTO notify_sends (channel, status, kind, emails, jobs, actions, "
-                "not_before, created_at, updated_at) VALUES (?, 'retry', ?, ?, ?, ?, ?, ?, ?)",
-                (config.channel.value, kind, emails, jobs, actions, iso(now), iso(now), iso(now)),
+                "followups, not_before, created_at, updated_at) "
+                "VALUES (?, 'retry', ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    config.channel.value,
+                    kind,
+                    emails,
+                    jobs,
+                    actions,
+                    followups,
+                    iso(now),
+                    iso(now),
+                    iso(now),
+                ),
             )
             send_id, not_before, attempts = int(cursor.lastrowid or 0), iso(now), 0
         else:
             send_id, not_before, attempts = retry["id"], retry["not_before"], retry["attempts"]
             brain.conn.execute(
                 "UPDATE notify_sends SET emails = emails + ?, jobs = jobs + ?, "
-                "actions = actions + ?, updated_at = ? WHERE id = ?",
-                (emails, jobs, actions, iso(now), send_id),
+                "actions = actions + ?, followups = followups + ?, updated_at = ? WHERE id = ?",
+                (emails, jobs, actions, followups, iso(now), send_id),
             )
         brain.conn.executemany(
             "INSERT INTO notify_items (outbox_id, send_id) VALUES (?, ?)",
@@ -211,6 +232,7 @@ def _claim(
                     "emails": emails,
                     "jobs": jobs,
                     "actions": actions,
+                    "followups": followups,
                 },
             )
         if not_before > iso(now):
@@ -221,7 +243,7 @@ def _claim(
             (attempt, iso(now), send_id),
         )
         row = brain.conn.execute(
-            "SELECT emails, jobs, actions FROM notify_sends WHERE id = ?", (send_id,)
+            "SELECT emails, jobs, actions, followups FROM notify_sends WHERE id = ?", (send_id,)
         ).fetchone()
         brain.log(
             run,
@@ -230,7 +252,8 @@ def _claim(
             item_ref=f"send:{send_id}",
             data={"change": "send_started", "attempt": attempt, "channel": config.channel.value},
         )
-    return send_id, row["emails"], row["jobs"], row["actions"], attempt
+    counts = (row["emails"], row["jobs"], row["actions"], row["followups"])
+    return send_id, counts, attempt
 
 
 def _due_reminders(brain: Brain, lazy: LazyRun, *, now: datetime) -> list[int]:
@@ -257,14 +280,14 @@ def _due_reminders(brain: Brain, lazy: LazyRun, *, now: datetime) -> list[int]:
     return due
 
 
-def still_open(brain: Brain, outbox_ids: Sequence[int]) -> tuple[int, int, int]:
+def still_open(brain: Brain, outbox_ids: Sequence[int]) -> Counts:
     """Counts of what these entries reported that still needs the owner: every email, a job
-    whose event still needs them, an action still pending."""
+    whose event still needs them, an action still pending, an application still quiet."""
     marks = ",".join("?" * len(outbox_ids))
     rows = brain.conn.execute(
         f"SELECT what, pointer FROM reported WHERE outbox_id IN ({marks})", tuple(outbox_ids)
     ).fetchall()
-    emails = jobs = actions = 0
+    emails = jobs = actions = followups = 0
     for row in rows:
         kind, _, ident = row["pointer"].partition(":")
         if row["what"] == EMAIL_NEEDS_OWNER:
@@ -273,7 +296,22 @@ def still_open(brain: Brain, outbox_ids: Sequence[int]) -> tuple[int, int, int]:
             jobs += _exists(brain, "events", int(ident), "needs_owner")
         elif row["what"] == ACTION_WAITING and kind == "action" and ident.isdigit():
             actions += _exists(brain, "pending_actions", int(ident), "pending")
-    return emails, jobs, actions
+        elif row["what"] == APPLICATION_QUIET and kind == "application":
+            followups += _still_quiet(brain, ident)
+    return emails, jobs, actions, followups
+
+
+def _still_quiet(brain: Brain, ident: str) -> int:
+    """1 if the application `<id>:<last activity>` names is open with no news since."""
+    app_id, _, last_activity = ident.partition(":")
+    if not app_id.isdigit():
+        return 0
+    found = brain.conn.execute(
+        "SELECT 1 FROM applications WHERE id = ? AND merged_into IS NULL AND last_activity = ? "
+        "AND stage IN ('applied', 'screening', 'interviewing', 'offer')",
+        (int(app_id), last_activity),
+    ).fetchone()
+    return 1 if found else 0
 
 
 def _exists(brain: Brain, table: str, row_id: int, status: str) -> int:
@@ -292,9 +330,9 @@ def _schedule_reminders(brain: Brain, send_id: int, *, now: datetime) -> None:
     )
 
 
-def _counts(brain: Brain, outbox_ids: Sequence[int]) -> tuple[int, int, int]:
+def _counts(brain: Brain, outbox_ids: Sequence[int]) -> Counts:
     if not outbox_ids:
-        return 0, 0, 0
+        return 0, 0, 0, 0
     marks = ",".join("?" * len(outbox_ids))
     rows = brain.conn.execute(
         f"SELECT what, count(*) AS n FROM reported WHERE outbox_id IN ({marks}) GROUP BY what",
@@ -305,6 +343,7 @@ def _counts(brain: Brain, outbox_ids: Sequence[int]) -> tuple[int, int, int]:
         counts.get(EMAIL_NEEDS_OWNER, 0),
         counts.get(EVENT_NEEDS_OWNER, 0),
         counts.get(ACTION_WAITING, 0),
+        counts.get(APPLICATION_QUIET, 0),
     )
 
 

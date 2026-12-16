@@ -27,7 +27,13 @@ from pathlib import Path
 
 from hugo.brain.store import Brain, Run, RunStatus
 from hugo.config import AppConfig
-from hugo.runtime.base import ACTION_WAITING, EMAIL_NEEDS_OWNER, Job, JobResult
+from hugo.runtime.base import (
+    ACTION_WAITING,
+    APPLICATION_QUIET,
+    EMAIL_NEEDS_OWNER,
+    Job,
+    JobResult,
+)
 from hugo.runtime.clock import Clock, iso
 from hugo.runtime.store import (
     RUNTIME_SKILL,
@@ -194,9 +200,13 @@ class Worker:
             new = [(EMAIL_NEEDS_OWNER, p, mid) for p, mid in result.needs_owner if p not in seen]
             waiting = already_reported(brain, ACTION_WAITING, result.actions_waiting)
             actions = [(ACTION_WAITING, p, "") for p in result.actions_waiting if p not in waiting]
-            if new or actions:
-                text = _outbox_text(emails=len(new), actions=len(actions))
-                report.outbox_id = add_outbox(brain, run, text, reported=new + actions, now=now)
+            told = already_reported(brain, APPLICATION_QUIET, result.quiet_applications)
+            quiet = [(APPLICATION_QUIET, p, "") for p in result.quiet_applications if p not in told]
+            if new or actions or quiet:
+                text = _outbox_text(emails=len(new), actions=len(actions), followups=len(quiet))
+                report.outbox_id = add_outbox(
+                    brain, run, text, reported=new + actions + quiet, now=now
+                )
             else:
                 nothing_to_send(brain, run)
             brain.finish_run(run, RunStatus.DONE, {"events": len(claimed), **result.counts})
@@ -271,7 +281,7 @@ class Worker:
                 sleep(IDLE_SECONDS)
 
 
-def _outbox_text(*, emails: int, actions: int) -> str:
+def _outbox_text(*, emails: int, actions: int, followups: int = 0) -> str:
     """Vague on purpose: no sender, subject, or content, ever."""
     parts = []
     if emails:
@@ -280,7 +290,14 @@ def _outbox_text(*, emails: int, actions: int) -> str:
         parts.append(
             "1 action waits for you" if actions == 1 else f"{actions} actions wait for you"
         )
-    return f"{' and '.join(parts)}, check Hugo"
+    if followups:
+        parts.append(
+            "1 application needs a follow-up"
+            if followups == 1
+            else f"{followups} applications need a follow-up"
+        )
+    head = ", ".join(parts[:-1])
+    return f"{head} and {parts[-1]}, check Hugo" if head else f"{parts[-1]}, check Hugo"
 
 
 def _pause(point: str) -> None:

@@ -360,6 +360,116 @@ _REACTIONS_MIGRATION = (
     """
 )
 
+# 12: see _MIGRATIONS. Rebuilt tables keep every row, id, and AUTOINCREMENT counter.
+_FOLLOWUP_MIGRATION = (
+    """
+    CREATE TABLE new_events (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        source     TEXT NOT NULL CHECK (source IN ('timer', 'mail', 'owner', 'discord')),
+        source_id  TEXT NOT NULL CHECK (length(source_id) BETWEEN 1 AND 200),
+        kind       TEXT NOT NULL CHECK (kind IN ('triage_nightly', 'new_mail',
+                                                 'action_approved', 'discord_reaction',
+                                                 'application_followup')),
+        payload    TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(payload)),
+        status     TEXT NOT NULL CHECK (status IN ('pending', 'running', 'done', 'needs_owner')),
+        attempts   INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+        last_error TEXT CHECK (last_error IS NULL OR length(last_error) <= 200),
+        run_id     TEXT REFERENCES runs (id),
+        created_at TEXT NOT NULL,
+        not_before TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        done_at    TEXT,
+        UNIQUE (source, source_id),
+        CHECK (status IS NOT 'running' OR run_id IS NOT NULL),
+        CHECK ((status IN ('done', 'needs_owner')) = (done_at IS NOT NULL))
+    ) STRICT;
+    INSERT INTO new_events SELECT id, source, source_id, kind, payload, status, attempts,
+        last_error, run_id, created_at, not_before, updated_at, done_at FROM events ORDER BY id;
+    """
+    + _keep_sequence("events")
+    + """
+    DROP TABLE events;
+    ALTER TABLE new_events RENAME TO events;
+    CREATE INDEX events_status ON events (status, not_before);
+
+    CREATE TABLE new_timers (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        name       TEXT NOT NULL UNIQUE CHECK (length(name) BETWEEN 1 AND 80),
+        kind       TEXT NOT NULL CHECK (kind IN ('schedule', 'followup')),
+        action     TEXT NOT NULL CHECK (action IN ('triage_nightly', 'mail_poll',
+                                                   'application_followup')),
+        recurrence TEXT CHECK (recurrence IS NULL OR json_valid(recurrence)),
+        next_due   TEXT,
+        last_fired TEXT,
+        status     TEXT NOT NULL CHECK (status IN ('active', 'done')),
+        state      TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(state)),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        CHECK ((kind IS 'schedule') = (recurrence IS NOT NULL)),
+        CHECK (status IS NOT 'active' OR next_due IS NOT NULL)
+    ) STRICT;
+    INSERT INTO new_timers SELECT id, name, kind, action, recurrence, next_due, last_fired,
+        status, state, created_at, updated_at FROM timers ORDER BY id;
+    """
+    + _keep_sequence("timers")
+    + """
+    DROP TABLE timers;
+    ALTER TABLE new_timers RENAME TO timers;
+
+    CREATE TABLE new_reported (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        what        TEXT NOT NULL CHECK (what IN ('email_needs_owner', 'event_needs_owner',
+                                                  'action_waiting', 'application_quiet')),
+        pointer     TEXT NOT NULL CHECK (length(pointer) BETWEEN 1 AND 200),
+        message_id  TEXT NOT NULL DEFAULT '',
+        outbox_id   INTEGER NOT NULL REFERENCES outbox (id),
+        reported_at TEXT NOT NULL,
+        UNIQUE (what, pointer)
+    ) STRICT;
+    INSERT INTO new_reported SELECT id, what, pointer, message_id, outbox_id, reported_at
+        FROM reported ORDER BY id;
+    """
+    + _keep_sequence("reported")
+    + """
+    DROP TABLE reported;
+    ALTER TABLE new_reported RENAME TO reported;
+
+    CREATE TABLE new_notify_sends (
+        id              INTEGER PRIMARY KEY AUTOINCREMENT,
+        channel         TEXT NOT NULL CHECK (channel IN ('discord')),
+        status          TEXT NOT NULL CHECK (status IN ('sending', 'retry', 'sent', 'failed',
+                                                       'unknown')),
+        emails          INTEGER NOT NULL CHECK (emails >= 0),
+        jobs            INTEGER NOT NULL CHECK (jobs >= 0),
+        actions         INTEGER NOT NULL DEFAULT 0 CHECK (actions >= 0),
+        followups       INTEGER NOT NULL DEFAULT 0 CHECK (followups >= 0),
+        attempts        INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+        last_error      TEXT CHECK (last_error IS NULL OR length(last_error) <= 200),
+        not_before      TEXT NOT NULL,
+        created_at      TEXT NOT NULL,
+        updated_at      TEXT NOT NULL,
+        sent_at         TEXT,
+        kind            TEXT NOT NULL DEFAULT 'nudge' CHECK (kind IN ('nudge', 'reminder')),
+        discord_channel TEXT CHECK (discord_channel IS NULL OR discord_channel GLOB '[1-9][0-9]*'),
+        discord_message TEXT CHECK (discord_message IS NULL OR discord_message GLOB '[1-9][0-9]*'),
+        reactions_added INTEGER NOT NULL DEFAULT 0 CHECK (reactions_added IN (0, 1)),
+        CHECK ((status IS 'sent') = (sent_at IS NOT NULL)),
+        CHECK (emails + jobs + actions + followups > 0)
+    ) STRICT;
+    INSERT INTO new_notify_sends (id, channel, status, emails, jobs, actions, attempts,
+        last_error, not_before, created_at, updated_at, sent_at, kind, discord_channel,
+        discord_message, reactions_added)
+        SELECT id, channel, status, emails, jobs, actions, attempts, last_error, not_before,
+               created_at, updated_at, sent_at, kind, discord_channel, discord_message,
+               reactions_added FROM notify_sends ORDER BY id;
+    """
+    + _keep_sequence("notify_sends")
+    + """
+    DROP TABLE notify_sends;
+    ALTER TABLE new_notify_sends RENAME TO notify_sends;
+    """
+)
+
 _MIGRATIONS: tuple[str, ...] = (
     # 1: the first schema.
     """
@@ -669,6 +779,66 @@ _MIGRATIONS: tuple[str, ...] = (
     # carried by several sends (its first nudge, then daily reminders), so `notify_items` is
     # rebuilt with a two-column key, and `events` takes a new source and kind.
     _REACTIONS_MIGRATION,
+    # 11: job tracking. An application is the owner's job search at one company for one role.
+    # `owner_set` maps each field the owner set to when, so a model or code change never
+    # overwrites it. An email belongs to at most one application, by Message-ID, with how it
+    # was linked and the stage change it caused; `job_mail` records what tracking decided for
+    # every email it looked at, so nothing is asked twice and the owner's unlink sticks. Only
+    # pointers and short fields are stored, never a body.
+    """
+    CREATE TABLE applications (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        company       TEXT NOT NULL CHECK (length(company) BETWEEN 1 AND 100),
+        role          TEXT NOT NULL DEFAULT '' CHECK (length(role) <= 120),
+        stage         TEXT NOT NULL CHECK (stage IN ('applied', 'screening', 'interviewing',
+                                                     'offer', 'rejected', 'withdrawn',
+                                                     'closed')),
+        source        TEXT NOT NULL CHECK (source IN ('mail', 'owner')),
+        first_seen    TEXT NOT NULL,
+        last_activity TEXT NOT NULL,
+        next_step_due TEXT CHECK (next_step_due IS NULL OR date(next_step_due) IS next_step_due),
+        notes         TEXT NOT NULL DEFAULT '' CHECK (length(notes) <= 500),
+        owner_set     TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(owner_set)),
+        merged_into   INTEGER REFERENCES applications (id),
+        run_id        TEXT NOT NULL REFERENCES runs (id),
+        updated_at    TEXT NOT NULL,
+        CHECK (merged_into IS NULL OR merged_into IS NOT id)
+    ) STRICT;
+    CREATE INDEX applications_stage ON applications (stage);
+
+    CREATE TABLE application_emails (
+        id             INTEGER PRIMARY KEY AUTOINCREMENT,
+        application_id INTEGER NOT NULL REFERENCES applications (id),
+        message_id     TEXT NOT NULL UNIQUE CHECK (length(message_id) BETWEEN 3 AND 300),
+        sender         TEXT NOT NULL DEFAULT '' CHECK (length(sender) <= 254),
+        sent_at        TEXT NOT NULL DEFAULT '',
+        linked_by      TEXT NOT NULL CHECK (linked_by IN ('thread', 'sender', 'domain', 'model',
+                                                          'new', 'owner')),
+        stage_before   TEXT,
+        stage_after    TEXT,
+        stage_by       TEXT CHECK (stage_by IS NULL OR stage_by IN ('model', 'owner')),
+        run_id         TEXT NOT NULL REFERENCES runs (id),
+        linked_at      TEXT NOT NULL,
+        CHECK ((stage_after IS NULL) = (stage_by IS NULL)),
+        CHECK (stage_after IS NULL OR stage_after IS NOT stage_before)
+    ) STRICT;
+    CREATE INDEX application_emails_app ON application_emails (application_id);
+    CREATE INDEX application_emails_sender ON application_emails (sender);
+
+    CREATE TABLE job_mail (
+        message_id TEXT PRIMARY KEY CHECK (length(message_id) BETWEEN 3 AND 300),
+        status     TEXT NOT NULL CHECK (status IN ('linked', 'not_job_related', 'needs_owner',
+                                                   'owner_unlinked')),
+        decided_by TEXT NOT NULL CHECK (decided_by IN ('code', 'model', 'owner')),
+        run_id     TEXT NOT NULL REFERENCES runs (id),
+        updated_at TEXT NOT NULL
+    ) STRICT;
+    """,
+    # 12: follow-ups for quiet applications (job tracking on the Stage 6 runtime). A follow-up
+    # timer fires an `application_followup` event, whose outbox entry reports the application
+    # as quiet, and a nudge counts follow-ups as a fourth fixed sentence. `events`, `timers`,
+    # `reported`, and `notify_sends` are rebuilt with every row and id kept.
+    _FOLLOWUP_MIGRATION,
 )
 
 SCHEMA_VERSION = len(_MIGRATIONS)

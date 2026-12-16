@@ -92,6 +92,18 @@ class TriageConfig:
 
 
 @dataclass(frozen=True)
+class JobsConfig:
+    """Job tracking (`hugo jobs`): run after each runtime triage, always a dry run."""
+
+    after_triage: bool = True  # the runtime tracks new recruiting mail after each triage
+    quiet_days: int = 14  # an open application this long without news gets a follow-up
+
+    def __post_init__(self) -> None:
+        if not 1 <= self.quiet_days <= 365:
+            raise ConfigError("jobs.quiet_days must be 1 to 365")
+
+
+@dataclass(frozen=True)
 class RuntimeConfig:
     """The always-on runtime (`hugo runtime`). Schedules are in the owner's time zone and
     stored in UTC; nightly triage is always a dry run."""
@@ -257,6 +269,7 @@ class AppConfig:
     runtime: RuntimeConfig = field(default_factory=RuntimeConfig)
     notify: NotifyConfig = field(default_factory=NotifyConfig)
     board: BoardConfig = field(default_factory=BoardConfig)
+    jobs: JobsConfig = field(default_factory=JobsConfig)
 
 
 _KNOWN_KEYS: dict[str, frozenset[str]] = {
@@ -290,6 +303,7 @@ _KNOWN_KEYS: dict[str, frozenset[str]] = {
         }
     ),
     "board": frozenset({"listen", "port", "tailscale"}),
+    "jobs": frozenset({"after_triage", "quiet_days"}),
 }
 
 
@@ -315,6 +329,7 @@ def parse_config(raw: dict[str, Any], *, base_dir: Path) -> AppConfig:
     runtime = _section(raw, "runtime") if "runtime" in raw else {}
     notify = _section(raw, "notify") if "notify" in raw else {}
     board = _section(raw, "board") if "board" in raw else {}
+    jobs = _section(raw, "jobs") if "jobs" in raw else {}
     return AppConfig(
         model=ModelConfig(
             backend=_backend(model),
@@ -345,6 +360,10 @@ def parse_config(raw: dict[str, Any], *, base_dir: Path) -> AppConfig:
         runtime=_runtime(runtime),
         notify=_notify(notify),
         board=_board(board),
+        jobs=JobsConfig(
+            after_triage=_bool(jobs, "after_triage", "jobs") if "after_triage" in jobs else True,
+            quiet_days=_pos_int(jobs, "quiet_days", "jobs") if "quiet_days" in jobs else 14,
+        ),
     )
 
 
