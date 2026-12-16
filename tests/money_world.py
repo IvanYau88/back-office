@@ -1,9 +1,11 @@
-"""A made-up market and portfolio, offline: deterministic closes, a few quotes, and feeds.
+"""A made-up market and portfolio, offline: seeded random-walk closes, a few quotes, and feeds.
 
 `tests/test_money.py` tests against it, and `seed_money` adds it to the made-up world of
 `tests/board_world.py` for The Hub's screenshots and the screen-plan eval. Never real data.
 """
 
+import random
+import zlib
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
@@ -25,12 +27,38 @@ def trading_days(end: date, count: int) -> list[date]:
     return sorted(days)
 
 
-def walk(ticker: str, days: list[date], *, start: float, drift: float) -> list[Close]:
-    """Deterministic closes: a gentle trend with a wiggle that differs by ticker."""
-    seed = sum(map(ord, ticker))
+MARKET_SEED = 20261216  # fixed, so every run draws the same made-up market
+
+
+def market_moves(count: int) -> list[float]:
+    """The made-up market's daily moves, shared by every ticker: a seeded random walk with
+    calm and rough stretches, so drawdowns and bad days come out of the walk and differ."""
+    rng = random.Random(MARKET_SEED)
+    moves, rough = [], 1.0
+    for _ in range(count):
+        if rng.random() < 0.02:  # now and then the market turns calm or rough for a while
+            rough = rng.choice((0.7, 1.0, 1.0, 1.6))
+        moves.append(rng.gauss(0.0, 0.009 * rough))
+    return moves
+
+
+def walk(
+    ticker: str,
+    days: list[date],
+    *,
+    start: float,
+    drift: float,
+    beta: float = 1.0,
+    spread: float = 0.006,
+    market: Sequence[float] | None = None,
+) -> list[Close]:
+    """Deterministic closes: a seeded random walk that follows the shared market by `beta`,
+    plus moves of its own (`spread`, daily), seeded by the ticker's letters, never `hash()`."""
+    shared = market if market is not None else market_moves(len(days))
+    rng = random.Random(zlib.crc32(ticker.encode()))
     closes, price = [], start
-    for i, day in enumerate(days):
-        price *= 1 + drift + 0.01 * (((i * 7 + seed) % 11) - 5) / 5
+    for day, move in zip(days, shared, strict=False):
+        price *= 1 + drift + beta * move + rng.gauss(0.0, spread)
         closes.append(Close(day, round(price, 4), round(price, 4)))
     return closes
 
@@ -70,13 +98,16 @@ def rss(*items: tuple[str, str], when: str = "Wed, 16 Dec 2026 14:00:00 +0000") 
 def made_up_market(today: date) -> FakeMarket:
     days = trading_days(today, 420)
     fake = FakeMarket()
-    for ticker, start, drift in (
-        ("VTI", 200.0, 0.0006),
-        ("VXUS", 55.0, 0.0003),
-        ("BND", 72.0, 0.00005),
-        ("XOM", 100.0, -0.0001),
+    market = market_moves(len(days))
+    for ticker, start, drift, beta, spread in (
+        ("VTI", 200.0, 0.0003, 1.0, 0.002),
+        ("VXUS", 55.0, 0.0002, 0.85, 0.005),
+        ("BND", 72.0, 0.00005, 0.05, 0.003),
+        ("XOM", 100.0, 0.0005, 0.6, 0.009),
     ):
-        fake.closes_by[ticker] = walk(ticker, days, start=start, drift=drift)
+        fake.closes_by[ticker] = walk(
+            ticker, days, start=start, drift=drift, beta=beta, spread=spread, market=market
+        )
     fake.quotes_by = {
         "BND": Quote("BND", "ETF", "Total Bond", None, None, 3.7, 0.03, None),
         "XOM": Quote("XOM", "EQUITY", "Exxon", 4e11, 14.0, 3.4, None, None),
