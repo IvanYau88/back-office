@@ -11,6 +11,7 @@ from html import escape
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
+from hugo.board import money
 from hugo.board.views import (
     JOB_NAMES,
     RESCUED,
@@ -60,7 +61,6 @@ FIXED_QUESTIONS = {
     "overdue": "Anything overdue",
 }
 LATER_AREAS = (
-    ("wallet", "Money", "Bank imports"),
     ("car", "Car", "Service and insurance"),
     ("house", "House", "Bills and repairs"),
     ("pulse", "Health", "Appointments"),
@@ -221,6 +221,7 @@ def shell(title: str, active: str, data: Hub, ctx: Context, main: str) -> str:
         + _nav_link(
             "/jobs", "brief", "Jobs", on=active == "jobs", count=_count(len(data.jobs.attention))
         )
+        + _nav_link("/money", "wallet", "Money", on=active == "money")
         + "".join(
             f'<span class="off" aria-disabled="true">{_icon(icon)}{name}'
             '<span class="later">Later</span></span>'
@@ -295,6 +296,7 @@ def home_page(data: Hub, ctx: Context) -> str:
         f'<section class="panel" aria-labelledby="run-h">{_last_night(data.run, ctx)}</section>'
         f"{_waiting_panel(data, ctx)}"
         "</div>"
+        f"{money.brief_card(data.money.brief, stale=data.money.stale)}"
         f"{_areas(data, ctx)}"
     )
     return shell("The Hub", "home", data, ctx, main)
@@ -455,6 +457,7 @@ def _areas(data: Hub, ctx: Context) -> str:
         f'<a class="area" href="/jobs"><span class="name">{_icon("brief")}Jobs</span>'
         f'<span class="figure">{len(data.jobs.open)}</span>'
         f'<span class="s">{_e(_jobs_line(data.jobs))}</span></a>'
+        f"{money.area_card(data.money, _icon('wallet'))}"
     )
     cards += "".join(
         f'<div class="area off" data-later="{_e(name)}"><span class="name">{_icon(icon)}{name}'
@@ -874,6 +877,15 @@ def jobs_page(data: Hub, ctx: Context) -> str:
         f"<th>Next</th><th>Last news</th></tr></thead><tbody>{body}</tbody></table></div>"
     )
     return shell("Jobs - The Hub", "jobs", data, ctx, main)
+
+
+# --- Money ------------------------------------------------------------------------------------
+
+
+def money_page(data: Hub, ctx: Context) -> str:
+    today = ctx.now.astimezone(ctx.zone).date().isoformat()
+    main = money.main(data.money, csrf=ctx.csrf, today=today)
+    return shell("Money - The Hub", "money", data, ctx, main)
 
 
 # --- Settings ---------------------------------------------------------------------------------

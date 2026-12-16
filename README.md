@@ -411,7 +411,8 @@ To run both as services, and keep WSL awake for them, follow `deploy/README.md`.
 
 `uv run hugo board serve` serves The Hub on `http://127.0.0.1:8765/`, drawn by code from `state.db` on every request (design: [`docs/design/hub-mockup.html`](docs/design/hub-mockup.html)).
 - **Home:** today's date, a one-line summary, the last triage run (time, dry run or live, duration, emails by label as a bar, and how many were sent to you), "Waiting on you" with logbook stamps, and the area cards.
-  Money, Car, House, and Health say "Later" until their stage, never a made-up number.
+  Money shows the portfolio value and today's screen matches; Car, House, and Health say "Later" until their stage, never a made-up number.
+  After the morning brief job, a brief card shows the last day's change and three headlines.
 - **Decisions:** one card at a time, from pending moves, emails Hugo could not decide, and jobs that kept failing.
   A move shows the sender as "Name <address>", the subject, the folder, and the start of the email's visible text, then the steps it would take and choices with Hugo's pick marked.
   Emails triaged before the ledger kept an excerpt show the card without one.
@@ -436,6 +437,39 @@ To look at it with made-up data, run `uv run python -m tests.board_demo` and sig
 
 It listens only on 127.0.0.1.
 For your phone, [`deploy/README.md`](deploy/README.md) explains Tailscale: the board can listen on this PC's Tailscale address only when `[board] tailscale = true`, and never on a LAN or wildcard address.
+
+## Money
+
+Hugo tracks the holdings you type in, prices them once a day, and computes the numbers with QuantStats on this PC.
+It is read-only: there is no brokerage connection, Hugo cannot trade, and it never stores an account number (an account name with four digits in a row is refused).
+
+```
+uv run hugo money account add "Brokerage" --kind brokerage     # kinds: brokerage, roth_ira, cash
+uv run hugo money buy Brokerage VTI 10 --cost 250.00 --date 2025-03-04
+uv run hugo money sell Brokerage VTI 2 --price 300.00 --date 2026-06-01   # oldest lots first
+uv run hugo money cash set "Cash Plus" 8500 --date 2026-12-01
+uv run hugo money list                                          # accounts, lots, and cash
+uv run hugo money update                                        # the daily job, now
+uv run hugo money report                                        # the stored metrics and matches
+```
+
+The Hub's Money tab has the same four forms.
+Every change writes a `raw_log` entry, without amounts.
+
+- **Prices:** the `money-daily` timer (`[money] daily_at`, 17:00 by default) fetches daily closes for the held tickers, VTI, and the screening universe.
+  Only `src/hugo/money/net.py` fetches them, from an allow-list of Yahoo Finance hosts, sending only ticker symbols.
+  A failed fetch is retried twice, then the board says "prices not updated" with the last real close, never a guessed price.
+- **Metrics:** per account and in total: value, gain against cost, CAGR, volatility, Sharpe, Sortino, max drawdown, historical VaR and CVaR, beta and alpha against VTI, and the correlation between holdings.
+  Returns are time-weighted, so buying more does not count as a gain.
+- **Screen:** starter rules (cheap fund alternatives, diversifiers, quality on sale, steady dividends, and a concentration check) over the committed universe in `money/universe.toml`.
+  Copy `money/rules.example.toml` to `data/money-rules.toml` to change a threshold.
+  Code finds every match; the model may add a one-line reason, which is dropped unless every number in it is one code computed.
+  A match is something to look at, never advice.
+- **News:** headlines from the Yahoo Finance feed for each holding and the CNBC and MarketWatch market feeds, shown exactly as published with their links.
+  The model only sorts each headline into one of your holdings, the market, or other.
+- **Morning brief:** the `money-brief` timer (`[money] brief_at`, 07:30) puts a card on Home and sends one Discord line, "Your morning brief is ready, check Hugo.", with no number in it.
+
+![The Money tab with made-up holdings](docs/hub-money-dark.png)
 
 ## Job tracking
 
@@ -499,6 +533,7 @@ hugo.toml                   the one config file, with no secrets
 .env                        secrets (gitignored)
 data/                       personal data (gitignored)
 skills/                     one Markdown file per job, such as yahoo-triage.md
+money/                      the screening universe and the example rules
 src/hugo/
   config.py                 load and check the config, loopback-only model URL
   model/http.py             the only code that connects to a model server
@@ -520,6 +555,8 @@ src/hugo/
   runtime/                  the always-on runtime: clock, events and timers, scheduler, worker, jobs, approvals, reactions
   notify/                   Stages 6b and 6d: the notify policy, the Discord bot, the dispatcher, reaction polling
   board/                    Stage 6d: The Hub, the private board (server, views, page, static/)
+  money/net.py              the only code that fetches prices and market news
+  money/                    holdings, prices, QuantStats metrics, the screen, news, and the daily job
   wiring.py                 build the model, mail, and Discord clients from the config
   triage/export.py          hugo mail export
   triage/export_add.py      hugo mail export --add

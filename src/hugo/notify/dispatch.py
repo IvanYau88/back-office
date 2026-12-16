@@ -29,7 +29,7 @@ from hugo.brain.store import Actor, Brain, LogKind, Run
 from hugo.config import NotifyChannel, NotifyConfig, quiet_window
 from hugo.notify.discord import SendResult
 from hugo.notify.policy import message
-from hugo.runtime.base import ACTION_WAITING, APPLICATION_QUIET, EMAIL_NEEDS_OWNER
+from hugo.runtime.base import ACTION_WAITING, APPLICATION_QUIET, EMAIL_NEEDS_OWNER, MONEY_BRIEF
 from hugo.runtime.clock import iso
 from hugo.runtime.store import LazyRun, LeaseLostError, lazy_run
 from hugo.runtime.worker import EVENT_NEEDS_OWNER
@@ -58,7 +58,7 @@ class DispatchReport:
     why: str | None = None
 
 
-type Counts = tuple[int, int, int, int]  # emails, jobs, actions, follow-ups
+type Counts = tuple[int, int, int, int, int]  # emails, jobs, actions, follow-ups, briefs
 
 
 def in_quiet_hours(window: str, zone: ZoneInfo, now: datetime) -> bool:
@@ -111,9 +111,11 @@ def dispatch(
         claimed = _claim(brain, lazy, config, holder=holder, now=now)
         if isinstance(claimed, DispatchReport):
             return claimed
-        send_id, (emails, jobs, actions, followups), attempt = claimed
+        send_id, (emails, jobs, actions, followups, briefs), attempt = claimed
         result = sender.send(
-            message(emails=emails, jobs=jobs, actions=actions, followups=followups)
+            message(
+                emails=emails, jobs=jobs, actions=actions, followups=followups, brief=briefs > 0
+            )
         )
         report = _record(brain, lazy.get(), send_id, attempt, result, sender=sender, now=now)
         if result.ok and result.message_id:
@@ -176,25 +178,27 @@ def _claim(
         if sent_today >= config.max_per_day:
             return DispatchReport(None, "held", "daily limit")
         run = lazy.get()
-        emails, jobs, actions, followups = _counts(brain, new)
+        emails, jobs, actions, followups, briefs = _counts(brain, new)
         if due:
             again = still_open(brain, due)
-            emails, jobs, actions, followups = (
+            emails, jobs, actions, followups, briefs = (
                 emails + again[0],
                 jobs + again[1],
                 actions + again[2],
                 followups + again[3],
+                briefs + again[4],
             )
             brain.conn.executemany(
                 "UPDATE outbox SET remind_at = NULL WHERE id = ?", [(i,) for i in due]
             )
             new = new + due
+        briefs = min(briefs, 1)  # one brief is one sentence, however many entries carry it
         if retry is None:
             kind = "nudge" if len(new) > len(due) else "reminder"
             cursor = brain.conn.execute(
                 "INSERT INTO notify_sends (channel, status, kind, emails, jobs, actions, "
-                "followups, not_before, created_at, updated_at) "
-                "VALUES (?, 'retry', ?, ?, ?, ?, ?, ?, ?, ?)",
+                "followups, briefs, not_before, created_at, updated_at) "
+                "VALUES (?, 'retry', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     config.channel.value,
                     kind,
@@ -202,6 +206,7 @@ def _claim(
                     jobs,
                     actions,
                     followups,
+                    briefs,
                     iso(now),
                     iso(now),
                     iso(now),
@@ -212,8 +217,9 @@ def _claim(
             send_id, not_before, attempts = retry["id"], retry["not_before"], retry["attempts"]
             brain.conn.execute(
                 "UPDATE notify_sends SET emails = emails + ?, jobs = jobs + ?, "
-                "actions = actions + ?, followups = followups + ?, updated_at = ? WHERE id = ?",
-                (emails, jobs, actions, followups, iso(now), send_id),
+                "actions = actions + ?, followups = followups + ?, briefs = max(briefs, ?), "
+                "updated_at = ? WHERE id = ?",
+                (emails, jobs, actions, followups, briefs, iso(now), send_id),
             )
         brain.conn.executemany(
             "INSERT INTO notify_items (outbox_id, send_id) VALUES (?, ?)",
@@ -233,6 +239,7 @@ def _claim(
                     "jobs": jobs,
                     "actions": actions,
                     "followups": followups,
+                    "briefs": briefs,
                 },
             )
         if not_before > iso(now):
@@ -243,7 +250,8 @@ def _claim(
             (attempt, iso(now), send_id),
         )
         row = brain.conn.execute(
-            "SELECT emails, jobs, actions, followups FROM notify_sends WHERE id = ?", (send_id,)
+            "SELECT emails, jobs, actions, followups, briefs FROM notify_sends WHERE id = ?",
+            (send_id,),
         ).fetchone()
         brain.log(
             run,
@@ -252,7 +260,7 @@ def _claim(
             item_ref=f"send:{send_id}",
             data={"change": "send_started", "attempt": attempt, "channel": config.channel.value},
         )
-    counts = (row["emails"], row["jobs"], row["actions"], row["followups"])
+    counts = (row["emails"], row["jobs"], row["actions"], row["followups"], row["briefs"])
     return send_id, counts, attempt
 
 
@@ -282,7 +290,8 @@ def _due_reminders(brain: Brain, lazy: LazyRun, *, now: datetime) -> list[int]:
 
 def still_open(brain: Brain, outbox_ids: Sequence[int]) -> Counts:
     """Counts of what these entries reported that still needs the owner: every email, a job
-    whose event still needs them, an action still pending, an application still quiet."""
+    whose event still needs them, an action still pending, an application still quiet. A
+    morning brief is never reminded: the next day brings a new one."""
     marks = ",".join("?" * len(outbox_ids))
     rows = brain.conn.execute(
         f"SELECT what, pointer FROM reported WHERE outbox_id IN ({marks})", tuple(outbox_ids)
@@ -298,7 +307,7 @@ def still_open(brain: Brain, outbox_ids: Sequence[int]) -> Counts:
             actions += _exists(brain, "pending_actions", int(ident), "pending")
         elif row["what"] == APPLICATION_QUIET and kind == "application":
             followups += _still_quiet(brain, ident)
-    return emails, jobs, actions, followups
+    return emails, jobs, actions, followups, 0
 
 
 def _still_quiet(brain: Brain, ident: str) -> int:
@@ -332,7 +341,7 @@ def _schedule_reminders(brain: Brain, send_id: int, *, now: datetime) -> None:
 
 def _counts(brain: Brain, outbox_ids: Sequence[int]) -> Counts:
     if not outbox_ids:
-        return 0, 0, 0, 0
+        return 0, 0, 0, 0, 0
     marks = ",".join("?" * len(outbox_ids))
     rows = brain.conn.execute(
         f"SELECT what, count(*) AS n FROM reported WHERE outbox_id IN ({marks}) GROUP BY what",
@@ -344,6 +353,7 @@ def _counts(brain: Brain, outbox_ids: Sequence[int]) -> Counts:
         counts.get(EVENT_NEEDS_OWNER, 0),
         counts.get(ACTION_WAITING, 0),
         counts.get(APPLICATION_QUIET, 0),
+        min(counts.get(MONEY_BRIEF, 0), 1),
     )
 
 

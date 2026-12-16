@@ -35,6 +35,9 @@ from hugo.model.http import ModelError
 from hugo.model.prompt import BoundaryKeyError, load_boundary_key
 from hugo.model.selfcheck import run_selfcheck
 from hugo.model.trace import TraceWriter
+from hugo.money.commands import MoneyError, add_money_commands
+from hugo.money.holdings import HoldingsError
+from hugo.money.screen import RulesError
 from hugo.notify.policy import NotifyPolicyError
 from hugo.runtime.commands import add_runtime_commands
 from hugo.secrets_env import SecretsError
@@ -109,6 +112,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_runtime_commands(groups)
     add_board_commands(groups)
     add_jobs_commands(groups)
+    add_money_commands(groups)
 
     memory = groups.add_parser("memory", help="the memory mirror and recall").add_subparsers(
         dest="action", required=True
@@ -217,6 +221,9 @@ def main(argv: Sequence[str] | None = None, out: TextIO | None = None) -> int:
         NotifyPolicyError,
         BoardTokenError,
         JobsEvalError,
+        MoneyError,
+        HoldingsError,
+        RulesError,
     ) as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 1

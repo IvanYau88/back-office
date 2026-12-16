@@ -65,3 +65,11 @@ tailscale = false
 # Job tracking (`hugo jobs`), built from important mail and the owner's own entries.
 after_triage = true  # the runtime tracks new mail after each triage, read-only
 quiet_days = 14      # an open application with no news this long gets one follow-up nudge
+
+[money]
+# Finance (`hugo money`): the owner's own holdings, entered by hand, never an account number.
+# A daily job after the US market closes fetches closes, computes the metrics, runs the screen
+# and reads headlines; the morning brief nudge follows. Both are local times in time_zone.
+daily_at = "17:00"  # after the 15:00 Central close, so the day's closes are final
+brief_at = "07:30"  # after quiet hours end
+dir = "money"       # the committed universe and example rules; your rules: data/money-rules.toml

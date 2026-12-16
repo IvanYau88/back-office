@@ -98,8 +98,10 @@ It reads all important mail and lets its match decision set aside what is not jo
 
 ## Finance
 
-- Bank data from CSV or OFX imports first, with SimpleFIN Bridge as an optional connector, all into `state.db`.
-- Portfolio metrics (volatility, Sharpe ratio, maximum drawdown, value at risk, correlation, beta) computed by the owner's qtmath package in a nightly local job after market close, and stored.
+The first part is built: holdings the owner types in, daily closes, QuantStats metrics, a starter screen, market headlines, and the Money tab (see "Money" in the README).
+QuantStats replaced the owner's qtmath package, because it already covers every metric and is free.
+- Still to come: bank data from CSV or OFX imports, with SimpleFIN Bridge as an optional connector, all into `state.db`.
+- Still to come: fixing or deleting a mistaken lot, which needs the owner's approval because it deletes data.
 - The model only explains stored numbers and never computes or types one.
 - Read-only: no brokerage or bank connection that can trade or move money.
 - Notifications never carry balances or account details.

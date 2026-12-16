@@ -367,7 +367,7 @@ def test_migration_13_keeps_ledger_rows_without_names_or_excerpts(tmp_path: Path
             'labelled', 'model', 'r1', '2026-12-12T00:00:00Z', 'Dinner Friday?');
         """
     )
-    assert migrate(conn) == 13
+    assert migrate(conn, target=13) == 13
     row = conn.execute("SELECT * FROM messages").fetchone()
     assert (row["uid"], row["sender"], row["subject"], row["label"]) == (
         40,

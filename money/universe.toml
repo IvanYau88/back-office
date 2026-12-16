@@ -1,0 +1,82 @@
+# What Hugo screens: large US stocks and popular low-cost funds. Edit freely.
+# Each fund has an asset class, which is also its overlap group: two holdings in the same
+# class overlap heavily (VTI and VOO hold mostly the same stocks). A fund you hold that is
+# missing here has no class, so the cheap-fund and overlap rules cannot place it.
+
+[classes]
+us_broad = "US stocks, broad market"
+us_growth = "US growth stocks"
+us_value = "US value stocks"
+us_mid = "US mid-cap stocks"
+us_small = "US small-cap stocks"
+us_dividend = "US dividend stocks"
+intl_total = "International stocks"
+intl_developed = "Developed-market stocks"
+emerging = "Emerging-market stocks"
+us_bonds = "US bonds"
+intl_bonds = "International bonds"
+short_treasury = "Short-term Treasuries"
+tips = "Inflation-protected bonds"
+reits = "Real estate"
+
+[bonds]
+# Bond classes: their yield is interest, not a stock dividend, so the steady-dividend rule
+# skips them.
+classes = ["us_bonds", "intl_bonds", "short_treasury", "tips"]
+
+[funds]
+VTI = "us_broad"
+VTSAX = "us_broad"
+VOO = "us_broad"
+VFIAX = "us_broad"
+ITOT = "us_broad"
+SCHB = "us_broad"
+IVV = "us_broad"
+SPY = "us_broad"
+SCHX = "us_broad"
+VUG = "us_growth"
+SCHG = "us_growth"
+QQQM = "us_growth"
+VTV = "us_value"
+SCHV = "us_value"
+VO = "us_mid"
+IJH = "us_mid"
+VB = "us_small"
+IJR = "us_small"
+SCHA = "us_small"
+VXF = "us_small"
+SCHD = "us_dividend"
+VYM = "us_dividend"
+VIG = "us_dividend"
+VXUS = "intl_total"
+VTIAX = "intl_total"
+IXUS = "intl_total"
+VEA = "intl_developed"
+IEFA = "intl_developed"
+SCHF = "intl_developed"
+VWO = "emerging"
+IEMG = "emerging"
+SCHE = "emerging"
+BND = "us_bonds"
+VBTLX = "us_bonds"
+AGG = "us_bonds"
+SCHZ = "us_bonds"
+BNDX = "intl_bonds"
+VGSH = "short_treasury"
+SCHO = "short_treasury"
+SGOV = "short_treasury"
+VTIP = "tips"
+SCHP = "tips"
+VNQ = "reits"
+SCHH = "reits"
+
+[stocks]
+tickers = [
+    "AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "BRK-B", "AVGO", "TSLA", "JPM",
+    "LLY", "V", "UNH", "XOM", "MA", "JNJ", "PG", "HD", "COST", "ABBV",
+    "WMT", "MRK", "KO", "PEP", "CVX", "BAC", "ADBE", "CRM", "NFLX", "ORCL",
+    "TMO", "ACN", "MCD", "CSCO", "ABT", "LIN", "DHR", "WFC", "TXN", "AMD",
+    "QCOM", "IBM", "CAT", "GE", "HON", "UPS", "LOW", "SBUX", "MDT", "AMGN",
+    "PFE", "BMY", "T", "VZ", "CMCSA", "DIS", "NKE", "MMM", "GS", "MS",
+    "BLK", "SPGI", "PLD", "NEE", "DUK", "SO", "MO", "PM", "GILD", "CVS",
+]

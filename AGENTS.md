@@ -37,7 +37,9 @@ This file is the project's committed home for project-intrinsic agent knowledge:
   Tests use `tests/mail_fakes.py` `FakeImap`, which runs the same check, and never reach Yahoo.
   The model sees `triage/signals.py` `model_input` only, never a raw email; `mail/message.py` strips hidden content first.
   Lint autofixes have turned `\u` escapes into literal invisible characters twice: write them as raw-string regex escapes or `\N{NAME}`.
-- Notifications: only `src/hugo/notify/discord.py` opens an HTTPS connection, Hugo's Discord bot, making only the requests `notify/policy.py` `check_request` allows (post a message, add its own reaction, list who reacted, in one channel), with a message `policy.message` builds from counts; never send stored text, and unit tests fail on any real HTTPS connection (`tests/conftest.py`).
+- Network: only `src/hugo/notify/discord.py` and `src/hugo/money/net.py` open HTTPS connections.
+  `money/net.py` fetches prices and feeds from the hosts in its `ALLOWED_HOSTS`, sending only ticker symbols, and QuantStats is called only with pandas Series, so it never downloads.
+- Notifications: `discord.py` is Hugo's Discord bot, making only the requests `notify/policy.py` `check_request` allows (post a message, add its own reaction, list who reacted, in one channel), with a message `policy.message` builds from counts; never send stored text, and unit tests fail on any real HTTPS connection or fetch (`tests/conftest.py`).
   A reaction only acknowledges or snoozes an outbox entry: the reaction code must never import approvals, mail, or the model (`tests/test_reactions.py` checks this).
 - The board (`src/hugo/board/`) listens on 127.0.0.1, or a Tailscale address only with `[board] tailscale = true`; it escapes every stored value, needs the `.env` token and a CSRF token, and approves only through `runtime/actions.py`.
   Its CSP allows only its own `board.css` and `board.js`: never inline script or style, so draw with classes and inline SVG, and never a model call from the board (`tests/test_board.py` checks).

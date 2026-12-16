@@ -14,6 +14,8 @@ from zoneinfo import ZoneInfo
 from hugo.brain.mailstate import ACCOUNT
 from hugo.brain.store import Brain
 from hugo.jobsearch.store import STAGES, applications
+from hugo.money.view import MoneyPage
+from hugo.money.view import money as money_view
 from hugo.runtime.clock import iso, parse_iso
 from hugo.runtime.scheduler import NIGHTLY_TIMER
 from hugo.runtime.store import lease, lease_is_dead, timer
@@ -171,6 +173,7 @@ class Hub:
     worker_alive: bool
     next_triage: str | None
     unseen: int  # notifications the owner has not acknowledged
+    money: MoneyPage = field(default_factory=MoneyPage)
 
     @property
     def needs_you(self) -> int:
@@ -223,6 +226,7 @@ def hub(
         if nightly is not None and nightly.status == "active"
         else None,
         unseen=int(unseen),
+        money=money_view(brain, zone=zone, now=now),
     )
 
 

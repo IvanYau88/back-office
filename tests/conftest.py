@@ -3,6 +3,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from curl_cffi import requests as curl_requests
 
 from hugo.config import AppConfig
 from tests.fakes import FAKE_PORTS, http_connection, make_config
@@ -32,3 +33,16 @@ class _NoRealHTTPS:
 @pytest.fixture(autouse=True)
 def no_real_https(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(http.client, "HTTPSConnection", _NoRealHTTPS)
+
+
+class _NoRealFetch:
+    """Unit tests stay offline: curl_cffi, which yfinance and `hugo.money.net` use, never
+    sends. A test that needs answers replaces `Session.request` with a fake below the guard."""
+
+    def __call__(self, *args: object, **kwargs: object) -> object:
+        raise AssertionError("a unit test tried to fetch from the network")
+
+
+@pytest.fixture(autouse=True)
+def no_real_fetch(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(curl_requests.Session, "request", _NoRealFetch())

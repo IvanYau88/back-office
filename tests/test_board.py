@@ -562,13 +562,14 @@ def test_home_shows_last_night_waiting_and_areas(board: Board) -> None:
 
 def test_later_areas_never_show_a_number(board: Board) -> None:
     home = board.sign_in()
-    for name in ("Money", "Car", "House", "Health"):
+    for name in ("Car", "House", "Health"):
         card = home[home.index(f'data-later="{name}"') :]
         card = card[: card.index("</div>")]
         assert ">Later<" in card
         assert not re.search(r"\d", card), card
     nav = home[home.index("<nav") : home.index("</nav>")]
-    assert nav.count('<span class="later">Later</span>') == 4
+    assert nav.count('<span class="later">Later</span>') == 3
+    assert 'href="/money"' in nav  # Money is live
 
 
 def test_the_email_page_filters_by_label(board: Board) -> None:

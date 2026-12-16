@@ -599,11 +599,11 @@ def test_a_followup_outbox_entry_counts_until_the_application_has_news(tmp_path:
             reported=[(APPLICATION_QUIET, f"application:{app_id}:2026-12-01T10:00:00Z", "")],
             now=NOW,
         )
-    assert _counts(brain, [entry]) == (0, 0, 0, 1)
-    assert still_open(brain, [entry]) == (0, 0, 0, 1)
+    assert _counts(brain, [entry]) == (0, 0, 0, 1, 0)
+    assert still_open(brain, [entry]) == (0, 0, 0, 1, 0)
     world.ollama.answers.append(json.dumps({"stage": "no_change"}))
     world.track(mail("news", subject="Update", sent_at="2026-12-10T00:00:00Z"))
-    assert still_open(brain, [entry]) == (0, 0, 0, 0)  # a reminder would be dropped
+    assert still_open(brain, [entry]) == (0, 0, 0, 0, 0)  # a reminder would be dropped
 
 
 def test_migrations_11_and_12_keep_runtime_rows(tmp_path: Path) -> None:

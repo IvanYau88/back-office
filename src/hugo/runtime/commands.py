@@ -12,6 +12,8 @@ from hugo.brain.mirror import mirror_after_runs
 from hugo.brain.store import Actor, Brain, LogKind
 from hugo.config import AppConfig
 from hugo.jobsearch.followup import FollowupJob
+from hugo.money.daily import MoneyBriefJob, MoneyDailyJob
+from hugo.money.market import YahooMarket
 from hugo.notify.discord import DiscordBot
 from hugo.notify.dispatch import dispatch, recover_sending, summary
 from hugo.notify.policy import TEST_MESSAGE, NotifyPolicyError
@@ -135,6 +137,16 @@ def _worker(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
             ),
             EventKind.DISCORD_REACTION: ReactionJob(config),
             EventKind.APPLICATION_FOLLOWUP: FollowupJob(config),
+            EventKind.MONEY_DAILY: MoneyDailyJob(
+                config,
+                open_market=lambda: YahooMarket(config.paths.market_cache),
+                open_model=lambda b: model_client(config, b),
+            ),
+            EventKind.MONEY_BRIEF: MoneyBriefJob(
+                config,
+                open_market=lambda: YahooMarket(config.paths.market_cache),
+                open_model=lambda b: model_client(config, b),
+            ),
         },
         clock=system_clock,
         db_path=config.paths.state_db,

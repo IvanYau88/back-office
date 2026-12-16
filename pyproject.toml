@@ -9,7 +9,12 @@ description = "Hugo, a personal life-admin agent running on local open-weight mo
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
+    "curl-cffi==0.17.1",
     "jsonschema==4.26.0",
+    "numpy==2.5.5",
+    "pandas==3.1.2",
+    "quantstats==0.0.86",
+    "yfinance==1.8.0",
 ]
 
 [project.scripts]
@@ -47,3 +52,16 @@ python_version = "3.14"
 strict = true
 files = ["src", "tests"]
 mypy_path = ["src"]
+
+[[tool.mypy.overrides]]
+# Finance libraries without type information. Only `hugo.money.net` and `hugo.money.quant`
+# import them.
+module = [
+    "pandas",
+    "pandas.*",
+    "quantstats",
+    "quantstats.*",
+    "yfinance",
+    "yfinance.*",
+]
+ignore_missing_imports = true

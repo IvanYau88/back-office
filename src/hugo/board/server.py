@@ -43,6 +43,7 @@ from hugo.board.page import (
     home_page,
     jobs_page,
     login_page,
+    money_page,
     settings_page,
 )
 from hugo.board.views import Hub, hub, mail_row
@@ -51,6 +52,8 @@ from hugo.brain.store import Brain
 from hugo.config import AppConfig, check_board_address
 from hugo.learn.corrections import CorrectionError, correct, review_items
 from hugo.mail.policy import MailPolicyError
+from hugo.money import holdings
+from hugo.money.holdings import MONEY_SKILL
 from hugo.runtime.actions import action, approve, reject
 from hugo.runtime.store import RUNTIME_SKILL, mark_shown, outbox
 from hugo.secret import Secret
@@ -82,7 +85,8 @@ SECURITY_HEADERS = {
     "Cross-Origin-Opener-Policy": "same-origin",
 }
 _DECISION = re.compile(r"/decisions/(?P<kind>[ame])(?P<id>[1-9]\d{0,9})")
-PAGES = ("/", "/decisions", "/ask", "/email", "/jobs", "/settings")
+PAGES = ("/", "/decisions", "/ask", "/email", "/jobs", "/money", "/settings")
+MONEY_FORMS = ("/money/account", "/money/buy", "/money/sell", "/money/cash")
 ASSETS = {
     "/board.css": ("board.css", "text/css; charset=utf-8"),
     "/board.js": ("board.js", "text/javascript; charset=utf-8"),
@@ -346,13 +350,13 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                     question=question if question in FIXED_QUESTIONS else None,
                     typed="text" in args,
                 )
-            if path == "/email":
-                return email_page(data, ctx, show=args.get("show", "all"))
-            if path == "/jobs":
-                return jobs_page(data, ctx)
-            if path == "/settings":
-                return settings_page(data, ctx, owner=owner, mailbox=mailbox(config))
-            return home_page(data, ctx)
+            pages: dict[str, Callable[[], str]] = {
+                "/email": lambda: email_page(data, ctx, show=args.get("show", "all")),
+                "/jobs": lambda: jobs_page(data, ctx),
+                "/money": lambda: money_page(data, ctx),
+                "/settings": lambda: settings_page(data, ctx, owner=owner, mailbox=mailbox(config)),
+            }
+            return pages.get(path, lambda: home_page(data, ctx))()
 
         def _asset(self, name: str, content_type: str) -> None:
             body = files("hugo.board").joinpath("static", name).read_bytes()
@@ -377,6 +381,9 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                 if path == "/outbox/seen":
                     session.flash = self._seen()
                     self._redirect("/")
+                elif path in MONEY_FORMS:
+                    session.flash = self._money(path, form)
+                    self._redirect("/money")
                 elif match is not None:
                     key = match.group("kind") + match.group("id")
                     session.flash = self._decide(session, key, form)
@@ -433,6 +440,53 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                     with brain.run(RUNTIME_SKILL, dry_run=True) as run:
                         mark_shown(brain, run, pending, now=app.clock())
             return ("good", "Notifications marked seen. Hugo stops reminding you about them.")
+
+        def _money(self, path: str, form: dict[str, str]) -> tuple[str, str]:
+            """One of the owner's own entries, checked by `holdings` as the CLI's are."""
+            today = app.clock().astimezone(app.config.runtime.zone).date()
+            try:
+                with app.brain() as brain, brain.run(MONEY_SKILL, dry_run=False) as run:
+                    if path == "/money/account":
+                        account = holdings.add_account(
+                            brain, run, form.get("name", ""), form.get("kind", "")
+                        )
+                        return ("good", f"Added the account {account.name}.")
+                    account = holdings.account_named(brain, form.get("account", ""))
+                    if path == "/money/buy":
+                        holdings.buy(
+                            brain,
+                            run,
+                            account,
+                            ticker=form.get("ticker", ""),
+                            shares=form.get("shares", ""),
+                            cost_per_share=form.get("cost", ""),
+                            bought_on=form.get("date", ""),
+                            today=today,
+                        )
+                        return ("good", f"Recorded the lot in {account.name}.")
+                    if path == "/money/sell":
+                        holdings.sell(
+                            brain,
+                            run,
+                            account,
+                            ticker=form.get("ticker", ""),
+                            shares=form.get("shares", ""),
+                            price=form.get("price", ""),
+                            sold_on=form.get("date", ""),
+                            today=today,
+                        )
+                        return ("good", f"Recorded the sale in {account.name}.")
+                    holdings.set_cash(
+                        brain,
+                        run,
+                        account,
+                        amount=form.get("amount", ""),
+                        as_of=form.get("date", ""),
+                        today=today,
+                    )
+                    return ("good", f"Set the cash balance of {account.name}.")
+            except holdings.HoldingsError as exc:
+                return ("bad", f"Not saved: {exc}.")
 
         def _decide(self, session: Session, key: str, form: dict[str, str]) -> tuple[str, str]:
             what, choice = form.get("do", ""), form.get("choice", "")

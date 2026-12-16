@@ -1,0 +1,40 @@
+# Hugo's starter screening rules, the defaults.
+# To change them, copy this file to data/money-rules.toml and edit the copy: Hugo reads that
+# file when it is there, and this one otherwise. Percentages are written in percent.
+# Every match is computed by code from stored closes and quotes. A match is never advice, and
+# Hugo cannot trade.
+
+[cheap_fund]
+# A low-cost fund in an asset class the portfolio does not hold yet.
+enabled = true
+max_expense_ratio = 0.10  # percent a year
+
+[diversifier]
+# A fund or stock whose daily returns moved differently from the portfolio's over a year.
+enabled = true
+max_correlation = 0.5
+max_matches = 5           # the lowest correlations first
+
+[quality_on_sale]
+# A large company well below its 52-week high, at a modest price to earnings, and steadier
+# than the benchmark (VTI) over a year.
+enabled = true
+min_market_cap = 10_000_000_000  # dollars
+min_below_high = 20              # percent below the highest close of the last year
+min_pe = 0                       # above this
+max_pe = 30                      # and at most this
+below_benchmark_volatility = true
+
+[steady_dividend]
+# A dividend yield in a steady range, from a holding steadier than the benchmark.
+enabled = true
+min_yield = 2    # percent
+max_yield = 6    # percent
+below_benchmark_volatility = true
+
+[concentration]
+# One holding over this share of the portfolio, or two holdings that overlap heavily (two in
+# the same overlap group of the universe file, such as VTI and VOO).
+enabled = true
+max_weight = 25  # percent of the portfolio
+overlap = true

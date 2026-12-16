@@ -95,15 +95,21 @@ def check_request(method: str, path: str, *, channel: str) -> str:
     return path
 
 
-def message(*, emails: int, jobs: int, actions: int = 0, followups: int = 0) -> str:
+BRIEF = "your morning brief is ready"
+
+
+def message(
+    *, emails: int, jobs: int, actions: int = 0, followups: int = 0, brief: bool = False
+) -> str:
     """The one sentence for these counts, such as "2 emails need you and 1 action waits for
     you, check Hugo." Code writes it; nothing stored goes in it."""
-    if min(emails, jobs, actions, followups) < 0 or emails + jobs + actions + followups == 0:
+    counted = emails + jobs + actions + followups
+    if min(emails, jobs, actions, followups) < 0 or (counted == 0 and not brief):
         raise NotifyPolicyError("a notification needs something to tell")
-    return check_message(_sentence(emails, jobs, actions, followups))
+    return check_message(_sentence(emails, jobs, actions, followups, brief))
 
 
-def _sentence(emails: int, jobs: int, actions: int, followups: int = 0) -> str:
+def _sentence(emails: int, jobs: int, actions: int, followups: int = 0, brief: bool = False) -> str:
     parts = []
     if emails:
         parts.append("1 email needs you" if emails == 1 else f"{emails} emails need you")
@@ -119,6 +125,8 @@ def _sentence(emails: int, jobs: int, actions: int, followups: int = 0) -> str:
             if followups == 1
             else f"{followups} applications need a follow-up"
         )
+    if brief:  # a fixed phrase with no number: a brief never says what is in it
+        parts.append(BRIEF if parts else BRIEF.capitalize())
     head = ", ".join(parts[:-1])
     text = f"{head} and {parts[-1]}" if head else parts[-1]
     return f"{text}, check Hugo."
@@ -135,8 +143,9 @@ def check_message(text: str) -> str:
         if counts[key]:
             raise NotifyPolicyError("a notification may only be one of Hugo's fixed sentences")
         counts[key] = int(match.group("n"))
-    if not any(counts.values()) or text != _sentence(
-        counts["email"], counts["job"], counts["action"], counts["application"]
+    brief = BRIEF in text.lower()
+    if (not any(counts.values()) and not brief) or text != _sentence(
+        counts["email"], counts["job"], counts["action"], counts["application"], brief
     ):
         raise NotifyPolicyError("a notification may only be one of Hugo's fixed sentences")
     return text

@@ -241,6 +241,16 @@ class PathsConfig:
         return self.data_dir / "traces"
 
     @property
+    def money_rules(self) -> Path:
+        """The owner's own screening rules; the committed example is used until it exists."""
+        return self.data_dir / "money-rules.toml"
+
+    @property
+    def market_cache(self) -> Path:
+        """yfinance's cookie and time-zone caches."""
+        return self.data_dir / "cache" / "yfinance"
+
+    @property
     def instructions(self) -> Path:
         """The owner's standing instructions, loaded by every runtime run if present."""
         return self.data_dir / "instructions.md"
@@ -260,6 +270,30 @@ class PathsConfig:
 
 
 @dataclass(frozen=True)
+class MoneyConfig:
+    """Finance (`hugo money`): a daily job after the US market closes (prices, metrics, the
+    screen, and headlines) and a morning brief, both at local times in the owner's zone.
+    `dir` holds the committed universe and example rules; the owner's own rules file is
+    `data/money-rules.toml`."""
+
+    dir: Path
+    daily_at: str = "17:00"
+    brief_at: str = "07:30"
+
+    def __post_init__(self) -> None:
+        local_time(self.daily_at)
+        local_time(self.brief_at)
+
+    @property
+    def universe(self) -> Path:
+        return self.dir / "universe.toml"
+
+    @property
+    def example_rules(self) -> Path:
+        return self.dir / "rules.example.toml"
+
+
+@dataclass(frozen=True)
 class AppConfig:
     model: ModelConfig
     limits: Limits
@@ -270,6 +304,7 @@ class AppConfig:
     notify: NotifyConfig = field(default_factory=NotifyConfig)
     board: BoardConfig = field(default_factory=BoardConfig)
     jobs: JobsConfig = field(default_factory=JobsConfig)
+    money: MoneyConfig = field(default_factory=lambda: MoneyConfig(dir=Path("money")))
 
 
 _KNOWN_KEYS: dict[str, frozenset[str]] = {
@@ -304,6 +339,7 @@ _KNOWN_KEYS: dict[str, frozenset[str]] = {
     ),
     "board": frozenset({"listen", "port", "tailscale"}),
     "jobs": frozenset({"after_triage", "quiet_days"}),
+    "money": frozenset({"dir", "daily_at", "brief_at"}),
 }
 
 
@@ -330,6 +366,7 @@ def parse_config(raw: dict[str, Any], *, base_dir: Path) -> AppConfig:
     notify = _section(raw, "notify") if "notify" in raw else {}
     board = _section(raw, "board") if "board" in raw else {}
     jobs = _section(raw, "jobs") if "jobs" in raw else {}
+    money = _section(raw, "money") if "money" in raw else {}
     return AppConfig(
         model=ModelConfig(
             backend=_backend(model),
@@ -363,6 +400,13 @@ def parse_config(raw: dict[str, Any], *, base_dir: Path) -> AppConfig:
         jobs=JobsConfig(
             after_triage=_bool(jobs, "after_triage", "jobs") if "after_triage" in jobs else True,
             quiet_days=_pos_int(jobs, "quiet_days", "jobs") if "quiet_days" in jobs else 14,
+        ),
+        money=MoneyConfig(
+            dir=_path(money, "dir", "money", base_dir)
+            if "dir" in money
+            else (base_dir / "money").resolve(),
+            daily_at=_str(money, "daily_at", "money") if "daily_at" in money else "17:00",
+            brief_at=_str(money, "brief_at", "money") if "brief_at" in money else "07:30",
         ),
     )
 

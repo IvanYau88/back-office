@@ -470,6 +470,255 @@ _FOLLOWUP_MIGRATION = (
     """
 )
 
+
+# A date as YYYY-MM-DD, checked by shape here and by value in code.
+_DAY = "GLOB '[12][0-9][0-9][0-9]-[01][0-9]-[0-3][0-9]'"
+# A ticker as Yahoo writes it: capitals, digits, a dot or a dash, such as VTI or BRK-B.
+_TICKER = "BETWEEN 1 AND 10 AND {0} GLOB '[A-Z]*' AND {0} NOT GLOB '*[^A-Z0-9.-]*'"
+
+_MONEY_MIGRATION = f"""
+    CREATE TABLE money_accounts (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        name       TEXT NOT NULL UNIQUE CHECK (length(name) BETWEEN 1 AND 40
+                                               AND name NOT GLOB '*[0-9][0-9][0-9][0-9]*'),
+        kind       TEXT NOT NULL CHECK (kind IN ('brokerage', 'roth_ira', 'cash')),
+        run_id     TEXT NOT NULL REFERENCES runs (id),
+        created_at TEXT NOT NULL
+    ) STRICT;
+
+    CREATE TABLE money_lots (
+        id             INTEGER PRIMARY KEY AUTOINCREMENT,
+        account_id     INTEGER NOT NULL REFERENCES money_accounts (id),
+        ticker         TEXT NOT NULL CHECK (length(ticker) {_TICKER.format("ticker")}),
+        shares         REAL NOT NULL CHECK (shares > 0),
+        cost_per_share REAL NOT NULL CHECK (cost_per_share >= 0),
+        bought_on      TEXT NOT NULL CHECK (bought_on {_DAY}),
+        run_id         TEXT NOT NULL REFERENCES runs (id),
+        created_at     TEXT NOT NULL
+    ) STRICT;
+    CREATE INDEX money_lots_account ON money_lots (account_id);
+
+    CREATE TABLE money_sales (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        lot_id     INTEGER NOT NULL REFERENCES money_lots (id),
+        shares     REAL NOT NULL CHECK (shares > 0),
+        price      REAL NOT NULL CHECK (price >= 0),
+        sold_on    TEXT NOT NULL CHECK (sold_on {_DAY}),
+        run_id     TEXT NOT NULL REFERENCES runs (id),
+        created_at TEXT NOT NULL
+    ) STRICT;
+    CREATE INDEX money_sales_lot ON money_sales (lot_id);
+
+    CREATE TABLE money_cash (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        account_id INTEGER NOT NULL REFERENCES money_accounts (id),
+        amount     REAL NOT NULL CHECK (amount >= 0),
+        as_of      TEXT NOT NULL CHECK (as_of {_DAY}),
+        run_id     TEXT NOT NULL REFERENCES runs (id),
+        created_at TEXT NOT NULL
+    ) STRICT;
+    CREATE INDEX money_cash_account ON money_cash (account_id, as_of);
+
+    CREATE TABLE money_prices (
+        ticker     TEXT NOT NULL CHECK (length(ticker) {_TICKER.format("ticker")}),
+        day        TEXT NOT NULL CHECK (day {_DAY}),
+        close      REAL NOT NULL CHECK (close > 0),
+        adj_close  REAL NOT NULL CHECK (adj_close > 0),
+        fetched_at TEXT NOT NULL,
+        PRIMARY KEY (ticker, day)
+    ) STRICT, WITHOUT ROWID;
+
+    CREATE TABLE money_quotes (
+        ticker         TEXT PRIMARY KEY CHECK (length(ticker) {_TICKER.format("ticker")}),
+        quote_type     TEXT NOT NULL CHECK (length(quote_type) <= 20),
+        name           TEXT NOT NULL DEFAULT '' CHECK (length(name) <= 120),
+        market_cap     REAL,
+        pe             REAL,
+        dividend_yield REAL,
+        expense_ratio  REAL,
+        high_52w       REAL,
+        fetched_at     TEXT NOT NULL
+    ) STRICT;
+
+    CREATE TABLE money_fetches (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        run_id     TEXT NOT NULL REFERENCES runs (id),
+        what       TEXT NOT NULL CHECK (what IN ('prices', 'quotes', 'news')),
+        status     TEXT NOT NULL CHECK (status IN ('ok', 'failed')),
+        tickers    INTEGER NOT NULL DEFAULT 0 CHECK (tickers >= 0),
+        last_day   TEXT CHECK (last_day IS NULL OR last_day {_DAY}),
+        error      TEXT CHECK (error IS NULL OR length(error) <= 200),
+        at         TEXT NOT NULL
+    ) STRICT;
+
+    CREATE TABLE money_values (
+        day      TEXT NOT NULL CHECK (day {_DAY}),
+        scope    TEXT NOT NULL CHECK (scope IS 'total' OR scope GLOB 'account:[1-9]*'),
+        value    REAL NOT NULL CHECK (value >= 0),
+        cost     REAL NOT NULL CHECK (cost >= 0),
+        drawdown REAL NOT NULL CHECK (drawdown <= 0),
+        run_id   TEXT NOT NULL REFERENCES runs (id),
+        PRIMARY KEY (day, scope)
+    ) STRICT, WITHOUT ROWID;
+
+    CREATE TABLE money_metrics (
+        day    TEXT NOT NULL CHECK (day {_DAY}),
+        scope  TEXT NOT NULL CHECK (scope IS 'total' OR scope GLOB 'account:[1-9]*'
+                                    OR scope GLOB 'pair:*'),
+        name   TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 40),
+        value  REAL NOT NULL,
+        run_id TEXT NOT NULL REFERENCES runs (id),
+        PRIMARY KEY (day, scope, name)
+    ) STRICT, WITHOUT ROWID;
+
+    CREATE TABLE money_matches (
+        day       TEXT NOT NULL CHECK (day {_DAY}),
+        rule      TEXT NOT NULL CHECK (rule IN ('cheap_fund', 'diversifier', 'quality_on_sale',
+                                                'steady_dividend', 'concentration', 'overlap')),
+        ticker    TEXT NOT NULL CHECK (length(ticker) BETWEEN 1 AND 40),
+        facts     TEXT NOT NULL CHECK (json_valid(facts) AND length(facts) <= 1000),
+        reason    TEXT CHECK (reason IS NULL OR length(reason) BETWEEN 1 AND 200),
+        run_id    TEXT NOT NULL REFERENCES runs (id),
+        PRIMARY KEY (day, rule, ticker)
+    ) STRICT, WITHOUT ROWID;
+
+    CREATE TABLE money_headlines (
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        link         TEXT NOT NULL UNIQUE CHECK (length(link) BETWEEN 8 AND 500
+                                                 AND (link GLOB 'https://*'
+                                                      OR link GLOB 'http://*')),
+        title        TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 300),
+        source       TEXT NOT NULL CHECK (length(source) BETWEEN 1 AND 60),
+        feed         TEXT NOT NULL CHECK (feed IS 'market' OR length(feed) BETWEEN 1 AND 10),
+        published_at TEXT,
+        fetched_at   TEXT NOT NULL,
+        about        TEXT CHECK (about IS NULL OR length(about) BETWEEN 1 AND 10),
+        matters      INTEGER CHECK (matters IS NULL OR matters IN (0, 1)),
+        run_id       TEXT NOT NULL REFERENCES runs (id),
+        CHECK ((about IS NULL) = (matters IS NULL))
+    ) STRICT;
+    CREATE INDEX money_headlines_time ON money_headlines (published_at);
+
+    CREATE TABLE money_briefs (
+        day          TEXT PRIMARY KEY CHECK (day {_DAY}),
+        run_id       TEXT NOT NULL REFERENCES runs (id),
+        created_at   TEXT NOT NULL
+    ) STRICT;
+"""
+
+_MONEY_RUNTIME_MIGRATION = (
+    """
+    CREATE TABLE new_events (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        source     TEXT NOT NULL CHECK (source IN ('timer', 'mail', 'owner', 'discord')),
+        source_id  TEXT NOT NULL CHECK (length(source_id) BETWEEN 1 AND 200),
+        kind       TEXT NOT NULL CHECK (kind IN ('triage_nightly', 'new_mail',
+                                                 'action_approved', 'discord_reaction',
+                                                 'application_followup', 'money_daily',
+                                                 'money_brief')),
+        payload    TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(payload)),
+        status     TEXT NOT NULL CHECK (status IN ('pending', 'running', 'done', 'needs_owner')),
+        attempts   INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+        last_error TEXT CHECK (last_error IS NULL OR length(last_error) <= 200),
+        run_id     TEXT REFERENCES runs (id),
+        created_at TEXT NOT NULL,
+        not_before TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        done_at    TEXT,
+        UNIQUE (source, source_id),
+        CHECK (status IS NOT 'running' OR run_id IS NOT NULL),
+        CHECK ((status IN ('done', 'needs_owner')) = (done_at IS NOT NULL))
+    ) STRICT;
+    INSERT INTO new_events SELECT id, source, source_id, kind, payload, status, attempts,
+        last_error, run_id, created_at, not_before, updated_at, done_at FROM events ORDER BY id;
+    """
+    + _keep_sequence("events")
+    + """
+    DROP TABLE events;
+    ALTER TABLE new_events RENAME TO events;
+    CREATE INDEX events_status ON events (status, not_before);
+
+    CREATE TABLE new_timers (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        name       TEXT NOT NULL UNIQUE CHECK (length(name) BETWEEN 1 AND 80),
+        kind       TEXT NOT NULL CHECK (kind IN ('schedule', 'followup')),
+        action     TEXT NOT NULL CHECK (action IN ('triage_nightly', 'mail_poll',
+                                                   'application_followup', 'money_daily',
+                                                   'money_brief')),
+        recurrence TEXT CHECK (recurrence IS NULL OR json_valid(recurrence)),
+        next_due   TEXT,
+        last_fired TEXT,
+        status     TEXT NOT NULL CHECK (status IN ('active', 'done')),
+        state      TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(state)),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        CHECK ((kind IS 'schedule') = (recurrence IS NOT NULL)),
+        CHECK (status IS NOT 'active' OR next_due IS NOT NULL)
+    ) STRICT;
+    INSERT INTO new_timers SELECT id, name, kind, action, recurrence, next_due, last_fired,
+        status, state, created_at, updated_at FROM timers ORDER BY id;
+    """
+    + _keep_sequence("timers")
+    + """
+    DROP TABLE timers;
+    ALTER TABLE new_timers RENAME TO timers;
+
+    CREATE TABLE new_reported (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        what        TEXT NOT NULL CHECK (what IN ('email_needs_owner', 'event_needs_owner',
+                                                  'action_waiting', 'application_quiet',
+                                                  'money_brief')),
+        pointer     TEXT NOT NULL CHECK (length(pointer) BETWEEN 1 AND 200),
+        message_id  TEXT NOT NULL DEFAULT '',
+        outbox_id   INTEGER NOT NULL REFERENCES outbox (id),
+        reported_at TEXT NOT NULL,
+        UNIQUE (what, pointer)
+    ) STRICT;
+    INSERT INTO new_reported SELECT id, what, pointer, message_id, outbox_id, reported_at
+        FROM reported ORDER BY id;
+    """
+    + _keep_sequence("reported")
+    + """
+    DROP TABLE reported;
+    ALTER TABLE new_reported RENAME TO reported;
+
+    CREATE TABLE new_notify_sends (
+        id              INTEGER PRIMARY KEY AUTOINCREMENT,
+        channel         TEXT NOT NULL CHECK (channel IN ('discord')),
+        status          TEXT NOT NULL CHECK (status IN ('sending', 'retry', 'sent', 'failed',
+                                                       'unknown')),
+        emails          INTEGER NOT NULL CHECK (emails >= 0),
+        jobs            INTEGER NOT NULL CHECK (jobs >= 0),
+        actions         INTEGER NOT NULL DEFAULT 0 CHECK (actions >= 0),
+        followups       INTEGER NOT NULL DEFAULT 0 CHECK (followups >= 0),
+        attempts        INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+        last_error      TEXT CHECK (last_error IS NULL OR length(last_error) <= 200),
+        not_before      TEXT NOT NULL,
+        created_at      TEXT NOT NULL,
+        updated_at      TEXT NOT NULL,
+        sent_at         TEXT,
+        kind            TEXT NOT NULL DEFAULT 'nudge' CHECK (kind IN ('nudge', 'reminder')),
+        discord_channel TEXT CHECK (discord_channel IS NULL OR discord_channel GLOB '[1-9][0-9]*'),
+        discord_message TEXT CHECK (discord_message IS NULL OR discord_message GLOB '[1-9][0-9]*'),
+        reactions_added INTEGER NOT NULL DEFAULT 0 CHECK (reactions_added IN (0, 1)),
+        briefs          INTEGER NOT NULL DEFAULT 0 CHECK (briefs IN (0, 1)),
+        CHECK ((status IS 'sent') = (sent_at IS NOT NULL)),
+        CHECK (emails + jobs + actions + followups + briefs > 0)
+    ) STRICT;
+    INSERT INTO new_notify_sends (id, channel, status, emails, jobs, actions, followups,
+        attempts, last_error, not_before, created_at, updated_at, sent_at, kind,
+        discord_channel, discord_message, reactions_added)
+        SELECT id, channel, status, emails, jobs, actions, followups, attempts, last_error,
+               not_before, created_at, updated_at, sent_at, kind, discord_channel,
+               discord_message, reactions_added FROM notify_sends ORDER BY id;
+    """
+    + _keep_sequence("notify_sends")
+    + """
+    DROP TABLE notify_sends;
+    ALTER TABLE new_notify_sends RENAME TO notify_sends;
+    """
+)
+
 _MIGRATIONS: tuple[str, ...] = (
     # 1: the first schema.
     """
@@ -848,6 +1097,15 @@ _MIGRATIONS: tuple[str, ...] = (
         CHECK (length(sender_name) <= 100);
     ALTER TABLE messages ADD COLUMN excerpt TEXT CHECK (excerpt IS NULL OR length(excerpt) <= 200);
     """,
+    # 14: finance. The owner's accounts, lots, sales and cash, entered by hand and never with
+    # an account number (no column holds one, and a name with four digits in a row is
+    # refused); daily closes and quotes fetched by `hugo.money.net`; and what the daily job
+    # computed: values, metrics, screen matches, headlines, and the morning brief.
+    _MONEY_MIGRATION,
+    # 15: the finance jobs on the Stage 6 runtime. `events` and `timers` take `money_daily`
+    # and `money_brief`, `reported` takes `money_brief`, and a send counts a brief as its own
+    # fixed sentence. The four tables are rebuilt with every row and id kept.
+    _MONEY_RUNTIME_MIGRATION,
 )
 
 SCHEMA_VERSION = len(_MIGRATIONS)

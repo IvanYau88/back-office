@@ -38,6 +38,8 @@ from hugo.runtime.store import (
 
 NIGHTLY_TIMER = "nightly-triage"
 POLL_TIMER = "mail-poll"
+MONEY_DAILY_TIMER = "money-daily"
+MONEY_BRIEF_TIMER = "money-brief"
 MAX_MISSED_COUNT = 100_000  # how far missed periods are counted, for the log only
 
 
@@ -59,8 +61,8 @@ class TickReport:
 
 
 def schedules(config: AppConfig) -> list[tuple[str, TimerAction, dict[str, Any]]]:
-    """The default timers: the nightly dry-run triage and the mail poll."""
-    runtime = config.runtime
+    """The default timers: the nightly dry-run triage, the mail poll, and the finance jobs."""
+    runtime, money = config.runtime, config.money
     return [
         (
             NIGHTLY_TIMER,
@@ -68,6 +70,16 @@ def schedules(config: AppConfig) -> list[tuple[str, TimerAction, dict[str, Any]]
             {"daily": runtime.nightly_triage, "time_zone": runtime.time_zone},
         ),
         (POLL_TIMER, TimerAction.MAIL_POLL, {"every_minutes": runtime.poll_minutes}),
+        (
+            MONEY_DAILY_TIMER,
+            TimerAction.MONEY_DAILY,
+            {"daily": money.daily_at, "time_zone": runtime.time_zone},
+        ),
+        (
+            MONEY_BRIEF_TIMER,
+            TimerAction.MONEY_BRIEF,
+            {"daily": money.brief_at, "time_zone": runtime.time_zone},
+        ),
     ]
 
 
