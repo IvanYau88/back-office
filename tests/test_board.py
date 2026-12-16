@@ -18,6 +18,7 @@ from urllib.parse import urlencode
 import pytest
 
 from hugo.board.commands import write_env_value
+from hugo.board.page import _segments
 from hugo.board.server import (
     FAILURES_ALLOWED,
     PAGES,
@@ -26,6 +27,7 @@ from hugo.board.server import (
     check_token,
     serve,
 )
+from hugo.board.views import MailRow, TriageRun
 from hugo.brain.store import Brain
 from hugo.cli import main
 from hugo.config import (
@@ -776,3 +778,32 @@ def test_only_the_money_top_bar_says_when_prices_are_from_and_next_update(board:
     for path in ("/", "/ask", "/settings"):
         _, _, other = board.request("GET", path)
         assert "next update" not in other, path
+
+
+def test_last_night_with_no_important_mail_draws_a_zero() -> None:
+    row = MailRow(
+        id=1,
+        folder="INBOX",
+        uidvalidity=1,
+        uid=1,
+        sender="news@example.com",
+        subject="Weekly digest",
+        label="newsletter",
+        status="labelled",
+        decided_by="model",
+        planned_folder=None,
+        moved_to=None,
+        updated_at="2026-12-16T08:00:00+00:00",
+        run_id="r1",
+    )
+    run = TriageRun(
+        id="r1",
+        started_at="2026-12-16T08:00:00+00:00",
+        finished_at="2026-12-16T08:01:00+00:00",
+        dry_run=True,
+        status="done",
+        rows=[row],
+    )
+    segments = _segments(run)
+    assert ("important", "c-important", 0) in segments
+    assert ("newsletter", "c-newsletter", 1) in segments

@@ -364,7 +364,7 @@ def _segments(run: TriageRun) -> list[tuple[str, str, int]]:
     """(label, colour class, count) for each label the run used, in a fixed order."""
     counts = run.labels
     return [
-        (label, f"c-{label}", counts[label])
+        (label, f"c-{label}", counts.get(label, 0))
         for label in LABEL_NAMES
         if counts.get(label) or label == "important"
     ]
