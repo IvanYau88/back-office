@@ -71,6 +71,7 @@ CONTENT_SECURITY_POLICY = "; ".join(
         "style-src 'self'",
         "script-src 'self'",
         "img-src 'self'",
+        "font-src 'self'",
         "form-action 'self'",
         "base-uri 'none'",
         "frame-ancestors 'none'",
@@ -88,11 +89,19 @@ SECURITY_HEADERS = {
 _DECISION = re.compile(r"/decisions/(?P<kind>[ame])(?P<id>[1-9]\d{0,9})")
 PAGES = ("/", "/decisions", "/ask", "/email", "/jobs", "/money", "/settings")
 MONEY_FORMS = ("/money/account", "/money/buy", "/money/sell", "/money/cash")
+# The vendored Geist faces, the only weights board.css uses (static/fonts/README.md).
+FONTS = (
+    "Geist-Regular.woff2",
+    "Geist-Medium.woff2",
+    "GeistMono-Regular.woff2",
+    "GeistMono-Medium.woff2",
+)
 ASSETS = {
     "/board.css": ("board.css", "text/css; charset=utf-8"),
     "/board.js": ("board.js", "text/javascript; charset=utf-8"),
     "/favicon.svg": ("favicon.svg", "image/svg+xml"),
     "/favicon.ico": ("favicon.svg", "image/svg+xml"),
+    **{f"/fonts/{name}": (f"fonts/{name}", "font/woff2") for name in FONTS},
 }
 _TS_NAME = re.compile(r"[a-z0-9-]+\.[a-z0-9-]+\.ts\.net")
 

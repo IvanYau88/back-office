@@ -1,5 +1,14 @@
-/* The Hub. Colours, type, and spacing follow docs/design/hub-mockup.html. No web fonts: the
-   stack falls back to the system's own sans and mono faces. */
+/* The Hub. Colours, type, and spacing follow docs/design/hub-mockup.html. Geist and Geist Mono
+   are served by the board itself from static/fonts (SIL OFL 1.1), never from the network. */
+
+@font-face { font-family: "Geist"; font-style: normal; font-weight: 400; font-display: swap;
+  src: url("/fonts/Geist-Regular.woff2") format("woff2"); }
+@font-face { font-family: "Geist"; font-style: normal; font-weight: 500; font-display: swap;
+  src: url("/fonts/Geist-Medium.woff2") format("woff2"); }
+@font-face { font-family: "Geist Mono"; font-style: normal; font-weight: 400; font-display: swap;
+  src: url("/fonts/GeistMono-Regular.woff2") format("woff2"); }
+@font-face { font-family: "Geist Mono"; font-style: normal; font-weight: 500; font-display: swap;
+  src: url("/fonts/GeistMono-Medium.woff2") format("woff2"); }
 
 :root {
   --deep: #0f0f10; --bg: #141415; --card: #19191b; --raised: #232325; --hover: #1c1c1f;
@@ -54,6 +63,7 @@
 
 * { box-sizing: border-box; }
 html { background: var(--bg); }
+b, strong { font-weight: 500; }  /* only 400 and 500 ship: never a faked bold */
 body { margin: 0; background: var(--bg); color: var(--t1); font: 400 14px/20px var(--sans); }
 a { color: inherit; text-decoration: none; }
 button, input { font: inherit; color: inherit; }

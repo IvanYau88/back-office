@@ -290,15 +290,61 @@ def test_the_owner_name_is_escaped_in_settings(board: Board) -> None:
     assert "America/Chicago" in page
 
 
+CSP = (
+    "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; "
+    "font-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+)
+FONT_FILES = (
+    "Geist-Regular.woff2",
+    "Geist-Medium.woff2",
+    "GeistMono-Regular.woff2",
+    "GeistMono-Medium.woff2",
+)
+STATIC = Path(__file__).resolve().parents[1] / "src" / "hugo" / "board" / "static"
+
+
+def _get_bytes(board: Board, path: str) -> tuple[int, dict[str, str], bytes]:
+    connection = http.client.HTTPConnection("127.0.0.1", board.port, timeout=5)
+    try:
+        connection.request("GET", path, headers={"Host": f"127.0.0.1:{board.port}"})
+        response = connection.getresponse()
+        return response.status, dict(response.getheaders()), response.read()
+    finally:
+        connection.close()
+
+
+def test_the_board_serves_its_own_geist_files_and_nothing_else_from_fonts(board: Board) -> None:
+    for name in FONT_FILES:
+        status, headers, body = _get_bytes(board, f"/fonts/{name}")
+        assert status == 200, name
+        assert headers["Content-Type"] == "font/woff2"
+        assert headers["Content-Security-Policy"] == CSP
+        assert body == (STATIC / "fonts" / name).read_bytes()
+        assert body[:4] == b"wOF2"
+    served = {p.name for p in (STATIC / "fonts").glob("*.woff2")}
+    assert served == set(FONT_FILES)  # every vendored face is served, and no other
+    assert (STATIC / "fonts" / "OFL.txt").read_text().count("SIL OPEN FONT LICENSE") >= 1
+    for path in (
+        "/fonts/Geist-Bold.woff2",
+        "/fonts/OFL.txt",
+        "/fonts/README.md",
+        "/fonts/",
+        "/fonts/../board.css",
+        "/fonts/%2e%2e/board.css",
+        "/static/fonts/Geist-Regular.woff2",
+    ):
+        status, _, _ = _get_bytes(board, path)
+        assert status in (302, 303, 404), path
+    css = (STATIC / "board.css").read_text()
+    assert sorted(re.findall(r'url\("/fonts/([^"]+)"\)', css)) == sorted(FONT_FILES)
+    assert "url(http" not in css
+
+
 def test_responses_allow_only_the_boards_own_script_and_style(board: Board) -> None:
     for path in ("/login", "/board.css", "/board.js"):
         status, headers, _ = board.request("GET", path)
         assert status == 200
-        policy = headers["Content-Security-Policy"]
-        assert "default-src 'none'" in policy
-        assert "script-src 'self'" in policy
-        assert "style-src 'self'" in policy
-        assert "unsafe" not in policy
+        assert headers["Content-Security-Policy"] == CSP
         assert headers["X-Frame-Options"] == "DENY"
         assert headers["Cache-Control"] == "no-store"
     board.sign_in()
