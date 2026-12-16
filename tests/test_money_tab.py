@@ -477,3 +477,15 @@ def test_a_figure_that_rounds_to_zero_never_shows_a_minus_sign() -> None:
     assert view.dollars(-0.001, sign=True) == "$0.00"
     assert view.dollars(-1.5) == "-$1.50"
     assert view.dollars(2.0, sign=True) == "+$2.00"
+
+
+def test_one_accounts_page_says_its_ideas_cover_all_accounts(
+    brain: Brain, money_config: AppConfig
+) -> None:
+    accounts = portfolio(brain)
+    daily(brain, money_config)
+    data = page(brain)
+    every = tab.main(data, csrf="t", today="2026-12-16", account="all")
+    assert "found by code · not advice" in every
+    one = tab.main(data, csrf="t", today="2026-12-16", account=str(accounts["broker"].id))
+    assert "found by code · all accounts · not advice" in one

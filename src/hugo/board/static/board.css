@@ -105,8 +105,8 @@ nav[aria-label="The Hub"] { position: sticky; top: 0; height: 100vh; padding: 20
   color: var(--t3); font-size: 12px; }
 
 main { padding: 24px 32px 48px; max-width: 1440px; width: 100%; }
-.top { display: flex; align-items: center; justify-content: flex-end; gap: 16px; height: 40px;
-  margin-bottom: 32px; }
+.top { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end;
+  gap: 8px 16px; min-height: 40px; margin-bottom: 32px; }
 .local { display: flex; align-items: center; gap: 8px; color: var(--t3); font-size: 12px; }
 .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--t4); }
 .dot.on { background: var(--good); }
@@ -261,6 +261,12 @@ a.area:hover { border-color: var(--line2); background: var(--hover); }
 .block .tiles.n1 > .tile { grid-column: span 12; }
 .block .tiles.n2 > .tile, .block .tiles.n5 > .tile:nth-child(n+4) { grid-column: span 6; }
 .block .tiles.n4 > .tile { grid-column: span 3; }
+/* A half-width block of a grid answer has room for two tiles a row. */
+.screen.grid .block:not(.wide) .tiles.n2 > .tile, .screen.grid .block:not(.wide) .tiles.n3 > .tile,
+.screen.grid .block:not(.wide) .tiles.n4 > .tile, .screen.grid .block:not(.wide) .tiles.n5 > .tile,
+.screen.grid .block:not(.wide) .tiles.n6 > .tile { grid-column: span 6; }
+.screen.grid .block:not(.wide) .tiles.n3 > .tile:last-child,
+.screen.grid .block:not(.wide) .tiles.n5 > .tile:last-child { grid-column: span 12; }
 .block .tile .figure { font-size: 20px; overflow-wrap: anywhere; }
 .block .tile { background: var(--deep); }
 .block .table { margin: 0; }
@@ -453,7 +459,7 @@ h2.sec { margin: 0 0 16px; display: flex; justify-content: space-between; align-
 .idea .t .tag { margin-left: auto; }
 .idea .why { color: var(--t2); font-size: 13px; margin-top: 4px; }
 .idea .said { margin-top: 8px; }
-.idea .stamp { display: block; margin-top: 6px; font-size: 11px; }
+.idea .stamp { display: block; margin-top: 6px; font-size: 11px; text-wrap: balance; }
 .hl { display: flex; flex-direction: column; gap: 4px; padding: 12px 0;
   border-bottom: 1px solid var(--line); }
 .hl:last-child { border-bottom: 0; }

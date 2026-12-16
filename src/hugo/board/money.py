@@ -14,6 +14,7 @@ from html import escape
 
 from hugo.money.holdings import KIND_NAMES, AccountKind
 from hugo.money.view import (
+    ALL,
     Brief,
     HeadlineRow,
     MatchRow,
@@ -394,7 +395,9 @@ def target_bar(row: TargetRow) -> str:
     )
 
 
-def ideas_panel(found: Sequence[MatchRow]) -> str:
+def ideas_panel(found: Sequence[MatchRow], *, whole_portfolio: bool = True) -> str:
+    """The screen's matches. They are found across all accounts, which one account's page
+    says, so their shares are not read as the account's own."""
     if not found:
         body = '<p class="empty">No ideas today.</p>'
     else:
@@ -415,7 +418,8 @@ def ideas_panel(found: Sequence[MatchRow]) -> str:
         )
     return (
         '<section class="panel" aria-labelledby="ideas-h"><h2 class="sec" id="ideas-h">Ideas'
-        f'<span class="stamp">found by code · not advice</span></h2>{body}</section>'
+        f'<span class="stamp">found by code{"" if whole_portfolio else " · all accounts"}'
+        f" · not advice</span></h2>{body}</section>"
     )
 
 
@@ -555,9 +559,8 @@ def main(page: MoneyPage, *, csrf: str, today: str, account: str | None = None) 
     lead = scope.lead  # the prices' close and next update are in the top bar
     if page.missing:
         lead += f" · no close yet for {', '.join(page.missing)}"
-    panels = (
-        f'<div class="grid2">{targets_panel(page, scope.targets)}{ideas_panel(page.matches)}</div>'
-    )
+    ideas = ideas_panel(page.matches, whole_portfolio=scope.key == ALL)
+    panels = f'<div class="grid2">{targets_panel(page, scope.targets)}{ideas}</div>'
     news = headlines_panel(page.headlines, today)
     lower = (
         f'<div class="grid2">{holdings_table(scope)}{news}</div>'
