@@ -126,6 +126,29 @@ Its renderer could be reused only if it runs offline with its telemetry off, dri
 Screen plans are a larger decision than the old rule allowed ("every model call makes one narrow decision").
 The owner approved the new wording, now in `AGENTS.md`: every model call returns schema-checked JSON, and facts and numbers always come from code or the owner, never from the model.
 
+## Voice
+
+The owner talks to Hugo, fully on this machine and free.
+It comes after screen plans, because voice is most useful once Ask Hugo takes free questions.
+- Push-to-talk first: a mic button in Ask Hugo on The Hub.
+- Then a local wake word ("Hugo"), switched on or off in Settings, with the microphone shown as listening only while it is on.
+- Speech to text with faster-whisper on the GPU, and spoken replies with a local voice such as Piper; never a cloud speech service.
+- What the owner says is untrusted input like email text: it becomes an Ask Hugo question or a PC action choice, checked as the model-call rule requires.
+- Audio is not stored; only the transcribed question goes into the run's raw_log entry, as typed questions do.
+
+## PC actions
+
+Hugo can do a fixed set of things on the owner's Windows PC, never free clicking.
+- A menu of typed actions, each a small reviewed piece of code: open an app, focus a window, media play, pause and skip, set volume, lock the PC, open a website in the browser, start a timer.
+- The model only chooses an action from the menu and fills its options, schema-checked; code runs it.
+  It never runs a command, types, or clicks a point that is not on the menu.
+- Actions with consequences (shutting down, closing apps that may have unsaved work) ask first: a spoken yes or a Decisions card (Stage 6c).
+- Never sending email or messages, paying, or deleting; changing that is a hard-rule change for the owner.
+- Hugo runs in WSL, so a small Windows-side helper accepts only menu actions, from this machine only, and logs each one to raw_log.
+- Screen-reading automation ("pilot mode", where a vision model clicks what it sees) stays out: local vision models misread screens too often for actions that matter.
+
+Inspiration: OpenUltron (github.com/codeWithNitish01/OpenUltron), a Windows voice assistant; its local wake word and faster-whisper ideas fit, but its cloud brain by default, plain-text credentials, and free desktop clicking do not, so it is not used.
+
 ## Browsing
 
 Fetching web pages for a skill.
