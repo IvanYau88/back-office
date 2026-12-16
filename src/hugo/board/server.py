@@ -56,6 +56,7 @@ from hugo.money import holdings
 from hugo.money.holdings import MONEY_SKILL
 from hugo.runtime.actions import action, approve, reject
 from hugo.runtime.store import RUNTIME_SKILL, mark_shown, outbox
+from hugo.screens.store import ASK_SKILL, Question, add_question, question
 from hugo.secret import Secret
 
 MIN_TOKEN = 32
@@ -340,6 +341,7 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                     later=list(session.later),
                 )
                 owner = brain.owner().display_name if path == "/settings" else None
+                asked = _asked(brain, args.get("id")) if path == "/ask" else None
             if path == "/decisions":
                 return decisions_page(data, ctx, selected=args.get("d"), mailbox=mailbox(config))
             if path == "/ask":
@@ -348,7 +350,7 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                     data,
                     ctx,
                     question=question if question in FIXED_QUESTIONS else None,
-                    typed="text" in args,
+                    asked=asked,
                 )
             pages: dict[str, Callable[[], str]] = {
                 "/email": lambda: email_page(data, ctx, show=args.get("show", "all")),
@@ -381,6 +383,11 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                 if path == "/outbox/seen":
                     session.flash = self._seen()
                     self._redirect("/")
+                elif path == "/ask":
+                    asked, flash = self._ask(form)
+                    if flash is not None:
+                        session.flash = flash
+                    self._redirect(f"/ask?id={asked}" if asked else "/ask")
                 elif path in MONEY_FORMS:
                     session.flash = self._money(path, form)
                     self._redirect("/money")
@@ -432,6 +439,14 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                 )
                 return
             self._redirect("/", {"Set-Cookie": _cookie(sid, max_age=SESSION_SECONDS)})
+
+        def _ask(self, form: dict[str, str]) -> tuple[int | None, tuple[str, str] | None]:
+            """Store a free question and its event; the worker answers it, never the board."""
+            try:
+                with app.brain() as brain, brain.run(ASK_SKILL, dry_run=False) as run:
+                    return add_question(brain, run, form.get("text", ""), now=app.clock()), None
+            except ValueError as exc:
+                return None, ("bad", str(exc).capitalize() + ".")
 
         def _seen(self) -> tuple[str, str]:
             with app.brain() as brain:
@@ -558,6 +573,13 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
             return ("good", f"Saved: {LABEL_NAMES[label].lower()}. Hugo learns from it.")
 
     return Handler
+
+
+def _asked(brain: Brain, raw: str | None) -> Question | None:
+    """The free question `?id=` names, or None."""
+    if raw is None or not raw.isdigit() or len(raw) > 10:
+        return None
+    return question(brain, int(raw))
 
 
 def mailbox(config: AppConfig) -> str:

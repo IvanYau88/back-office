@@ -42,6 +42,7 @@ class EventKind(StrEnum):
     APPLICATION_FOLLOWUP = "application_followup"
     MONEY_DAILY = "money_daily"
     MONEY_BRIEF = "money_brief"
+    ASK_QUESTION = "ask_question"
 
 
 class TimerAction(StrEnum):

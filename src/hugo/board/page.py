@@ -5,7 +5,7 @@ The page loads only `/board.css` and `/board.js` from this server: no inline scr
 no font, image, or anything else from another origin. Icons are inline SVG symbols.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from html import escape
 from urllib.parse import quote
@@ -26,6 +26,9 @@ from hugo.board.views import (
     sender_parts,
 )
 from hugo.runtime.clock import parse_iso
+from hugo.screens.catalog import MAX_QUESTION
+from hugo.screens.render import answer_html
+from hugo.screens.store import Question
 
 LABEL_NAMES = {
     "important": "Important",
@@ -66,6 +69,7 @@ LATER_AREAS = (
     ("pulse", "Health", "Appointments"),
 )
 WAITING_ON_HOME = 3
+ASK_REFRESH = 2  # seconds between looks while the worker answers a free question
 
 ICONS = {
     "home": '<path d="M3 10.5 12 3l9 7.5V21a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/>',
@@ -176,10 +180,12 @@ def _sprite() -> str:
     return f'<svg class="sprite" aria-hidden="true">{symbols}</svg>'
 
 
-def document(title: str, body: str, *, page: str) -> str:
+def document(title: str, body: str, *, page: str, refresh: int | None = None) -> str:
+    again = f'<meta http-equiv="refresh" content="{int(refresh)}">' if refresh else ""
     return (
         "<!doctype html>\n"
         '<html lang="en" data-theme="dark"><head><meta charset="utf-8">'
+        f"{again}"
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         '<meta name="referrer" content="same-origin">'
         '<meta name="color-scheme" content="dark light">'
@@ -202,7 +208,9 @@ def _count(n: int, *, hot: bool = False) -> str:
     return f'<span class="count{" hot" if hot else ""}">{n}</span>'
 
 
-def shell(title: str, active: str, data: Hub, ctx: Context, main: str) -> str:
+def shell(
+    title: str, active: str, data: Hub, ctx: Context, main: str, *, refresh: int | None = None
+) -> str:
     nav = (
         '<nav aria-label="The Hub">'
         '<a class="word" href="/"><b aria-hidden="true"></b>The Hub</a>'
@@ -237,6 +245,7 @@ def shell(title: str, active: str, data: Hub, ctx: Context, main: str) -> str:
         title,
         f'<div class="app">{nav}<main id="main">{_top(data, ctx)}{_flash(ctx)}{main}</main></div>',
         page=active,
+        refresh=refresh,
     )
 
 
@@ -650,7 +659,8 @@ def _card(card: Decision, index: int, total: int, ctx: Context, mailbox: str) ->
 # --- Ask Hugo ---------------------------------------------------------------------------------
 
 
-def ask_page(data: Hub, ctx: Context, *, question: str | None, typed: bool) -> str:
+def ask_page(data: Hub, ctx: Context, *, question: str | None, asked: Question | None) -> str:
+    refresh = None
     if question in FIXED_QUESTIONS:
         convo = (
             '<div class="msgs">'
@@ -659,12 +669,8 @@ def ask_page(data: Hub, ctx: Context, *, question: str | None, typed: bool) -> s
             f'<span class="stamp src">from state.db on this PC · '
             f"{_e(ctx.now.astimezone(ctx.zone).strftime('%H:%M'))}</span></div></div>"
         )
-    elif typed:
-        convo = (
-            '<div class="msgs"><div class="answer">'
-            "<p>Free questions come later. For now Hugo answers the three questions below, "
-            "straight from its records, without asking the model.</p></div></div>"
-        )
+    elif asked is not None:
+        convo, refresh = _asked(asked, data, ctx)
     else:
         convo = _stage(data)
     chips = "".join(
@@ -674,14 +680,45 @@ def ask_page(data: Hub, ctx: Context, *, question: str | None, typed: bool) -> s
     composer = (
         '<div class="composer">'
         f'<nav class="chips" aria-label="Questions Hugo can answer">{chips}</nav>'
-        '<form class="input" method="get" action="/ask" role="search">'
-        '<input name="text" placeholder="Ask Hugo" aria-label="Ask Hugo" maxlength="200" '
-        'autocomplete="off">'
+        '<form class="input" method="post" action="/ask">'
+        f'<input type="hidden" name="csrf" value="{_e(ctx.csrf)}">'
+        '<input name="text" placeholder="Ask Hugo" aria-label="Ask Hugo" '
+        f'maxlength="{MAX_QUESTION}" '
+        'autocomplete="off" required>'
         f'<button class="send" type="submit" aria-label="Send">{_icon("up")}</button>'
         "</form></div>"
     )
     main = f'<div class="chat"><div class="convo">{convo}{composer}</div></div>'
-    return shell("Ask Hugo - The Hub", "ask", data, ctx, main)
+    return shell("Ask Hugo - The Hub", "ask", data, ctx, main, refresh=refresh)
+
+
+def _asked(asked: Question, data: Hub, ctx: Context) -> tuple[str, int | None]:
+    """A free question: Hugo at work until the worker stores the answer, then the answer."""
+    ask = f'<div class="ask">{_e(asked.text)}</div>'
+    if asked.status == "pending" and asked.event_status != "needs_owner":
+        if not data.worker_alive:
+            words = "waiting for the worker, which is not running"
+            return f"{ask}{_stage(data, words=words)}", ASK_REFRESH
+        working = replace(data, running=max(data.running, 1))
+        return f"{ask}{_stage(working, words='working on your question')}", ASK_REFRESH
+    if asked.status == "pending":
+        body = (
+            "<p>Hugo could not answer: the local model did not reply after its retries. "
+            "Ask again once the worker is running.</p>"
+        )
+    else:
+        body = answer_html(asked)
+    when = clock(asked.answered_at or asked.created_at, ctx)
+    source = (
+        "planned by the local model, figures from state.db on this PC"
+        if asked.status == "answered"
+        else "nothing was fetched"
+    )
+    return (
+        f'<div class="msgs">{ask}<div class="answer wide">{body}'
+        f'<span class="stamp src">{_e(source)} · {_e(when)}</span></div></div>',
+        None,
+    )
 
 
 def stage_words(data: Hub) -> str:
@@ -693,8 +730,8 @@ def stage_words(data: Hub) -> str:
     return " · ".join(parts)
 
 
-def _stage(data: Hub) -> str:
-    words = stage_words(data)
+def _stage(data: Hub, *, words: str | None = None) -> str:
+    words = words or stage_words(data)
     return (
         '<div class="stage">'
         f'<canvas id="hugo" width="960" height="600" role="img" aria-label="Hugo, {_e(words)}" '

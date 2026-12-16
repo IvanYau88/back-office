@@ -597,8 +597,7 @@ def test_the_fixed_questions_never_call_the_model(
         assert status == 200
         assert 'class="answer"' in page
     _, _, typed = board.request("GET", "/ask?text=what+is+the+weather%3Cscript%3E")
-    assert "Free questions come later" in typed
-    assert "weather" not in typed  # typed text is never echoed
+    assert "weather" not in typed  # a question is posted and stored, never echoed from a URL
 
 
 def test_the_board_never_imports_the_model() -> None:

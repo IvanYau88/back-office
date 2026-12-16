@@ -416,6 +416,9 @@ JOB_NAMES = {
     "action_approved": "Approved move",
     "discord_reaction": "Discord reaction",
     "application_followup": "Application follow-up",
+    "money_daily": "Daily money update",
+    "money_brief": "Morning brief",
+    "ask_question": "Ask Hugo question",
 }
 STAGE_WORDS = {
     "applied": "applied",

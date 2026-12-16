@@ -114,9 +114,12 @@ class ModelClient:
         item_ref: str | None = None,
         think: bool | None = None,
         boundary_key: Secret | None = None,
+        log_output: bool = True,
     ) -> Decision:
         """One checked decision. `boundary_key` replaces the install's key for this call only,
-        so a caller can rerun an input under other keys to see how stable its answer is."""
+        so a caller can rerun an input under other keys to see how stable its answer is.
+        With `log_output` false, raw_log gets the answer's keys only, never its values: for an
+        answer that may quote what the owner typed."""
         info = self.verify_local()
         thinking = skill.thinking if think is None else think
         if thinking and info.supports_thinking is False:
@@ -147,7 +150,7 @@ class ModelClient:
             wall_ms=(time.perf_counter() - started) * 1000,
             problems=decision.problems,
         )
-        self._log_decision(run, skill, item_ref, decision)
+        self._log_decision(run, skill, item_ref, decision, log_output=log_output)
         self._trace(
             run,
             skill=skill,
@@ -210,7 +213,13 @@ class ModelClient:
             )
 
     def _log_decision(
-        self, run: Run, skill: Skill, item_ref: str | None, decision: Decision
+        self,
+        run: Run,
+        skill: Skill,
+        item_ref: str | None,
+        decision: Decision,
+        *,
+        log_output: bool = True,
     ) -> None:
         if self._brain is None:
             return
@@ -221,7 +230,9 @@ class ModelClient:
             "attempts": len(decision.attempts),
             "wall_ms": round(decision.wall_ms),
         }
-        if decision.output is not None:
+        if decision.output is not None and not log_output:
+            data["output_keys"] = sorted(decision.output)
+        elif decision.output is not None:
             try:
                 check_log_data({"output": decision.output})
                 data["output"] = dict(decision.output)

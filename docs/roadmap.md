@@ -85,7 +85,7 @@ If Discord is ever an input, code parses it, accepts only the owner's user id in
   ✅ marks the entries behind a nudge seen and stops reminders; ⏰ brings them back at a set time the next day; with no reaction, Hugo reminds at most once a day for a week.
   Each reaction is an event the worker applies; a reaction can never approve, move, or change mail.
 - The bot posts in one channel of a private server that the owner names in `.env`, not in a direct message as 6c first said: the bot reads only reaction lists on its own messages, never text, and a direct message would need one more endpoint.
-- The private board is a local web page on 127.0.0.1, since redesigned as The Hub (Home, Decisions, Ask Hugo with fixed questions only, Email, Jobs, Settings), with Approve and Reject through 6c's code.
+- The private board is a local web page on 127.0.0.1, since redesigned as The Hub (Home, Decisions, Ask Hugo, Email, Jobs, Money, Settings), with Approve and Reject through 6c's code.
   It needs a token from `.env`, uses CSRF tokens, loads nothing from outside, and reaches a phone only through Tailscale, when the owner turns it on.
 
 ## Job tracking
@@ -109,6 +109,8 @@ QuantStats replaced the owner's qtmath package, because it already covers every 
 
 The owner wants Hugo to build screens on demand, such as a job-search pipeline or a portfolio risk view, not only a fixed dashboard.
 The design: the model designs the screen, and code fills in the facts.
+The first part is built: Ask Hugo answers free questions with screen plans (see "Ask Hugo's screen plans" in the README), drawn with The Hub's own CSS and inline SVG; OpenUI was not needed.
+- Still to come: the countdown and action-button blocks, and the fixed board's life tiles.
 - A catalog of building blocks: card, table, chart, countdown, comparison, action button.
 - The model answers with a screen plan in schema-constrained JSON: which blocks, in what layout, and where each block's data comes from, as references to typed tools (`query_items`, `get_due_soon`, `portfolio_metrics`, the job tracker).
   It never writes a number, date, or name into a block itself.

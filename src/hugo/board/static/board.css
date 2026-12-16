@@ -238,6 +238,32 @@ a.area:hover { border-color: var(--line2); background: var(--hover); }
 .box.list { padding: 4px 16px; }
 .box .bar { margin: 16px 0 12px; }
 .answer .src { display: block; margin-top: 8px; }
+.answer.wide { max-width: none; }
+.screen { display: flex; flex-direction: column; gap: 16px; }
+.screen.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.screen.grid .block.wide { grid-column: 1 / -1; }
+.block { background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+  padding: 16px; min-width: 0; }
+.block h3 { margin: 0 0 12px; }
+.block .tiles { margin-bottom: 0; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+.block .tile { background: var(--deep); }
+.block .tiles.compare { grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); }
+.block .table { margin: 0; }
+.block .box.list { background: var(--deep); }
+.block .bar { margin: 4px 0 12px; }
+.block .said { margin: 0 0 8px; font-size: 15px; line-height: 22px; color: var(--t1); }
+.block > .stamp { display: block; margin-top: 8px; }
+.pipeline { list-style: none; margin: 0; padding: 0; display: grid; grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr); gap: 4px; }
+.pipeline li { background: var(--deep); padding: 12px 16px; display: flex; flex-direction: column;
+  gap: 4px; }
+.pipeline li:first-child { border-radius: 8px 0 0 8px; }
+.pipeline li:last-child { border-radius: 0 8px 8px 0; }
+.pipeline .figure { font-size: 22px; line-height: 28px; }
+.pipeline .s { color: var(--t2); font-size: 13px; }
+.box.can { margin-top: 4px; }
+.box.can ul { margin: 8px 0 0; padding-left: 18px; color: var(--t2); }
+.box.can li { margin: 4px 0; }
 .composer { padding: 16px max(40px, calc(50% - 400px)) 24px; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; justify-content: center; }
 .chips a { height: 28px; display: inline-flex; align-items: center; padding: 0 12px;
@@ -422,6 +448,9 @@ table.mini td { height: 36px; padding: 0 4px; }
   .legend { grid-template-columns: minmax(0, 1fr); }
   .chat { height: calc(100vh - 140px); min-height: 480px; }
   .msgs, .composer { padding-left: 0; padding-right: 0; }
+  .screen.grid { grid-template-columns: minmax(0, 1fr); }
+  .pipeline { grid-auto-flow: row; }
+  .pipeline li, .pipeline li:first-child, .pipeline li:last-child { border-radius: 8px; }
   .opts { grid-template-columns: minmax(0, 1fr); }
   .mforms { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

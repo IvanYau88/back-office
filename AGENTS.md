@@ -44,6 +44,10 @@ This file is the project's committed home for project-intrinsic agent knowledge:
 - The board (`src/hugo/board/`) listens on 127.0.0.1, or a Tailscale address only with `[board] tailscale = true`; it escapes every stored value, needs the `.env` token and a CSRF token, and approves only through `runtime/actions.py`.
   Its CSP allows only its own `board.css` and `board.js`: never inline script or style, so draw with classes and inline SVG, and never a model call from the board (`tests/test_board.py` checks).
   Screenshots and tests use the made-up mailbox in `tests/board_world.py` (`uv run python -m tests.board_demo`), never real mail.
+- Screen plans (`src/hugo/screens/`) answer Ask Hugo's free questions: the board stores the question (`questions`; an event and raw_log carry only its id) and the worker's `AskJob` plans it with `skills/screen-plan.md`, which sees the question only, checks it with `catalog.plan_problems`, fetches with the read-only `tools`, and stores data that `render` draws.
+  `catalog`, `tools`, `render`, and `store` are the board's side and never import `hugo.model`; the skill's schema must equal `catalog.plan_schema()`.
+  The skill loader keeps only numbered lines of a Steps section, so anything the model must read there, such as the catalog, is a numbered step.
+  `hugo screens eval` measures the planner on `evals/screen-questions/` against a made-up world (`uv run python -m tests.board_demo --world DIR`), never the real `state.db`.
 - Hugo is user-agnostic: code, stored values, prompts, docs, tests, and `hugo.toml` say "the owner" or `owner`, never a person's name.
   The owner's name lives only in `state.db`'s `owner` table (`hugo setup`), and only text for people and skill `{owner}` placeholders show it.
   `src/hugo/legacy.py` holds the old stored names, for migration 4 and old eval runs; never add a name anywhere else.

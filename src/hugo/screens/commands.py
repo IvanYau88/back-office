@@ -1,0 +1,92 @@
+"""`hugo screens`: measure the screen planner on a written question set."""
+
+import argparse
+from pathlib import Path
+from typing import Any, TextIO
+
+from hugo.brain.store import Brain
+from hugo.config import AppConfig
+from hugo.runtime.clock import system_clock
+from hugo.screens.evals import (
+    Result,
+    ScreenEvalError,
+    load_questions,
+    run_eval,
+    totals_lines,
+    write_report,
+)
+from hugo.screens.planner import PLAN_SKILL, SUMMARY_SKILL
+from hugo.screens.tools import Where
+from hugo.skills.loader import load_skill
+from hugo.wiring import model_client
+
+QUESTIONS = Path(__file__).resolve().parents[3] / "evals" / "screen-questions"
+SETS = ("dev", "test")
+
+
+def add_screens_commands(groups: Any) -> None:
+    screens = groups.add_parser("screens", help="Ask Hugo's screen plans").add_subparsers(
+        dest="screens_command", required=True
+    )
+    run = screens.add_parser("eval", help="measure the planner on a question set")
+    run.add_argument("--set", choices=SETS, default="dev", help="dev to tune on, test held out")
+    run.add_argument("--think", choices=("off", "on", "both"), default="off")
+    run.add_argument(
+        "--db",
+        type=Path,
+        required=True,
+        help="a throwaway copy of a made-up state.db: the tools run on it and it gets the runs",
+    )
+    run.add_argument("--only", nargs="*", help="question ids to run, for a quick look")
+    run.set_defaults(handler=_eval)
+
+
+def _eval(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
+    if args.db.resolve() == config.paths.state_db.resolve():
+        raise ScreenEvalError("give the eval a throwaway copy, never the real state.db")
+    if not args.db.exists():
+        raise ScreenEvalError(f"{args.db} does not exist")
+    questions = load_questions(QUESTIONS / f"{args.set}.json")
+    if args.only:
+        questions = [q for q in questions if q.id in set(args.only)]
+    brain = Brain.open(args.db)
+    try:
+        model = model_client(config, brain)
+        plan_skill = load_skill(config.paths.skills_dir, PLAN_SKILL)
+        summary_skill = load_skill(config.paths.skills_dir, SUMMARY_SKILL)
+        where = Where(config.runtime.zone, system_clock(), config.jobs.quiet_days)
+        thinks = {"off": [False], "on": [True], "both": [False, True]}[args.think]
+        for think in thinks:
+            print(f"{args.set}, thinking {'on' if think else 'off'}:", file=out, flush=True)
+
+            def tell(r: Result) -> None:
+                mark = "ok " if (r.tools_ok or r.refusal_ok) else "BAD"
+                drop = " summary dropped" if r.summary_dropped else ""
+                print(
+                    f"  {mark} {r.id} {r.seconds:5.1f}s tries {r.attempts} "
+                    f"{'refused:' + str(r.refusal) if r.refused else ','.join(r.blocks)}{drop}",
+                    file=out,
+                    flush=True,
+                )
+
+            report = run_eval(
+                brain,
+                model,
+                questions,
+                plan_skill=plan_skill,
+                summary_skill=summary_skill,
+                set_name=args.set,
+                think=think,
+                where=where,
+                on_result=tell,
+            )
+            path = write_report(report, config.paths.data_dir / "eval" / "screens")
+            for line in totals_lines(report.totals()):
+                print(f"  {line}", file=out)
+            print(f"  written to {path}", file=out, flush=True)
+    finally:
+        brain.close()
+    return 0
+
+
+__all__ = ["ScreenEvalError", "add_screens_commands"]

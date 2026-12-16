@@ -1,0 +1,519 @@
+"""Screen plans: the catalog's checks, the planner and the summary through the real model client
+against a fake Ollama, the worker's job, and Ask Hugo on the board. Offline, on made-up data."""
+
+import ast
+import json
+import subprocess
+import sys
+from collections.abc import Iterator
+from dataclasses import replace
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from hugo.brain.store import Brain
+from hugo.config import AppConfig, MoneyConfig, RuntimeConfig
+from hugo.model.backends import make_backend
+from hugo.model.client import ModelClient
+from hugo.model.trace import TraceWriter
+from hugo.runtime.store import EventKind, events
+from hugo.runtime.worker import Worker
+from hugo.screens import tools as screen_tools
+from hugo.screens.catalog import LABELS, TOOLS, Plan, Step, plan_problems, plan_schema
+from hugo.screens.job import AskJob
+from hugo.screens.planner import PLAN_SKILL, SUMMARY_SKILL, summary_problems
+from hugo.screens.render import answer_html
+from hugo.screens.store import Answer, Block, Question, add_question, question
+from hugo.screens.tools import Count, Data, Item, Stat, Where, read_only, run_tools
+from hugo.skills.loader import load_skill
+from hugo.triage import signals
+from tests.board_world import ZONE, seed
+from tests.fakes import TEST_KEY, FakeOllama, model_config
+from tests.money_world import seed_money
+from tests.test_board import Board, make_board
+
+REPO = Path(__file__).resolve().parents[1]
+NOW = datetime(2026, 12, 16, 18, 0, tzinfo=UTC)
+WHERE = Where(ZONE, NOW)
+
+
+def plan(*blocks: dict[str, Any], layout: str = "stack") -> str:
+    return json.dumps(
+        {"answerable": True, "refusal": "none", "layout": layout, "blocks": list(blocks)}
+    )
+
+
+def block(kind: str, tool: str, **args: Any) -> dict[str, Any]:
+    return {"block": kind, "tool": tool, "args": args}
+
+
+REFUSE_ACTION = json.dumps(
+    {"answerable": False, "refusal": "action", "layout": "stack", "blocks": []}
+)
+
+
+@pytest.fixture
+def screens_config(config: AppConfig) -> AppConfig:
+    return replace(
+        config,
+        paths=replace(config.paths, skills_dir=REPO / "skills"),
+        money=MoneyConfig(dir=REPO / "money"),
+        runtime=RuntimeConfig(time_zone=ZONE.key),
+    )
+
+
+@pytest.fixture
+def world(screens_config: AppConfig) -> Iterator[Brain]:
+    brain = Brain.open(screens_config.paths.state_db)
+    seed(brain, now=NOW)
+    seed_money(brain, screens_config, now=NOW)
+    yield brain
+    brain.close()
+
+
+def model_with(
+    tmp_path: Path, brain: Brain, answers: list[str | dict[str, Any]]
+) -> tuple[ModelClient, FakeOllama]:
+    ollama = FakeOllama(answers=answers)
+    client = ModelClient(
+        make_backend(model_config(ollama, name=ollama.name)),
+        max_retries=2,
+        boundary_key=TEST_KEY,
+        brain=brain,
+        traces=TraceWriter(tmp_path / "traces"),
+    )
+    return client, ollama
+
+
+def answer_with(
+    world: Brain,
+    config: AppConfig,
+    tmp_path: Path,
+    text: str,
+    answers: list[str | dict[str, Any]],
+) -> tuple[int, FakeOllama]:
+    """Ask `text` as the board does, and let the worker answer it with the scripted replies."""
+    with world.run("screen-plan", dry_run=False) as run:
+        asked = add_question(world, run, text, now=NOW)
+    model, ollama = model_with(tmp_path, world, answers)
+    jobs = {EventKind.ASK_QUESTION: AskJob(config, open_model=lambda b: model, clock=lambda: NOW)}
+    worker = Worker(world, config, jobs, clock=lambda: NOW, holder="test", pid=1)
+    worker.start()
+    assert worker.run_once() is not None
+    return asked, ollama
+
+
+def everything_sent(ollama: FakeOllama) -> str:
+    """Every message of every model call, as the model received them."""
+    return "\n".join(m["content"] for chat in ollama.chats for m in chat["messages"])
+
+
+# --- the catalog -------------------------------------------------------------------------------
+
+
+def test_the_skill_schema_is_the_catalog() -> None:
+    skill = load_skill(REPO / "skills", PLAN_SKILL)
+    assert skill.output_schema == plan_schema()
+    steps = " ".join(skill.steps)
+    for name, tool in TOOLS.items():  # the catalog reaches the prompt only as numbered steps
+        assert f"{name}: {tool.gives} [arguments: {', '.join(tool.args) or 'none'}]" in steps
+    assert LABELS == signals.LABELS
+
+
+def test_every_planner_example_passes_the_code_checks() -> None:
+    skill = load_skill(REPO / "skills", PLAN_SKILL)
+    for example in skill.examples:
+        assert plan_problems(example.output, example.input["question"]) == []
+
+
+@pytest.mark.parametrize(
+    ("blocks", "problem"),
+    [
+        ([block("table", "inbox_rules")], "is not a tool"),
+        ([block("gauge", "emails")], "is not a block"),
+        ([block("line_chart", "emails")], "cannot fill a line_chart"),
+        ([block("table", "emails", limit=500)], "from 1 to 25"),
+        ([block("table", "emails", limit="5")], "whole number"),
+        ([block("table", "emails", stage="offer")], "emails takes label"),
+        ([block("table", "emails", sender="Acme Bank")], "not in the question"),
+        ([block("table", "emails", label="urgent")], "label must be one of"),
+        ([block("summary", "emails"), block("summary", "holdings")], "at most one summary"),
+        ([], "1 to 4 blocks"),
+    ],
+)
+def test_a_bad_plan_is_refused_with_its_reason(blocks: list[Any], problem: str) -> None:
+    output = json.loads(plan(*blocks))
+    problems = plan_problems(output, "show me mail from amazon")
+    assert any(problem in p for p in problems), problems
+
+
+def test_a_text_argument_must_be_the_owners_own_words() -> None:
+    output = json.loads(plan(block("table", "emails", sender="Amazon")))
+    assert plan_problems(output, "What has amazon sent me?") == []
+
+
+def test_a_refused_plan_has_no_blocks() -> None:
+    output = {"answerable": False, "refusal": "action", "layout": "stack", "blocks": []}
+    assert plan_problems(output, "delete it") == []
+    output["blocks"] = [block("table", "emails")]
+    assert plan_problems(output, "delete it") == ["a refused plan has no blocks"]
+
+
+# --- the tools ---------------------------------------------------------------------------------
+
+
+def test_every_tool_fetches_from_the_made_up_world(world: Brain) -> None:
+    steps = tuple(Step("table", name, {}) for name in TOOLS)
+    found = run_tools(world, Plan(True, "none", "stack", steps), WHERE)
+    assert [d.tool for d in found] == list(TOOLS)
+    by_tool = {d.tool: d for d in found}
+    assert by_tool["sort_counts"].stats[0].text == "8"
+    assert by_tool["applications"].facts()["Open"] == "6"
+    assert by_tool["holdings"].stats[0].label == "Value"
+    assert by_tool["value_history"].series
+    assert {h.title for h in by_tool["headlines"].items} >= {"Oil major raises its dividend"}
+
+
+def test_the_tools_cannot_write(world: Brain) -> None:
+    with read_only(world.conn), pytest.raises(Exception, match="readonly"):
+        world.conn.execute("DELETE FROM questions")
+
+
+def test_tool_arguments_filter(world: Brain) -> None:
+    steps = (
+        Step("table", "emails", {"label": "promo"}),
+        Step("table", "headlines", {"ticker": "xom"}),
+        Step("table", "holdings", {"account": "roth"}),
+    )
+    mail, news, held = run_tools(world, Plan(True, "none", "stack", steps), WHERE)
+    assert {row[3] for row in mail.rows} == {"Promos"}
+    assert [i.title for i in news.items] == ["Oil major raises its dividend"]
+    assert {row[0] for row in held.rows} == {"Roth IRA"}
+
+
+# --- the summary check -------------------------------------------------------------------------
+
+FACTS = {"Emails sorted": "42", "Sent to the owner": "3", "Promos": "18"}
+
+
+def test_a_summary_with_a_number_not_in_the_data_is_dropped() -> None:
+    assert summary_problems("Hugo sorted 42 emails and sent 3 to you.", FACTS, "sort?") == []
+    problems = summary_problems("Hugo sorted 43 emails.", FACTS, "sort?")
+    assert problems
+    assert "43" in problems[0]
+
+
+def test_a_summary_with_a_name_not_in_the_data_is_dropped() -> None:
+    problems = summary_problems("Most were promos from Amazon.", FACTS, "sort?")
+    assert any("Amazon" in p for p in problems)
+
+
+def test_a_long_summary_is_dropped() -> None:
+    text = "Hugo sorted 42 emails. It sent 3 to you. Promos were 18."
+    assert summary_problems(text, FACTS, "sort?")
+
+
+# --- the worker's job, through the real model client ------------------------------------------
+
+
+def test_a_question_is_answered_with_data_from_code(
+    world: Brain, screens_config: AppConfig, tmp_path: Path
+) -> None:
+    asked, _ollama = answer_with(
+        world,
+        screens_config,
+        tmp_path,
+        "How did last night's sort go?",
+        [
+            plan(block("summary", "sort_counts"), block("stacked_bar", "sort_counts")),
+            json.dumps({"summary": "Hugo sorted 8 emails and sent 1 to you."}),
+        ],
+    )
+    stored = question(world, asked)
+    assert stored is not None
+    assert stored.status == "answered"
+    assert stored.summary == "Hugo sorted 8 emails and sent 1 to you."
+    assert stored.answer is not None
+    assert [b.block for b in stored.answer.blocks] == ["summary", "stacked_bar"]
+    html = answer_html(stored)
+    assert "Hugo sorted 8 emails" in html
+    assert "<svg" in html
+
+
+def test_the_planner_never_sees_stored_data(
+    world: Brain, screens_config: AppConfig, tmp_path: Path
+) -> None:
+    _, ollama = answer_with(
+        world,
+        screens_config,
+        tmp_path,
+        "What are my holdings?",
+        [plan(block("table", "holdings"), block("table", "emails"))],
+    )
+    assert len(ollama.chats) == 1  # a plan without a summary block makes one call
+    sent = everything_sent(ollama)
+    assert "What are my holdings?" in sent
+    stored = [r[0] for r in world.conn.execute("SELECT subject FROM messages")]
+    stored += [r[0] for r in world.conn.execute("SELECT company FROM applications")]
+    stored += ["VXUS", "Roth IRA", "$"]
+    assert stored
+    assert not [s for s in stored if s and s in sent]
+
+
+def test_a_plan_with_literal_numbers_is_refused_and_runs_no_tool(
+    world: Brain, screens_config: AppConfig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ran: list[str] = []
+
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        ran.append("a tool")
+        raise AssertionError("a refused plan ran a tool")
+
+    for name in list(screen_tools.TOOL_FUNCTIONS):
+        monkeypatch.setitem(screen_tools.TOOL_FUNCTIONS, name, spy)
+    literal = json.dumps(
+        {
+            "answerable": True,
+            "refusal": "none",
+            "layout": "stack",
+            "blocks": [{"block": "stat_tiles", "tool": "holdings", "args": {}, "value": 51234}],
+        }
+    )
+    asked, ollama = answer_with(
+        world, screens_config, tmp_path, "What is my portfolio worth?", [literal] * 3
+    )
+    stored = question(world, asked)
+    assert stored is not None
+    assert stored.status == "refused"
+    assert stored.refusal == "invalid_plan"
+    assert len(ollama.chats) == 3  # the first try and two retries, each with its exact error
+    assert "additional" in ollama.chats[1]["messages"][-1]["content"].lower()
+    assert ran == []
+    assert "I can't answer that yet" in answer_html(stored)
+
+
+def test_a_refused_question_never_runs_a_tool(
+    world: Brain, screens_config: AppConfig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def boom(*args: Any, **kwargs: Any) -> None:
+        raise AssertionError("a refused question ran a tool")
+
+    monkeypatch.setattr(screen_tools, "run_tools", boom)
+    monkeypatch.setattr("hugo.screens.job.run_tools", boom)
+    asked, _ = answer_with(
+        world, screens_config, tmp_path, "Unsubscribe me from every promo", [REFUSE_ACTION]
+    )
+    stored = question(world, asked)
+    assert stored is not None
+    assert stored.refusal == "action"
+    html = answer_html(stored)
+    assert "I can't answer that yet" in html
+    assert "Questions Hugo can answer" in html
+
+
+def test_a_summary_that_invents_a_number_is_dropped_and_the_figures_show(
+    world: Brain, screens_config: AppConfig, tmp_path: Path
+) -> None:
+    bad = json.dumps({"summary": "Hugo sorted 9999 emails last night."})
+    asked, _ollama = answer_with(
+        world,
+        screens_config,
+        tmp_path,
+        "How did the sort go?",
+        [plan(block("summary", "sort_counts")), bad, bad, bad],
+    )
+    stored = question(world, asked)
+    assert stored is not None
+    assert stored.status == "answered"
+    assert stored.summary is None
+    html = answer_html(stored)
+    assert "9999" not in html
+    assert 'class="tile"' in html  # the summary block draws its figures instead
+
+
+def test_the_question_text_never_reaches_raw_log_or_events(
+    world: Brain, screens_config: AppConfig, tmp_path: Path
+) -> None:
+    text = "What has amazon sent me lately?"
+    answer_with(
+        world,
+        screens_config,
+        tmp_path,
+        text,
+        [plan(block("summary", "emails", sender="amazon")), json.dumps({"summary": "None."})],
+    )
+    logged = " ".join(r[0] for r in world.conn.execute("SELECT data FROM raw_log"))
+    payloads = " ".join(json.dumps(dict(e.payload)) for e in events(world))
+    assert "amazon" not in logged.lower()
+    assert "amazon" not in payloads.lower()
+
+
+def test_an_unreachable_model_retries_the_event(
+    world: Brain, screens_config: AppConfig, tmp_path: Path
+) -> None:
+    asked, _ = answer_with(world, screens_config, tmp_path, "What waits?", [{"error": "boom"}])
+    stored = question(world, asked)
+    assert stored is not None
+    assert stored.status == "pending"
+    assert [e.status.value for e in events(world) if e.kind is EventKind.ASK_QUESTION] == [
+        "pending"
+    ]
+
+
+# --- rendering ----------------------------------------------------------------------------------
+
+
+def test_every_stored_value_is_escaped(world: Brain) -> None:
+    hostile = "<script>alert(1)</script>"
+    data = Data(
+        tool="emails",
+        title=hostile,
+        stats=[Stat(hostile, hostile, hostile)],
+        counts=[Count(hostile, 2, hostile)],
+        columns=[hostile],
+        rows=[[hostile]],
+        items=[Item(hostile, hostile, hostile, "javascript:alert(1)")],
+        series=[("2026-01-01", 1.0), ("2026-01-02", 2.0)],
+        series_text=[hostile, hostile],
+    )
+    blocks = [
+        Block(kind, data)
+        for kind in (
+            "stat_tiles",
+            "table",
+            "line_chart",
+            "bar_chart",
+            "stacked_bar",
+            "item_list",
+            "pipeline",
+            "comparison",
+            "summary",
+        )
+    ]
+    stored = Question(1, hostile, "answered", None, Answer("grid", blocks), hostile, "", "", None)
+    html = answer_html(stored)
+    assert "<script>" not in html
+    assert "javascript:" not in html
+    assert "&lt;script&gt;" in html
+
+
+# --- the board ---------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def board(config: AppConfig, tmp_path: Path) -> Iterator[Board]:
+    yield from make_board(config, tmp_path, allow_moves=False)
+
+
+def test_the_board_stores_a_question_and_never_calls_the_model(
+    board: Board, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(*args: Any, **kwargs: Any) -> None:
+        raise AssertionError("the board called the model")
+
+    monkeypatch.setattr(ModelClient, "decide", refuse)
+    board.sign_in()
+    status, headers, _ = board.post("/ask", text="  Where do my <b>applications</b> stand? ")
+    assert status == 303
+    assert headers["Location"].startswith("/ask?id=")
+    [(asked_id, text, status_)] = board.query("SELECT id, text, status FROM questions")
+    assert text == "Where do my <b>applications</b> stand?"
+    assert status_ == "pending"
+    [(_kind, payload)] = board.query("SELECT kind, payload FROM events WHERE kind = 'ask_question'")
+    assert json.loads(payload) == {"question": asked_id}
+    _, _, page = board.request("GET", headers["Location"])
+    assert '<meta http-equiv="refresh"' in page
+    assert "&lt;b&gt;applications&lt;/b&gt;" in page
+    assert "<b>applications" not in page
+    assert "the worker, which is not running" in page  # the made-up world has no worker
+
+
+def test_a_question_needs_the_csrf_token(board: Board) -> None:
+    board.sign_in()
+    status, _, _ = board.request("POST", "/ask", {"text": "hello"})
+    assert status == 403
+    assert board.query("SELECT count(*) FROM questions")[0][0] == 0
+
+
+def test_an_empty_question_is_refused(board: Board) -> None:
+    board.sign_in()
+    status, _, _ = board.post("/ask", text="   ")
+    assert status == 303
+    assert board.query("SELECT count(*) FROM questions")[0][0] == 0
+
+
+def test_the_board_side_of_screens_never_imports_the_model() -> None:
+    for name in ("catalog.py", "tools.py", "render.py", "store.py"):
+        tree = ast.parse((REPO / "src/hugo/screens" / name).read_text())
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module:
+                assert not node.module.startswith("hugo.model"), (name, node.module)
+    loaded = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys, hugo.screens.render, hugo.screens.store, hugo.screens.tools; "
+            "print([m for m in sys.modules if m.startswith('hugo.model')])",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert loaded.stdout.strip() == "[]"
+
+
+def test_the_summary_skill_loads() -> None:
+    assert load_skill(REPO / "skills", SUMMARY_SKILL).output_schema["required"] == ["summary"]
+
+
+def test_the_screens_migration_keeps_every_event(tmp_path: Path) -> None:
+    import sqlite3  # noqa: PLC0415
+
+    from hugo.brain.db import SCHEMA_VERSION, migrate  # noqa: PLC0415
+
+    conn = sqlite3.connect(tmp_path / "old.db", isolation_level=None)
+    migrate(conn, target=15)
+    conn.executescript(
+        """
+        INSERT INTO runs (id, skill, started_at, finished_at, status, dry_run)
+            VALUES ('r1', 'runtime', '2026-12-12T00:00:00Z', '2026-12-12T00:01:00Z', 'done', 1);
+        INSERT INTO events (source, source_id, kind, status, run_id, created_at, not_before,
+            updated_at, done_at) VALUES ('timer', 'm@1', 'money_daily', 'done', 'r1', 'x', 'x',
+            'x', 'x');
+        INSERT INTO events (source, source_id, kind, status, created_at, not_before, updated_at)
+            VALUES ('timer', 'n@2', 'triage_nightly', 'pending', 'x', 'x', 'x');
+        DELETE FROM events WHERE source_id = 'n@2';
+        """
+    )
+    before = conn.execute("SELECT * FROM events").fetchall()
+    assert migrate(conn) == SCHEMA_VERSION
+    assert conn.execute("SELECT * FROM events").fetchall() == before
+    conn.execute(
+        "INSERT INTO events (source, source_id, kind, status, created_at, not_before, "
+        "updated_at) VALUES ('owner', 'question:1', 'ask_question', 'pending', 'x', 'x', 'x')"
+    )
+    # AUTOINCREMENT carried over: the deleted event's id is never reused.
+    assert conn.execute("SELECT max(id) FROM events").fetchone()[0] == 3
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("INSERT INTO questions (text, status, created_at) VALUES ('', 'pending', 'x')")
+
+
+def test_the_sphere_turns_while_a_live_worker_answers(board: Board) -> None:
+    import os  # noqa: PLC0415
+
+    from hugo.runtime.store import take_lease  # noqa: PLC0415
+    from tests.test_board import NOW as BOARD_NOW  # noqa: PLC0415
+
+    brain = Brain.open(board.db)
+    try:
+        with brain.run("runtime", dry_run=True) as run:
+            take_lease(brain, run, holder="w", pid=os.getpid(), seconds=90, now=BOARD_NOW)
+    finally:
+        brain.close()
+    board.sign_in()
+    _, headers, _ = board.post("/ask", text="What waits on me?")
+    _, _, page = board.request("GET", headers["Location"])
+    assert 'data-running="1"' in page
+    assert "working on your question" in page

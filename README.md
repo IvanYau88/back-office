@@ -420,7 +420,8 @@ To run both as services, and keep WSL awake for them, follow `deploy/README.md`.
   Choosing another label records a correction, as `hugo correct` does, and moves nothing.
   Later puts the card at the back of the deck for this session and writes nothing.
 - **Ask Hugo:** the sphere, with one filled mark per job the worker is running and one ring per thing waiting on you; it turns only while something runs, and never when the browser asks for reduced motion.
-  It answers three fixed questions (What needs me today, Show last night's sort, Anything overdue) from the database, with no model call; free questions come later.
+  It answers three fixed questions (What needs me today, Show last night's sort, Anything overdue) from the database, with no model call.
+  A free question goes to the worker, which plans a screen for it (see "Ask Hugo's screen plans" below); the page shows the sphere turning and looks again every 2 seconds until the answer is stored.
 - **Email** and **Jobs:** the last triage run as a table with label filters, and open applications with stage, next step, overdue and quiet ones.
 - **Settings:** your name, the mailbox, the time zone, and the appearance (Dark, Light, or Match system), which this browser keeps; nothing new goes in `state.db`.
 
@@ -437,6 +438,31 @@ To look at it with made-up data, run `uv run python -m tests.board_demo` and sig
 
 It listens only on 127.0.0.1.
 For your phone, [`deploy/README.md`](deploy/README.md) explains Tailscale: the board can listen on this PC's Tailscale address only when `[board] tailscale = true`, and never on a LAN or wildcard address.
+
+### Ask Hugo's screen plans
+
+The model designs the screen, and code fills in every fact.
+- The board stores the question in the `questions` table and adds an `ask_question` event; the event and `raw_log` carry only the question's id.
+  The board never calls the model.
+- The worker plans it with one call (`skills/screen-plan.md`), which sees only the question and the catalog: blocks (summary, stat tiles, table, line chart, bar chart, stacked bar, item list, pipeline, comparison) and typed tools (the last sort, emails by label, sender or date, what waits on you, the runtime, applications, holdings, value history, metrics, screen matches, headlines).
+  A plan names blocks, a layout, and for each block a tool and its arguments; it holds no value, and a text argument must be words from the question.
+- Code checks the plan: the schema, known blocks and tools, which block a tool can fill, each argument's type and range, and the sizes.
+  A failed check is retried with its exact problems, twice, and then the answer is "I can't answer that yet" with the questions Hugo can answer, never a guess.
+  A question that asks Hugo to do something (send, delete, buy) or needs data Hugo does not keep is refused, and a refused plan runs no tool.
+- The tools read `state.db` with the connection set to `query_only`, reuse the pages' own views, and open no network connection.
+  The answer stores the fetched data, and the page draws it with The Hub's own CSS and inline SVG, escaping every value.
+- A plan with a summary block makes a second call with the question and that block's figures; code keeps the summary only if every number, date, and name in it is in those figures or the question, and otherwise the block shows the figures.
+  Neither call's answer is copied into `raw_log`, only its keys.
+
+Measure the planner on the written question sets in `evals/screen-questions/` (dev to tune on, test held out) against a throwaway made-up world:
+
+```
+uv run python -m tests.board_demo --world /tmp/hub-world      # writes /tmp/hub-world/data/state.db
+uv run hugo screens eval --set dev --think both --db /tmp/hub-world/data/state.db
+```
+
+Results go to `data/eval/screens/`.
+To try it in a browser on made-up data with the real local model, run `uv run python -m tests.board_demo --worker`.
 
 ## Money
 
@@ -536,6 +562,7 @@ hugo.toml                   the one config file, with no secrets
 data/                       personal data (gitignored)
 skills/                     one Markdown file per job, such as yahoo-triage.md
 money/                      the screening universe and the example rules
+evals/screen-questions/     the written questions that measure Ask Hugo's planner
 src/hugo/
   config.py                 load and check the config, loopback-only model URL
   model/http.py             the only code that connects to a model server
@@ -559,6 +586,7 @@ src/hugo/
   board/                    Stage 6d: The Hub, the private board (server, views, page, static/)
   money/net.py              the only code that fetches prices and market news
   money/                    holdings, prices, QuantStats metrics, the screen, news, and the daily job
+  screens/                  Ask Hugo's screen plans: catalog, tools, planner, render, and the worker's job
   wiring.py                 build the model, mail, and Discord clients from the config
   triage/export.py          hugo mail export
   triage/export_add.py      hugo mail export --add

@@ -40,6 +40,7 @@ from hugo.money.holdings import HoldingsError
 from hugo.money.screen import RulesError
 from hugo.notify.policy import NotifyPolicyError
 from hugo.runtime.commands import add_runtime_commands
+from hugo.screens.commands import ScreenEvalError, add_screens_commands
 from hugo.secrets_env import SecretsError
 from hugo.setup import ConsoleTerminal, SetupError, run_setup, show_profile
 from hugo.skills.loader import SkillError, load_skill, skill_names
@@ -113,6 +114,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_board_commands(groups)
     add_jobs_commands(groups)
     add_money_commands(groups)
+    add_screens_commands(groups)
 
     memory = groups.add_parser("memory", help="the memory mirror and recall").add_subparsers(
         dest="action", required=True
@@ -224,6 +226,7 @@ def main(argv: Sequence[str] | None = None, out: TextIO | None = None) -> int:
         MoneyError,
         HoldingsError,
         RulesError,
+        ScreenEvalError,
     ) as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 1

@@ -9,7 +9,7 @@ import os
 import socket
 import sqlite3
 import urllib.parse
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -33,7 +33,7 @@ from hugo.money.daily import (
     write_reasons,
 )
 from hugo.money.holdings import HoldingsError
-from hugo.money.net import Close, FetchError, FetchPolicyError, Quote
+from hugo.money.net import Close, FetchError, FetchPolicyError
 from hugo.notify.dispatch import dispatch
 from hugo.notify.policy import NotifyPolicyError, check_message, message
 from hugo.runtime import store as rt
@@ -42,6 +42,8 @@ from hugo.runtime.store import EventKind
 from hugo.runtime.worker import Worker
 from hugo.skills.loader import load_skill
 from tests.fakes import TEST_KEY, FakeOllama, model_config
+from tests.money_world import FakeMarket, rss, trading_days
+from tests.money_world import made_up_market as world_market
 
 REPO = Path(__file__).resolve().parents[1]
 TODAY = date(2026, 12, 16)
@@ -72,75 +74,8 @@ def owner_run(brain: Brain) -> Run:
 # --- a made-up market ------------------------------------------------------------------------
 
 
-def trading_days(end: date, count: int) -> list[date]:
-    days: list[date] = []
-    day = end
-    while len(days) < count:
-        if day.weekday() < 5:
-            days.append(day)
-        day -= timedelta(days=1)
-    return sorted(days)
-
-
-def walk(ticker: str, days: list[date], *, start: float, drift: float) -> list[Close]:
-    """Deterministic closes: a gentle trend with a wiggle that differs by ticker."""
-    seed = sum(map(ord, ticker))
-    closes, price = [], start
-    for i, day in enumerate(days):
-        price *= 1 + drift + 0.01 * (((i * 7 + seed) % 11) - 5) / 5
-        closes.append(Close(day, round(price, 4), round(price, 4)))
-    return closes
-
-
-@dataclass
-class FakeMarket:
-    closes_by: dict[str, list[Close]] = field(default_factory=dict)
-    quotes_by: dict[str, Quote] = field(default_factory=dict)
-    feeds: dict[str, bytes] = field(default_factory=dict)
-    failing: set[str] = field(default_factory=set)
-    asked: list[str] = field(default_factory=list)
-
-    def closes(self, ticker: str, start: date, today: date) -> list[Close]:
-        self.asked.append(ticker)
-        if ticker in self.failing:
-            raise FetchError(f"{ticker}: http 500")
-        return [c for c in self.closes_by.get(ticker, []) if start <= c.day <= today]
-
-    def quotes(self, tickers: Sequence[str]) -> dict[str, Quote]:
-        return {t: q for t, q in self.quotes_by.items() if t in tickers}
-
-    def ticker_feed(self, ticker: str) -> bytes:
-        return self.feeds.get(ticker, rss())
-
-    def market_feed(self, name: str) -> bytes:
-        return self.feeds.get(name, rss())
-
-
-def rss(*items: tuple[str, str]) -> bytes:
-    body = "".join(
-        f"<item><title>{t}</title><link>{link}</link>"
-        "<pubDate>Wed, 16 Dec 2026 14:00:00 +0000</pubDate></item>"
-        for t, link in items
-    )
-    return f'<?xml version="1.0"?><rss version="2.0"><channel>{body}</channel></rss>'.encode()
-
-
 def made_up_market() -> FakeMarket:
-    days = trading_days(TODAY, 420)
-    fake = FakeMarket()
-    for ticker, start, drift in (
-        ("VTI", 200.0, 0.0006),
-        ("VXUS", 55.0, 0.0003),
-        ("BND", 72.0, 0.00005),
-        ("XOM", 100.0, -0.0001),
-    ):
-        fake.closes_by[ticker] = walk(ticker, days, start=start, drift=drift)
-    fake.quotes_by = {
-        "BND": Quote("BND", "ETF", "Total Bond", None, None, 3.7, 0.03, None),
-        "XOM": Quote("XOM", "EQUITY", "Exxon", 4e11, 14.0, 3.4, None, None),
-    }
-    fake.feeds["CNBC"] = rss(("Stocks rise as inflation cools", "https://news.example/a"))
-    return fake
+    return world_market(TODAY)
 
 
 def hold(brain: Brain) -> None:
@@ -838,7 +773,7 @@ def test_the_runtime_rebuild_keeps_every_row(tmp_path: Path) -> None:
             created_at, updated_at) VALUES ('discord', 'retry', 2, 0, 1, 0, 'x', 'x', 'x');
         """
     )
-    assert migrate(conn) == 15
+    assert migrate(conn, target=15) == 15
     assert conn.execute("SELECT kind FROM events").fetchone()[0] == "triage_nightly"
     send = conn.execute("SELECT emails, actions, briefs FROM notify_sends").fetchone()
     assert tuple(send) == (2, 1, 0)

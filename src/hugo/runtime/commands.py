@@ -35,6 +35,7 @@ from hugo.runtime.store import (
     timers,
 )
 from hugo.runtime.worker import BatchReport, Worker
+from hugo.screens.job import AskJob
 from hugo.secrets_env import SecretsError, yahoo_account
 from hugo.wiring import discord_bot, mail_client, model_client
 
@@ -142,6 +143,7 @@ def _worker(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
                 open_market=lambda: YahooMarket(config.paths.market_cache),
                 open_model=lambda b: model_client(config, b),
             ),
+            EventKind.ASK_QUESTION: AskJob(config, open_model=lambda b: model_client(config, b)),
             EventKind.MONEY_BRIEF: MoneyBriefJob(
                 config,
                 open_market=lambda: YahooMarket(config.paths.market_cache),
