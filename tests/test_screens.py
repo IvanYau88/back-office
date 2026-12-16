@@ -28,7 +28,7 @@ from hugo.screens.chat import REPLIES, Chat, small_talk
 from hugo.screens.job import AskJob
 from hugo.screens.planner import PLAN_SKILL, REPLY_SKILL, reply_problems
 from hugo.screens.render import answer_html
-from hugo.screens.store import Answer, Block, Question, add_question, question
+from hugo.screens.store import Answer, Block, Question, add_question, question, store_answer
 from hugo.screens.tools import Count, Data, Item, Stat, Where, read_only, run_tools
 from hugo.skills.loader import load_skill
 from hugo.triage import signals
@@ -660,3 +660,108 @@ def test_a_greeting_is_answered_by_code_without_the_model(
     assert "Things you can ask me" in html
     assert "can't answer" not in html
     assert "checked against" not in html  # code wrote it, not the model
+
+
+# --- the conversation and its history ----------------------------------------------------------
+
+
+def _answer_all(db: Path) -> None:
+    """Answer every pending question as code does for small talk, so a thread has replies."""
+    brain = Brain.open(db)
+    try:
+        for (asked,) in brain.conn.execute("SELECT id FROM questions WHERE status = 'pending'"):
+            with brain.run("screen-plan", dry_run=False) as run:
+                store_answer(
+                    brain,
+                    run,
+                    asked,
+                    plan={"chat": "greeting"},
+                    answer=Answer("stack", [], chat="greeting"),
+                    summary=f"Reply {asked}.",
+                    now=NOW,
+                )
+    finally:
+        brain.close()
+
+
+def test_a_conversation_shows_every_turn_oldest_first(board: Board) -> None:
+    board.sign_in()
+    _, _, page = board.request("GET", "/ask")
+    assert 'id="hugo"' in page  # nothing asked yet: the sphere
+    assert "New chat" not in page
+    board.post("/ask", text="First question")
+    _answer_all(board.db)
+    _, headers, _ = board.post("/ask", text="Second question")
+    _answer_all(board.db)
+    _, _, page = board.request("GET", headers["Location"])
+    assert page.index("First question") < page.index("Reply 1.") < page.index("Second question")
+    assert page.index("Second question") < page.index("Reply 2.")
+    assert 'id="hugo"' not in page
+    assert "New chat" in page
+    _, _, again = board.request("GET", "/ask")  # the same conversation, without an id
+    assert "First question" in again
+    assert "Reply 2." in again
+    [(n,)] = board.query("SELECT count(DISTINCT conversation_id) FROM questions")
+    assert n == 1
+
+
+def test_new_chat_starts_fresh_and_history_reopens_the_old_one(board: Board) -> None:
+    board.sign_in()
+    board.post("/ask", text="About my <b>mail</b>")
+    _answer_all(board.db)
+    [(old,)] = board.query("SELECT conversation_id FROM questions")
+    status, headers, _ = board.post("/ask/new")
+    assert (status, headers["Location"]) == (303, "/ask")
+    board.post("/ask/new")  # twice in a row starts only one empty conversation
+    assert board.query("SELECT count(*) FROM conversations")[0][0] == 2
+    _, _, page = board.request("GET", "/ask")
+    assert 'id="hugo"' in page  # the fresh conversation is empty
+    assert f'href="/ask?c={old}"' in page  # and the old one is in the history
+    assert "About my &lt;b&gt;mail&lt;/b&gt;" in page
+    assert "<b>mail" not in page
+    board.post("/ask", text="About my money")
+    _answer_all(board.db)
+    _, _, page = board.request("GET", f"/ask?c={old}")
+    assert "About my &lt;b&gt;mail&lt;/b&gt;</div>" in page
+    assert "About my money</div>" not in page
+    assert f'name="conversation" value="{old}"' in page
+    board.post("/ask", text="Back to mail", conversation=str(old))
+    rows = board.query("SELECT text FROM questions WHERE conversation_id = ? ORDER BY id", old)
+    assert [r[0] for r in rows] == ["About my <b>mail</b>", "Back to mail"]
+    status, _, _ = board.request("POST", "/ask/new", {"text": "x"})
+    assert status == 403  # no CSRF token
+
+
+def test_history_logs_only_ids(board: Board) -> None:
+    board.sign_in()
+    board.post("/ask", text="A private question")
+    board.post("/ask/new")
+    board.post("/ask", text="Another private one")
+    logged = " ".join(r[0] for r in board.query("SELECT data FROM raw_log"))
+    refs = [r[0] for r in board.query("SELECT item_ref FROM raw_log WHERE item_ref LIKE 'conv%'")]
+    assert "private" not in logged
+    assert refs
+    assert all(re.fullmatch(r"conversation:\d+", r) for r in refs)
+
+
+def test_the_conversations_migration_keeps_old_questions_together(tmp_path: Path) -> None:
+    import sqlite3  # noqa: PLC0415
+
+    from hugo.brain.db import SCHEMA_VERSION, migrate  # noqa: PLC0415
+
+    conn = sqlite3.connect(tmp_path / "old.db", isolation_level=None)
+    migrate(conn, target=18)
+    conn.executescript(
+        """
+        INSERT INTO questions (text, status, created_at) VALUES ('one', 'pending', '2026-12-01');
+        INSERT INTO questions (text, status, created_at) VALUES ('two', 'pending', '2026-12-02');
+        """
+    )
+    assert migrate(conn) == SCHEMA_VERSION
+    assert conn.execute("SELECT id, started_at FROM conversations").fetchall() == [
+        (1, "2026-12-01")
+    ]
+    assert conn.execute("SELECT DISTINCT conversation_id FROM questions").fetchall() == [(1,)]
+    empty = sqlite3.connect(tmp_path / "new.db", isolation_level=None)
+    migrate(empty)
+    assert empty.execute("SELECT count(*) FROM conversations").fetchone()[0] == 0

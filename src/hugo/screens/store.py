@@ -63,15 +63,30 @@ class Question:
     created_at: str
     answered_at: str | None
     event_status: str | None  # needs_owner when the worker gave up on it
+    conversation_id: int | None = None
 
 
-def add_question(brain: Brain, run: Run, text: str, *, now: datetime) -> int:
-    """Store the question and add the event the worker answers it from."""
+@dataclass(frozen=True)
+class Conversation:
+    id: int
+    started_at: str
+    first: str  # its first question, as the history lists it
+    questions: int
+
+
+def add_question(
+    brain: Brain, run: Run, text: str, *, now: datetime, conversation: int | None = None
+) -> int:
+    """Store the question, in `conversation` if it exists, else in the current one (a new one
+    if there is none), and add the event the worker answers it from."""
     line = check_question(text)
     with brain.transaction():  # the question, its event, and their log entries, or none
+        chosen = conversation if conversation and _exists(brain, conversation) else None
+        chosen = chosen or current_conversation(brain) or _start(brain, run, now)
         cursor = brain.conn.execute(
-            "INSERT INTO questions (text, status, created_at) VALUES (?, 'pending', ?)",
-            (line, iso(now)),
+            "INSERT INTO questions (text, status, created_at, conversation_id) "
+            "VALUES (?, 'pending', ?, ?)",
+            (line, iso(now), chosen),
         )
         question_id = int(cursor.lastrowid or 0)
         brain.log(
@@ -96,6 +111,72 @@ def add_question(brain: Brain, run: Run, text: str, *, now: datetime) -> int:
     return question_id
 
 
+def _exists(brain: Brain, conversation: int) -> bool:
+    found = brain.conn.execute("SELECT 1 FROM conversations WHERE id = ?", (conversation,))
+    return found.fetchone() is not None
+
+
+def _start(brain: Brain, run: Run, now: datetime) -> int:
+    cursor = brain.conn.execute("INSERT INTO conversations (started_at) VALUES (?)", (iso(now),))
+    conversation = int(cursor.lastrowid or 0)
+    brain.log(
+        run,
+        LogKind.MEMORY_CHANGE,
+        Actor.OWNER,
+        item_ref=f"conversation:{conversation}",
+        data={"change": "conversation_started"},
+    )
+    return conversation
+
+
+def current_conversation(brain: Brain) -> int | None:
+    """The conversation the owner was last in: the one with the newest question, or a newer
+    one just started and still empty."""
+    row = brain.conn.execute(
+        "SELECT c.id FROM conversations c LEFT JOIN questions q ON q.conversation_id = c.id "
+        "GROUP BY c.id ORDER BY max(coalesce(q.created_at, c.started_at)) DESC, c.id DESC LIMIT 1"
+    ).fetchone()
+    return None if row is None else int(row[0])
+
+
+def new_conversation(brain: Brain, run: Run, *, now: datetime) -> int:
+    """Start a fresh conversation, or stay in the current one if nothing was asked in it."""
+    with brain.transaction():
+        current = current_conversation(brain)
+        if current is not None and not _asked_in(brain, current):
+            return current
+        return _start(brain, run, now)
+
+
+def _asked_in(brain: Brain, conversation: int) -> bool:
+    found = brain.conn.execute(
+        "SELECT 1 FROM questions WHERE conversation_id = ? LIMIT 1", (conversation,)
+    )
+    return found.fetchone() is not None
+
+
+def thread(brain: Brain, conversation: int) -> list[Question]:
+    """A conversation's questions, oldest first."""
+    ids = brain.conn.execute(
+        "SELECT id FROM questions WHERE conversation_id = ? ORDER BY id", (conversation,)
+    ).fetchall()
+    return [q for (i,) in ids if (q := question(brain, int(i))) is not None]
+
+
+def conversations(brain: Brain, *, limit: int = 30) -> list[Conversation]:
+    """Past conversations that have a question, the most recent first."""
+    return [
+        Conversation(row["id"], row["started_at"], row["first"], row["n"])
+        for row in brain.conn.execute(
+            "SELECT c.id, c.started_at, count(q.id) AS n, max(q.created_at) AS last, "
+            "(SELECT text FROM questions WHERE conversation_id = c.id ORDER BY id LIMIT 1) "
+            "AS first FROM conversations c JOIN questions q ON q.conversation_id = c.id "
+            "GROUP BY c.id ORDER BY last DESC, c.id DESC LIMIT ?",
+            (limit,),
+        )
+    ]
+
+
 def question(brain: Brain, question_id: int) -> Question | None:
     row = brain.conn.execute(
         "SELECT q.*, e.status AS event_status FROM questions q "
@@ -114,6 +195,7 @@ def question(brain: Brain, question_id: int) -> Question | None:
         created_at=row["created_at"],
         answered_at=row["answered_at"],
         event_status=row["event_status"],
+        conversation_id=row["conversation_id"],
     )
 
 
@@ -204,11 +286,16 @@ __all__ = [
     "INVALID_PLAN",
     "Answer",
     "Block",
+    "Conversation",
     "Question",
     "add_question",
+    "conversations",
+    "current_conversation",
+    "new_conversation",
     "pending",
     "question",
     "recent",
     "store_answer",
     "store_refusal",
+    "thread",
 ]

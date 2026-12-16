@@ -403,19 +403,20 @@
         if (!part.classList.contains("composer")) part.remove();
       });
       parts.forEach((part) => convo.insertBefore(document.adoptNode(part), composer));
+      // The conversation this page asks in, as the board drew it now.
+      const form = composer.querySelector("form.input");
+      const freshForm = fresh.querySelector("form.input");
+      if (form && freshForm) {
+        form.dataset.conversation = freshForm.dataset.conversation;
+        form.querySelector('input[name="conversation"]')?.remove();
+        const kept = freshForm.querySelector('input[name="conversation"]');
+        if (kept) form.prepend(document.adoptNode(kept));
+      }
       history.replaceState(null, "", `/ask?id=${id}`);
       const canvas = document.getElementById("hugo");
       if (canvas) drawHugo(canvas);
       followCall(bar.dataset.state);
-      // The question at the top, so the answer reads from its start: the answer scrolls on
-      // a wide screen, and the page itself on a phone.
-      const msgs = convo.querySelector(".msgs");
-      const asked = msgs?.querySelector(".ask");
-      if (msgs && asked && msgs.scrollHeight > msgs.clientHeight) {
-        msgs.scrollTop = asked.offsetTop - msgs.offsetTop - 16;
-      } else if (asked) {
-        asked.scrollIntoView({ block: "start" });
-      }
+      toNewest(convo);
     };
     const answered = async (id, mine) => {
       const until = performance.now() + GIVE_UP;
@@ -442,7 +443,10 @@
         release(); // one question: the microphone is let go at once
       }
       try {
-        const r = await fetch("/ask/voice", {
+        // The question joins the conversation on screen.
+        const here = composer.querySelector("form.input")?.dataset.conversation ?? "";
+        const into = here ? `?c=${encodeURIComponent(here)}` : "";
+        const r = await fetch(`/ask/voice${into}`, {
           method: "POST",
           body: clip,
           credentials: "same-origin",
@@ -545,6 +549,19 @@
     });
   };
 
+  // The newest question at the top of the view, so its answer reads from its start, with
+  // the earlier turns above it: the thread scrolls on a wide screen, the page on a phone.
+  const toNewest = (convo) => {
+    const msgs = convo?.querySelector(".msgs");
+    const asked = [...(msgs?.querySelectorAll(".ask") ?? [])].pop();
+    if (!msgs || !asked) return;
+    if (msgs.scrollHeight > msgs.clientHeight) {
+      msgs.scrollTop = asked.offsetTop - msgs.offsetTop - 16;
+    } else if (msgs.querySelectorAll(".ask").length > 1) {
+      asked.scrollIntoView({ block: "start" });
+    }
+  };
+
   document.addEventListener("DOMContentLoaded", () => {
     setTheme(stored(), false);
     document.querySelectorAll("button[data-theme]").forEach((option) => {
@@ -558,5 +575,6 @@
     if (canvas) drawHugo(canvas);
     const call = document.getElementById("call");
     if (call) wireCall(call);
+    toNewest(document.querySelector(".convo"));
   });
 })();

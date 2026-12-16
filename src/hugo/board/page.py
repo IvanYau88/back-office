@@ -29,7 +29,7 @@ from hugo.board.views import (
 from hugo.runtime.clock import parse_iso
 from hugo.screens.catalog import MAX_QUESTION
 from hugo.screens.render import answer_html
-from hugo.screens.store import Question
+from hugo.screens.store import Conversation, Question
 from hugo.voice.files import DEFAULT_VOICE, Voice
 
 LABEL_NAMES = {
@@ -98,6 +98,8 @@ ICONS = {
     "1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 "
     '1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
     "up": '<path d="M12 19V5M6 11l6-6 6 6"/>',
+    "menu": '<path d="M4 7h16M4 12h16M4 17h16"/>',
+    "plus": '<path d="M12 5v14M5 12h14"/>',
     "phone": '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 '
     '3 6a2 2 0 0 1 2-2"/>',
     "out": '<path d="M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M10 16l4-4-4-4M14 12H4"/>',
@@ -676,7 +678,16 @@ def _card(card: Decision, index: int, total: int, ctx: Context, mailbox: str) ->
 # --- Ask Hugo ---------------------------------------------------------------------------------
 
 
-def ask_page(data: Hub, ctx: Context, *, question: str | None, asked: Question | None) -> str:
+@dataclass(frozen=True)
+class AskView:
+    """The conversation Ask Hugo shows, oldest question first, and the past ones to reopen."""
+
+    conversation: int | None = None
+    thread: Sequence[Question] = ()
+    history: Sequence[Conversation] = ()
+
+
+def ask_page(data: Hub, ctx: Context, *, question: str | None, view: AskView) -> str:
     refresh = None
     if question in FIXED_QUESTIONS:
         convo = (
@@ -686,19 +697,25 @@ def ask_page(data: Hub, ctx: Context, *, question: str | None, asked: Question |
             f'<span class="stamp src">from state.db on this PC · '
             f"{_e(ctx.now.astimezone(ctx.zone).strftime('%H:%M'))}</span></div></div>"
         )
-    elif asked is not None:
-        convo, refresh = _asked(asked, data, ctx)
+    elif view.thread:
+        convo, refresh = _thread(view.thread, data, ctx)
     else:
         convo = _stage(data)
     chips = "".join(
         f'<a href="/ask?q={key}" class="{"on" if key == question else ""}">{_e(text)}</a>'
         for key, text in FIXED_QUESTIONS.items()
     )
+    here = (
+        f'<input type="hidden" name="conversation" value="{view.conversation}">'
+        if view.conversation
+        else ""
+    )
     composer = (
         '<div class="composer">'
         f'<nav class="chips" aria-label="Questions you can ask">{chips}</nav>'
-        '<form class="input" method="post" action="/ask">'
-        f'<input type="hidden" name="csrf" value="{_e(ctx.csrf)}">'
+        '<form class="input" method="post" action="/ask" '
+        f'data-conversation="{view.conversation or ""}">'
+        f'<input type="hidden" name="csrf" value="{_e(ctx.csrf)}">{here}'
         '<input name="text" placeholder="Ask Hugo" aria-label="Ask Hugo" '
         f'maxlength="{MAX_QUESTION}" '
         'autocomplete="off" required>'
@@ -707,8 +724,35 @@ def ask_page(data: Hub, ctx: Context, *, question: str | None, asked: Question |
         f'<button class="send" type="submit" aria-label="Send">{_icon("up")}</button>'
         f"</form>{CALL_BAR}</div>"
     )
-    main = f'<div class="chat"><div class="convo">{convo}{composer}</div></div>'
+    main = f'<div class="chat"><div class="convo">{_askbar(view, ctx)}{convo}{composer}</div></div>'
     return shell("Ask Hugo - The Hub", "ask", data, ctx, main, refresh=refresh)
+
+
+def _askbar(view: AskView, ctx: Context) -> str:
+    """History at the left, a fresh conversation at the right. The history opens without a
+    script: a `details` element lists past conversations by first question and day."""
+    rows = "".join(
+        f'<a class="row{" on" if c.id == view.conversation else ""}" href="/ask?c={c.id}">'
+        f'<span class="t">{_e(c.first)}</span>'
+        f'<span class="stamp">{_e(clock(c.started_at, ctx))} · '
+        f"{_plural(c.questions, 'question')}</span></a>"
+        for c in view.history
+    )
+    listed = rows or '<p class="empty">Nothing asked yet.</p>'
+    fresh = (
+        '<form method="post" action="/ask/new">'
+        f'<input type="hidden" name="csrf" value="{_e(ctx.csrf)}">'
+        f'<button type="submit" class="btn quiet small">{_icon("plus")}New chat</button></form>'
+        if view.thread
+        else ""
+    )
+    return (
+        '<div class="askbar">'
+        '<details class="hist"><summary aria-label="History" title="History">'
+        f"{_icon('menu')}</summary>"
+        f'<nav class="hist-list" aria-label="Past conversations"><span class="stamp">History'
+        f"</span>{listed}</nav></details>{fresh}</div>"
+    )
 
 
 # A call's controls, shown by board.js in place of the input while a call is on. Its words
@@ -726,32 +770,49 @@ CALL_BAR = (
 )
 
 
-def _asked(asked: Question, data: Hub, ctx: Context) -> tuple[str, int | None]:
-    """A free question: Hugo at work until the worker stores the answer, then the answer."""
+def _thread(thread: Sequence[Question], data: Hub, ctx: Context) -> tuple[str, int | None]:
+    """The conversation, oldest first. While the worker answers the newest question, Hugo is
+    at work under it and the page looks again shortly."""
+    *earlier, last = thread
+    working = last.status == "pending" and last.event_status != "needs_owner"
+    turns = "".join(_turn(q, ctx) for q in earlier)
+    if not working:
+        return f'<div class="msgs">{turns}{_turn(last, ctx)}</div>', None
+    ask = f'<div class="ask">{_e(last.text)}</div>'
+    if not data.worker_alive:
+        words = "waiting for the worker, which is not running"
+    else:
+        data = replace(data, running=max(data.running, 1))
+        words = "working on your question"
+    if not turns:
+        return f"{ask}{_stage(data, words=words)}", ASK_REFRESH
+    stage = _stage(data, words=words, small=True)
+    return f'<div class="msgs">{turns}{ask}</div>{stage}', ASK_REFRESH
+
+
+def _turn(asked: Question, ctx: Context) -> str:
+    """One question and its answer."""
     ask = f'<div class="ask">{_e(asked.text)}</div>'
-    if asked.status == "pending" and asked.event_status != "needs_owner":
-        if not data.worker_alive:
-            words = "waiting for the worker, which is not running"
-            return f"{ask}{_stage(data, words=words)}", ASK_REFRESH
-        working = replace(data, running=max(data.running, 1))
-        return f"{ask}{_stage(working, words='working on your question')}", ASK_REFRESH
     if asked.status == "pending":
+        failed = asked.event_status == "needs_owner"
         body = (
             "<p>I couldn't answer: the local model did not reply after my retries. "
             "Ask again once the worker is running.</p>"
+            if failed
+            else "<p>Still working on this one.</p>"
         )
     else:
         body = answer_html(asked)
     when = clock(asked.answered_at or asked.created_at, ctx)
-    source = (
-        "planned by the local model, figures from state.db on this PC"
-        if asked.status == "answered"
-        else "nothing was fetched"
-    )
+    if asked.answer is not None and asked.answer.chat:
+        source = "a reply written by code"
+    elif asked.status == "answered":
+        source = "planned by the local model, figures from state.db on this PC"
+    else:
+        source = "nothing was fetched"
     return (
-        f'<div class="msgs">{ask}<div class="answer wide">{body}'
-        f'<span class="stamp src">{_e(source)} · {_e(when)}</span></div></div>',
-        None,
+        f'{ask}<div class="answer wide">{body}'
+        f'<span class="stamp src">{_e(source)} · {_e(when)}</span></div>'
     )
 
 
@@ -764,10 +825,10 @@ def stage_words(data: Hub) -> str:
     return " · ".join(parts)
 
 
-def _stage(data: Hub, *, words: str | None = None) -> str:
+def _stage(data: Hub, *, words: str | None = None, small: bool = False) -> str:
     words = words or stage_words(data)
     return (
-        '<div class="stage">'
+        f'<div class="stage{" small" if small else ""}">'
         f'<canvas id="hugo" width="960" height="600" role="img" aria-label="Hugo, {_e(words)}" '
         f'data-running="{data.running}" data-waiting="{len(data.waiting)}"></canvas>'
         f'<span class="stamp" id="hugo-state">{_e(words)}</span></div>'

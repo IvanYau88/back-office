@@ -40,7 +40,13 @@ def recording_type(header: str | None) -> str | None:
 
 
 def ask_by_voice(
-    brain: Brain, client: VoiceClient, audio: bytes, kind: str, *, now: datetime
+    brain: Brain,
+    client: VoiceClient,
+    audio: bytes,
+    kind: str,
+    *,
+    now: datetime,
+    conversation: int | None = None,
 ) -> tuple[HTTPStatus, dict[str, Any]]:
     """Transcribe one utterance and store it as a question. Never an action."""
     try:
@@ -53,7 +59,7 @@ def ask_by_voice(
         return HTTPStatus.OK, {"say": "missed", "error": "I didn't catch that."}
     try:
         with brain.run(ASK_SKILL, dry_run=False) as run:
-            asked = add_question(brain, run, text, now=now)
+            asked = add_question(brain, run, text, now=now, conversation=conversation)
     except ValueError as exc:
         return HTTPStatus.OK, {"say": "unusable", "error": str(exc).capitalize() + "."}
     return HTTPStatus.OK, {"id": asked}

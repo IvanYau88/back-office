@@ -37,6 +37,7 @@ from urllib.parse import parse_qs
 from hugo.board.page import (
     FIXED_QUESTIONS,
     LABEL_NAMES,
+    AskView,
     Context,
     ask_page,
     decisions_page,
@@ -67,7 +68,15 @@ from hugo.money.holdings import MONEY_SKILL
 from hugo.runtime.actions import action, approve, reject
 from hugo.runtime.store import RUNTIME_SKILL, mark_shown, outbox
 from hugo.runtime.wake import wake, wake_path
-from hugo.screens.store import ASK_SKILL, Question, add_question, question
+from hugo.screens.store import (
+    ASK_SKILL,
+    add_question,
+    conversations,
+    current_conversation,
+    new_conversation,
+    question,
+    thread,
+)
 from hugo.secret import Secret
 from hugo.voice.client import VoiceClient
 from hugo.voice.files import DEFAULT_VOICE, VOICES, installed_voices
@@ -388,7 +397,7 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                 )
                 profile = brain.owner()
                 owner = profile.display_name if path == "/settings" else None
-                asked = _asked(brain, args.get("id")) if path == "/ask" else None
+                view = _ask_view(brain, args) if path == "/ask" else AskView()
             if path == "/decisions":
                 return decisions_page(data, ctx, selected=args.get("d"), mailbox=mailbox(config))
             if path == "/ask":
@@ -397,7 +406,7 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                     data,
                     ctx,
                     question=question if question in FIXED_QUESTIONS else None,
-                    asked=asked,
+                    view=view,
                 )
             pages: dict[str, Callable[[], str]] = {
                 "/email": lambda: email_page(data, ctx, show=args.get("show", "all")),
@@ -443,11 +452,8 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                 if path == "/outbox/seen":
                     session.flash = self._seen()
                     self._redirect("/")
-                elif path == "/ask":
-                    asked, flash = self._ask(form)
-                    if flash is not None:
-                        session.flash = flash
-                    self._redirect(f"/ask?id={asked}" if asked else "/ask")
+                elif path in {"/ask", "/ask/new"}:
+                    self._ask_post(session, path, form)
                 elif path == PICK_VOICE:
                     session.flash = self._pick_voice(form.get("voice", ""))
                     self._redirect("/settings")
@@ -506,11 +512,29 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                 return
             self._redirect("/", {"Set-Cookie": _cookie(sid, max_age=SESSION_SECONDS)})
 
+        def _ask_post(self, session: Session, path: str, form: dict[str, str]) -> None:
+            """A question in the conversation on screen, or a fresh conversation."""
+            if path == "/ask/new":
+                with app.brain() as brain, brain.run(ASK_SKILL, dry_run=False) as run:
+                    new_conversation(brain, run, now=app.clock())
+                self._redirect("/ask")
+                return
+            asked, flash = self._ask(form)
+            if flash is not None:
+                session.flash = flash
+            self._redirect(f"/ask?id={asked}" if asked else "/ask")
+
         def _ask(self, form: dict[str, str]) -> tuple[int | None, tuple[str, str] | None]:
             """Store a free question and its event; the worker answers it, never the board."""
             try:
                 with app.brain() as brain, brain.run(ASK_SKILL, dry_run=False) as run:
-                    asked = add_question(brain, run, form.get("text", ""), now=app.clock())
+                    asked = add_question(
+                        brain,
+                        run,
+                        form.get("text", ""),
+                        now=app.clock(),
+                        conversation=_number(form.get("conversation")),
+                    )
             except ValueError as exc:
                 return None, ("bad", str(exc).capitalize() + ".")
             app.wake_worker()
@@ -564,7 +588,18 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
             else:
                 audio = self.rfile.read(length)
                 with app.brain() as brain:
-                    status, value = ask_by_voice(brain, app.voice(), audio, kind, now=app.clock())
+                    status, value = ask_by_voice(
+                        brain,
+                        app.voice(),
+                        audio,
+                        kind,
+                        now=app.clock(),
+                        conversation=_number(
+                            parse_qs(self.path.partition("?")[2], max_num_fields=1).get("c", [""])[
+                                0
+                            ]
+                        ),
+                    )
                 del audio
                 if "id" in value:
                     app.wake_worker()
@@ -724,11 +759,25 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
     return Handler
 
 
-def _asked(brain: Brain, raw: str | None) -> Question | None:
-    """The free question `?id=` names, or None."""
-    if raw is None or not raw.isdigit() or len(raw) > 10:
+def _number(raw: str | None) -> int | None:
+    """An id from a query or a form: digits only, or None."""
+    if raw is None or not raw.isascii() or not raw.isdigit() or len(raw) > 10:
         return None
-    return question(brain, int(raw))
+    return int(raw)
+
+
+def _ask_view(brain: Brain, args: dict[str, str]) -> AskView:
+    """The conversation `?id=` (a question in it) or `?c=` names, else the current one."""
+    asked = _number(args.get("id"))
+    found = question(brain, asked) if asked is not None else None
+    chosen = found.conversation_id if found is not None else _number(args.get("c"))
+    if chosen is None or not thread(brain, chosen):
+        chosen = current_conversation(brain)
+    return AskView(
+        conversation=chosen,
+        thread=thread(brain, chosen) if chosen is not None else [],
+        history=conversations(brain),
+    )
 
 
 def mailbox(config: AppConfig) -> str:

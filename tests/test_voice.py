@@ -213,6 +213,7 @@ class Call:
         kind: str = "audio/webm;codecs=opus",
         csrf: str | None = None,
         origin: str | None = None,
+        path: str = "/ask/voice",
     ) -> tuple[int, dict[str, object]]:
         board = self.board
         connection = http.client.HTTPConnection("127.0.0.1", board.port, timeout=5)
@@ -224,7 +225,7 @@ class Call:
             CSRF_HEADER: board.csrf if csrf is None else csrf,
         }
         try:
-            connection.request("POST", "/ask/voice", body=audio, headers=headers)
+            connection.request("POST", path, body=audio, headers=headers)
             response = connection.getresponse()
             body = response.read()
         finally:
@@ -479,3 +480,15 @@ def test_picking_a_voice_saves_it_and_the_call_speaks_in_it(call: Call) -> None:
     status, kind, _ = call.get("/ask/voice/reply?say=missed")
     assert (status, kind) == (200, "audio/wav")
     assert call.voice.piper.loaded == ["joe"]
+
+
+def test_a_spoken_question_joins_the_conversation_on_screen(call: Call) -> None:
+    call.board.post("/ask", text="Typed first")
+    [(first,)] = call.board.query("SELECT conversation_id FROM questions")
+    call.board.post("/ask/new")
+    _, said = call.send(tone_wav(1.2), path=f"/ask/voice?c={first}")
+    rows = call.board.query("SELECT conversation_id FROM questions WHERE id = ?", said["id"])
+    assert rows[0][0] == first
+    _, said = call.send(tone_wav(1.2), path="/ask/voice?c=nope")  # not an id: the current one
+    rows = call.board.query("SELECT conversation_id FROM questions WHERE id = ?", said["id"])
+    assert rows[0][0] != first

@@ -1198,6 +1198,20 @@ _MIGRATIONS: tuple[str, ...] = (
     ALTER TABLE owner ADD COLUMN voice TEXT
         CHECK (voice IS NULL OR (length(voice) BETWEEN 1 AND 40 AND voice NOT GLOB '*[^a-z_]*'));
     """,
+    # 19: Ask Hugo's conversations. Each question belongs to one; the board shows the current
+    # one as a thread, starts a new one, and reopens an old one. Questions from before it are
+    # put in one conversation, started when the first of them was asked.
+    """
+    CREATE TABLE conversations (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        started_at TEXT NOT NULL
+    ) STRICT;
+    ALTER TABLE questions ADD COLUMN conversation_id INTEGER REFERENCES conversations (id);
+    CREATE INDEX questions_conversation ON questions (conversation_id, id);
+    INSERT INTO conversations (started_at)
+        SELECT min(created_at) FROM questions HAVING count(*) > 0;
+    UPDATE questions SET conversation_id = (SELECT max(id) FROM conversations);
+    """,
 )
 
 SCHEMA_VERSION = len(_MIGRATIONS)

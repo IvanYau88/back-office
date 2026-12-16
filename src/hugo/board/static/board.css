@@ -238,6 +238,28 @@ a.area:hover { border-color: var(--line2); background: var(--hover); }
 .stage { flex: 1; display: flex; flex-direction: column; align-items: center;
   justify-content: center; gap: 16px; }
 .stage canvas { width: 480px; max-width: 100%; height: auto; aspect-ratio: 8 / 5; }
+/* Under a thread, Hugo works on the newest question in a smaller frame. */
+.stage.small { flex: none; gap: 4px; padding-bottom: 8px; }
+.stage.small canvas { width: 192px; }
+/* History at the left, a new conversation at the right, above the thread. */
+.askbar { display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  min-height: 36px; }
+.hist { position: relative; }
+.hist summary { width: 36px; height: 36px; display: grid; place-items: center; list-style: none;
+  border-radius: 8px; color: var(--t2); cursor: pointer;
+  transition: background-color 150ms var(--ease), color 150ms var(--ease); }
+.hist summary::-webkit-details-marker { display: none; }
+.hist summary:hover, .hist[open] summary { background: var(--raised); color: var(--t1); }
+.hist-list { position: absolute; top: 44px; left: 0; z-index: 5; width: 320px;
+  max-width: calc(100vw - 32px); max-height: min(420px, 60vh); overflow: auto;
+  display: flex; flex-direction: column; gap: 2px; padding: 8px; background: var(--card);
+  border: 1px solid var(--line2); border-radius: 12px; }
+.hist-list > .stamp { padding: 4px 8px 8px; }
+.hist-list .row { display: flex; flex-direction: column; gap: 2px; padding: 8px; border-radius: 8px;
+  color: var(--t1); }
+.hist-list .row:hover, .hist-list .row.on { background: var(--raised); }
+.hist-list .row .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hist-list .empty { margin: 0; padding: 4px 8px 8px; color: var(--t3); }
 .msgs { flex: 1; overflow: auto; padding: 32px max(40px, calc(50% - 400px)); display: flex;
   flex-direction: column; gap: 20px; }
 /* The answer fades out above the composer instead of ending on a cut edge. */
