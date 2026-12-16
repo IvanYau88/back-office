@@ -125,6 +125,10 @@ main > * { animation: enter 400ms var(--ease) both; }
 .btn.quiet { background: none; border-color: transparent; color: var(--t2); }
 .btn.quiet:hover { color: var(--t1); background: var(--raised); }
 .btn.small { height: 32px; padding: 0 10px; font-size: 13px; }
+.btn:disabled { color: var(--t4); background: none; border-color: var(--line);
+  cursor: not-allowed; }
+.btn:disabled:hover { background: none; }
+.btn:disabled:active { transform: none; }
 
 /* --- Home -------------------------------------------------------------------------------- */
 .home { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 24px; }
@@ -187,7 +191,9 @@ a.area:hover { border-color: var(--line2); background: var(--hover); }
 .mail .hdr { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 4px 12px;
   font-size: 13px; color: #5e554a; padding-right: 64px; overflow-wrap: anywhere; }
 .mail .hdr b { font-weight: 500; color: #1f1b16; }
-.mail .hdr .addr { font-weight: 400; color: #6b6358; }
+.mail .hdr .addr { display: inline-block; font-weight: 400; color: #6b6358; }
+.mail p { margin: 12px 0 0; padding-top: 12px; border-top: 1px solid rgba(31, 27, 22, .1);
+  line-height: 22px; overflow-wrap: anywhere; }
 .mail .where { position: absolute; top: 20px; right: 24px; font: 12px/16px var(--mono);
   color: #6b6358; }
 .plan { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -260,7 +266,10 @@ th, td { text-align: left; height: 44px; padding: 0 16px; border-bottom: 1px sol
   white-space: nowrap; }
 tr:last-child td { border-bottom: 0; }
 th { font-weight: 400; font-size: 13px; color: var(--t3); height: 36px; }
-td.sub { color: var(--t2); max-width: 420px; overflow: hidden; text-overflow: ellipsis; }
+.clip { display: block; max-width: 400px; overflow: hidden; text-overflow: ellipsis; }
+.clip.from { max-width: 320px; }
+td .addr { color: var(--t3); }
+td.sub { color: var(--t2); }
 tbody tr { transition: background-color 150ms var(--ease); }
 tbody tr:hover { background: var(--hover); }
 .tag { font: 12px/16px var(--mono); color: var(--t2); }
@@ -343,6 +352,9 @@ tbody tr:hover { background: var(--hover); }
   .area { padding: 16px; }
   .actions .stamp { width: 100%; }
   .ask { max-width: 85%; }
+  .mail { padding: 16px 20px; }
+  .mail .where { position: static; display: block; margin-bottom: 8px; }
+  .mail .hdr { padding-right: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }

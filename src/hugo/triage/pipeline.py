@@ -38,6 +38,7 @@ from hugo.brain.mailstate import (
     ACCOUNT,
     MessageRecord,
     SenderHistory,
+    excerpt,
     record_message,
     save_sender_history,
     sender_history,
@@ -320,6 +321,8 @@ def triage_in_run(
                 subject=message.subject,
                 authenticated=message.authenticated,
                 in_spam=in_spam,
+                sender_name=message.sender_name,
+                excerpt=excerpt(message.snippet),
             ),
         )
         _tell(progress, email)

@@ -4,6 +4,7 @@ so no real email ever appears in either. Every sender and subject here is invent
 from datetime import UTC, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
+from hugo.brain.mailstate import excerpt
 from hugo.brain.store import Actor, Brain, LogKind, RunStatus
 from hugo.jobsearch import store as jobs
 from hugo.runtime.clock import iso
@@ -97,6 +98,46 @@ EMAILS = [
     ),
 ]
 
+# What triage keeps for the board, by uid: the sender's display name ("" when the From header
+# has none) and the visible text the excerpt is cut from. None stands for a row stored before
+# the ledger kept excerpts, so the deck shows a card without one.
+SHOWN: dict[int, tuple[str, str | None]] = {
+    101: (
+        "Riverside Dental",
+        "Hi! This is a reminder that your cleaning is booked for Thursday "
+        "at 3:40 PM with Dr. Okafor. Reply C to confirm or call us to move it.",
+    ),
+    102: (
+        "Maple Street Books",
+        "This weekend only, every paperback in the shop is 20% off. "
+        "Come by Saturday for the author signing at noon, or order online and pick up in "
+        "store. Members get an extra 5% on top of the sale price, and shipping is free over "
+        "$35 all weekend long.",
+    ),
+    103: (
+        "The Weekly Fold",
+        "This week: five small kitchens that cook big, a pantry you can "
+        "build in an afternoon, and a reader's question about cast iron.",
+    ),
+    104: ("ParcelDesk", None),
+    105: (
+        "Alex Moreno",
+        "Hi! Attaching the renewal pages again. The landlord needs both "
+        "signatures by Friday, and page 3 changed since the last draft, so please read it "
+        "before you sign.",
+    ),
+    106: ("", "Your December statement for account ending 4410 is ready to view online."),
+    201: (
+        "Trailhead Running Club",
+        "Heads up for this weekend: we're starting an hour earlier "
+        "to beat the heat. Same meeting spot by the boathouse, coffee after.",
+    ),
+    107: (
+        "<b>Prize Desk</b>",
+        '<img src=x onerror=alert(1)> You have been selected & "approved" for a reward.',
+    ),
+}
+
 # (company, role, stage, days since the last news, days to the next step)
 APPLICATIONS = [
     ("Northwind Traders", "Data Analyst", "interviewing", 2, 2),
@@ -162,10 +203,12 @@ def seed(brain: Brain, *, now: datetime) -> dict[str, int]:
         for index, (folder, uid, sender, subject, label, status, by, planned) in enumerate(EMAILS):
             sent = started - timedelta(hours=3 + index)
             decided = started + timedelta(minutes=1, seconds=20 * index)
+            name, text = SHOWN[uid]
             conn.execute(
                 "INSERT INTO messages (account, folder, uidvalidity, uid, message_id, sender, "
-                "sent_at, label, status, decided_by, planned_folder, run_id, updated_at, subject) "
-                "VALUES ('yahoo', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "sent_at, label, status, decided_by, planned_folder, run_id, updated_at, subject, "
+                "sender_name, excerpt) "
+                "VALUES ('yahoo', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     folder,
                     UIDVALIDITY,
@@ -180,6 +223,8 @@ def seed(brain: Brain, *, now: datetime) -> dict[str, int]:
                     run.id,
                     iso(decided),
                     subject,
+                    name,
+                    None if text is None else excerpt(text),
                 ),
             )
             # The log entries triage writes, so `hugo review` and corrections find the email.

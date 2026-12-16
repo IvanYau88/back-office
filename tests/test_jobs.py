@@ -627,7 +627,7 @@ def test_migrations_11_and_12_keep_runtime_rows(tmp_path: Path) -> None:
         INSERT INTO notify_items VALUES (2, 4);
         """
     )
-    assert migrate(conn) == 12
+    assert migrate(conn, target=12) == 12
     assert conn.execute("SELECT id, kind FROM events").fetchone() == (7, "triage_nightly")
     assert conn.execute("SELECT id, name FROM timers").fetchone() == (3, "nightly-triage")
     assert conn.execute("SELECT followups, discord_message FROM notify_sends").fetchone() == (

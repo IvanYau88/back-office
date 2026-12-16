@@ -9,7 +9,6 @@ every one of them.
 import sqlite3
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
-from email.utils import parseaddr
 from zoneinfo import ZoneInfo
 
 from hugo.brain.mailstate import ACCOUNT
@@ -42,6 +41,8 @@ class MailRow:
     moved_to: str | None
     updated_at: str
     run_id: str
+    sender_name: str = ""
+    excerpt: str | None = None  # None for rows from before the ledger kept one
 
     @property
     def ref(self) -> str:
@@ -93,7 +94,9 @@ class Decision:
     kind: str  # move, label, or stuck
     at: str
     sender: str = ""
+    sender_name: str = ""
     subject: str = ""
+    excerpt: str | None = None
     folder: str = ""
     target: str = ""
     label: str | None = None
@@ -175,10 +178,19 @@ class Hub:
         return sum(1 for d in self.decisions if d.kind == "label")
 
 
-def name_of(sender: str) -> str:
-    """The display name of a From header, or its address when it has none."""
-    name, address = parseaddr(sender)
-    return name or address or sender or "(no sender)"
+def sender_parts(name: str, address: str) -> tuple[str, str]:
+    """The display name worth showing beside `address`, and the address: the name is dropped
+    when it only repeats the address."""
+    name = name.strip()
+    return ("" if name.lower() == address.lower() else name), address
+
+
+def sender_label(name: str, address: str) -> str:
+    """ "Name <address>" when the sender has a display name, else the address."""
+    name, address = sender_parts(name, address)
+    if not address:
+        return name or "(no sender)"
+    return f"{name} <{address}>" if name else address
 
 
 def hub(
@@ -257,6 +269,7 @@ def decisions(brain: Brain, *, now: datetime, later: list[str]) -> list[Decision
     for row in conn.execute(
         "SELECT a.id, a.folder, a.target, a.label, a.created_at, "
         "coalesce(m.sender, '') AS sender, coalesce(m.subject, '') AS subject, "
+        "coalesce(m.sender_name, '') AS sender_name, m.excerpt, "
         "coalesce(m.decided_by, 'none') AS decided_by "
         "FROM pending_actions a LEFT JOIN messages m ON m.account = a.account "
         "AND m.folder = a.folder AND m.uidvalidity = a.uidvalidity AND m.uid = a.uid "
@@ -269,7 +282,9 @@ def decisions(brain: Brain, *, now: datetime, later: list[str]) -> list[Decision
                 kind="move",
                 at=row["created_at"],
                 sender=row["sender"],
+                sender_name=row["sender_name"],
                 subject=row["subject"],
+                excerpt=row["excerpt"],
                 folder=row["folder"],
                 target=row["target"],
                 label=row["label"],
@@ -291,7 +306,9 @@ def decisions(brain: Brain, *, now: datetime, later: list[str]) -> list[Decision
                 kind="label",
                 at=mail.updated_at,
                 sender=mail.sender,
+                sender_name=mail.sender_name,
                 subject=mail.subject,
+                excerpt=mail.excerpt,
                 folder=mail.folder,
                 status=mail.status,
             )
@@ -351,14 +368,15 @@ def waiting(decks: list[Decision], jobs: Jobs) -> list[Waiting]:
         if card.kind == "move":
             verb = "Rescue" if card.target == RESCUED else "Move"
             where = " from spam" if card.target == RESCUED else f" to {card.target}"
-            title = f"{verb} {name_of(card.sender)}{where}"
+            title = f"{verb} {sender_label(card.sender_name, card.sender)}{where}"
             items.append(Waiting(card.at, "email", title, card.subject, f"/decisions?d={card.key}"))
         elif card.kind == "label":
             items.append(
                 Waiting(
                     card.at,
                     "email",
-                    f"{name_of(card.sender)}, {card.subject or '(no subject)'}",
+                    f"{sender_label(card.sender_name, card.sender)}, "
+                    f"{card.subject or '(no subject)'}",
                     "Hugo couldn't decide after its checks"
                     if card.status == "needs_owner"
                     else "The model could not be reached",
@@ -428,4 +446,6 @@ def _mail(row: sqlite3.Row) -> MailRow:
         moved_to=row["moved_to"],
         updated_at=row["updated_at"],
         run_id=row["run_id"],
+        sender_name=row["sender_name"],
+        excerpt=row["excerpt"],
     )

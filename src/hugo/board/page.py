@@ -7,7 +7,6 @@ no font, image, or anything else from another origin. Icons are inline SVG symbo
 
 from dataclasses import dataclass
 from datetime import datetime
-from email.utils import parseaddr
 from html import escape
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
@@ -22,7 +21,8 @@ from hugo.board.views import (
     MailRow,
     TriageRun,
     Waiting,
-    name_of,
+    sender_label,
+    sender_parts,
 )
 from hugo.runtime.clock import parse_iso
 
@@ -509,22 +509,25 @@ def _who_decided(card: Decision, ctx: Context) -> str:
     return ""
 
 
-def _from(sender: str) -> str:
-    """The sender's name, with the address beside it in a quieter tone; both escaped."""
-    name, address = parseaddr(sender)
-    if name and address and name != address:
-        return f'{_e(name)} <span class="addr">{_e(address)}</span>'
-    return _e(sender or "(no sender)")
+def _from(name: str, address: str) -> str:
+    """ "Name <address>", the address in a quieter tone, or the address alone; all escaped."""
+    name, address = sender_parts(name, address)
+    if name and address:
+        return f'{_e(name)} <span class="addr">{_e(f"<{address}>")}</span>'
+    return _e(sender_label(name, address))
 
 
 def _mail_excerpt(card: Decision) -> str:
+    """The email as a sheet of paper: its headers, then the start of its visible text when the
+    ledger kept one. Rows from before it did show the headers alone."""
+    text = f"<p>{_e(card.excerpt)}</p>" if card.excerpt else ""
     return (
         '<div class="mail">'
         f'<span class="where">{_e(card.folder)}</span>'
         '<div class="hdr">'
-        f"<span>From</span><b>{_from(card.sender)}</b>"
+        f"<span>From</span><b>{_from(card.sender_name, card.sender)}</b>"
         f"<span>Subject</span><b>{_e(card.subject or '(no subject)')}</b>"
-        "</div></div>"
+        f"</div>{text}</div>"
     )
 
 
@@ -587,10 +590,15 @@ def _card(card: Decision, index: int, total: int, ctx: Context, mailbox: str) ->
             if ctx.allow_moves
             else "live moves are off, so Approve is refused"
         )
+        approve = (
+            '<button type="submit" name="do" value="approve" class="btn primary">Approve</button>'
+            if ctx.allow_moves
+            else '<button type="submit" name="do" value="approve" class="btn" disabled>'
+            "Approve</button>"
+        )
         buttons = (
             '<button type="submit" name="do" value="reject" class="btn quiet" formnovalidate>'
-            f"Reject</button>{later}"
-            '<button type="submit" name="do" value="approve" class="btn primary">Approve</button>'
+            f"Reject</button>{later}{approve}"
         )
     elif card.kind == "label":
         title = "How should Hugo label this email?"
@@ -795,8 +803,10 @@ def email_page(data: Hub, ctx: Context, *, show: str) -> str:
     ]
     body = "".join(
         "<tr>"
-        f"<td>{_e(name_of(r.sender))}</td>"
-        f'<td class="sub">{_e(r.subject or "(no subject)")}</td>'
+        f'<td><span class="clip from" title="{_e(sender_label(r.sender_name, r.sender))}">'
+        f"{_from(r.sender_name, r.sender)}</span></td>"
+        f'<td class="sub"><span class="clip" title="{_e(r.subject)}">'
+        f"{_e(r.subject or '(no subject)')}</span></td>"
         f"<td>{_said(r)}</td>"
         f'<td class="sub">{_e(_goes(r))}</td>'
         f'<td class="stamp">{_e(clock(r.updated_at, ctx))}</td>'

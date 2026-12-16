@@ -348,3 +348,35 @@ def test_two_processes_opening_an_old_file_at_once_migrate_it_once(tmp_path: Pat
     late = LateProcess()
     assert migrate(late) == SCHEMA_VERSION  # type: ignore[arg-type]
     assert late.conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+
+
+# --- migration 13: display names and excerpts --------------------------------------------------
+
+
+def test_migration_13_keeps_ledger_rows_without_names_or_excerpts(tmp_path: Path) -> None:
+    conn = sqlite3.connect(tmp_path / "state.db", isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    migrate(conn, target=12)
+    conn.executescript(
+        """
+        INSERT INTO runs (id, skill, started_at, status, dry_run)
+            VALUES ('r1', 'yahoo-triage', '2026-12-12T00:00:00Z', 'done', 1);
+        INSERT INTO messages (account, folder, uidvalidity, uid, message_id, sender, sent_at,
+            label, status, decided_by, run_id, updated_at, subject)
+            VALUES ('yahoo', 'INBOX', 7, 40, '<m@x>', 'sam@mail.example', '', 'personal',
+            'labelled', 'model', 'r1', '2026-12-12T00:00:00Z', 'Dinner Friday?');
+        """
+    )
+    assert migrate(conn) == 13
+    row = conn.execute("SELECT * FROM messages").fetchone()
+    assert (row["uid"], row["sender"], row["subject"], row["label"]) == (
+        40,
+        "sam@mail.example",
+        "Dinner Friday?",
+        "personal",
+    )
+    assert (row["sender_name"], row["excerpt"]) == ("", None)
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("UPDATE messages SET excerpt = ?", ("x" * 201,))
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("UPDATE messages SET sender_name = ?", ("x" * 101,))

@@ -839,6 +839,15 @@ _MIGRATIONS: tuple[str, ...] = (
     # as quiet, and a nudge counts follow-ups as a fourth fixed sentence. `events`, `timers`,
     # `reported`, and `notify_sends` are rebuilt with every row and id kept.
     _FOLLOWUP_MIGRATION,
+    # 13: what the board shows of an email, kept only in this local ledger and never in
+    # raw_log: the sender's display name, decoded and stripped of hidden characters, and a
+    # short excerpt of its visible text. Rows from before it have no excerpt (NULL), which the
+    # board tells apart from an email with no visible text ('').
+    """
+    ALTER TABLE messages ADD COLUMN sender_name TEXT NOT NULL DEFAULT ''
+        CHECK (length(sender_name) <= 100);
+    ALTER TABLE messages ADD COLUMN excerpt TEXT CHECK (excerpt IS NULL OR length(excerpt) <= 200);
+    """,
 )
 
 SCHEMA_VERSION = len(_MIGRATIONS)

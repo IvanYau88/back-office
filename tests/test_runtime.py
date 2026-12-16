@@ -4,6 +4,7 @@ Everything runs against a fake clock, `FakeImap`, and a fake Ollama: nothing her
 real minute or reaches a server.
 """
 
+import http.client
 import io
 import json
 import os
@@ -15,15 +16,17 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from hugo.brain.mailstate import MessageRecord, record_message
+from hugo.brain.mailstate import MessageRecord, messages, record_message
 from hugo.brain.store import Brain, Run, UnsafeLogDataError
 from hugo.cli import main
-from hugo.config import AppConfig, ConfigError, RuntimeConfig
+from hugo.config import AppConfig, ConfigError, NotifyChannel, NotifyConfig, RuntimeConfig
 from hugo.jobsearch import store as jobs_store
 from hugo.mail.imap import MailClient, MailError
 from hugo.model.backends import make_backend
 from hugo.model.client import ModelClient
 from hugo.model.trace import TraceWriter
+from hugo.notify.discord import DiscordBot
+from hugo.notify.dispatch import dispatch
 from hugo.runtime import store
 from hugo.runtime.clock import iso, next_daily
 from hugo.runtime.jobs import JobResult, TriageJob
@@ -38,6 +41,7 @@ from hugo.runtime.scheduler import (
 from hugo.runtime.store import EventKind, EventStatus, LeaseLostError
 from hugo.runtime.worker import LeaseHeldError, Worker
 from hugo.triage.pipeline import NewMail, TriagePlan, triage_in_run
+from tests.discord_fakes import CHANNEL, OWNER, FakeDiscord, token
 from tests.fakes import TEST_KEY, FakeOllama, model_config
 from tests.mail_fakes import FakeImap, raw_email
 from tests.test_cli import CONFIG
@@ -835,3 +839,43 @@ def test_status_and_outbox_commands(tmp_path: Path, config: AppConfig) -> None:
     assert "1 email needs you, check Hugo" in hugo("outbox")
     assert hugo("outbox") == "nothing to show\n"
     assert "[shown]" in hugo("outbox", "--all")
+
+
+def test_names_and_excerpts_never_reach_raw_log_the_outbox_or_discord(
+    tmp_path: Path, config: AppConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Triage through the worker keeps each sender's name and an excerpt in the ledger, and the
+    notification that follows is built from counts: neither reaches Discord."""
+    discord = FakeDiscord()
+    monkeypatch.setattr(http.client, "HTTPSConnection", discord.connection)
+    world = triage_world(tmp_path, config)
+    # Sam's email fails its checks three times, so it needs the owner and a notification goes.
+    world.ollama.answers[1:2] = [json.dumps({"label": "bogus"})] * 3
+    nightly(world)
+    worker = world.worker("w")
+    worker.start()
+    report = worker.run_once()
+    assert report is not None
+    assert report.status == "done", report
+    shown = {(r.sender_name, r.excerpt) for r in messages(world.brain)}
+    assert ("Sam Rivera", "Are you free at 7?") in shown
+    sent = dispatch(
+        world.brain,
+        NotifyConfig(channel=NotifyChannel.DISCORD),
+        ZoneInfo("America/Chicago"),
+        sender=DiscordBot(token(), channel=CHANNEL, owner=OWNER, timeout=5.0, sleep=lambda s: None),
+        holder="w",
+        now=world.clock(),
+    )
+    assert sent.status == "sent", sent
+    leaks = [text for name, text in shown if text] + [name for name, _ in shown if name]
+    stored = json.dumps(
+        [
+            [tuple(row) for row in world.brain.conn.execute(f"SELECT * FROM {table}")]
+            for table in ("raw_log", "outbox", "notify_sends", "events")
+        ]
+    )
+    wire = json.dumps([[r["body"], r["path"]] for r in discord.requests])
+    for text in leaks:
+        assert text not in stored, text
+        assert text not in wire, text

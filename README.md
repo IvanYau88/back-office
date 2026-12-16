@@ -413,8 +413,9 @@ To run both as services, and keep WSL awake for them, follow `deploy/README.md`.
 - **Home:** today's date, a one-line summary, the last triage run (time, dry run or live, duration, emails by label as a bar, and how many were sent to you), "Waiting on you" with logbook stamps, and the area cards.
   Money, Car, House, and Health say "Later" until their stage, never a made-up number.
 - **Decisions:** one card at a time, from pending moves, emails Hugo could not decide, and jobs that kept failing.
-  A move shows the sender, subject, and folder, the steps it would take, and choices with Hugo's pick marked.
-  Approve goes through the same code and checks as `hugo actions`, so it is refused while `allow_moves = false`; Reject and Leave turn the move down.
+  A move shows the sender as "Name <address>", the subject, the folder, and the start of the email's visible text, then the steps it would take and choices with Hugo's pick marked.
+  Emails triaged before the ledger kept an excerpt show the card without one.
+  Approve goes through the same code and checks as `hugo actions`, so it is refused, and shown disabled, while `allow_moves = false`; Reject and Leave turn the move down.
   Choosing another label records a correction, as `hugo correct` does, and moves nothing.
   Later puts the card at the back of the deck for this session and writes nothing.
 - **Ask Hugo:** the sphere, with one filled mark per job the worker is running and one ring per thing waiting on you; it turns only while something runs, and never when the browser asks for reduced motion.
@@ -427,7 +428,8 @@ To run both as services, and keep WSL awake for them, follow `deploy/README.md`.
 Sign in with `HUGO_BOARD_TOKEN` from `.env`; `uv run hugo board token --new` writes a random one (add `--show` to print it once).
 Every form carries a per-session CSRF token, and the server refuses another site's requests and any unknown `Host` name.
 The page loads only its own stylesheet and one script from this PC (`script-src 'self'`, no inline script or style), with no web font, CDN, or telemetry; icons are inline SVG.
-Senders, subjects, and company names come from emails, so the page escapes every one of them, and it never shows an email body.
+Senders, subjects, excerpts, and company names come from emails, so the page escapes every one of them.
+It never shows a whole email body: triage keeps only the sender's display name and the first 200 characters of the visible text, after `mail/message.py` strips hidden content, in the local message ledger, never in `raw_log`, a notification, or a trace field of its own.
 
 To look at it with made-up data, run `uv run python -m tests.board_demo` and sign in with the token in `tests/board_demo.py`.
 `uv run --with playwright pytest tests/integration/test_board_browser.py` checks the appearance switch in a real Chrome.

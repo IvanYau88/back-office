@@ -2,7 +2,9 @@
 
 This is a cache and a ledger, not memory: the model never sees it directly, and every decision
 it records is also in `raw_log`. Sender history feeds the deterministic signals, and the
-message ledger is how Stage 5 notices the owner moving mail back.
+message ledger is how Stage 5 notices the owner moving mail back. The ledger alone also keeps
+what the board shows of an email, its sender's display name and a short excerpt of its visible
+text; neither goes to raw_log.
 """
 
 from dataclasses import dataclass
@@ -15,6 +17,8 @@ ACCOUNT = "yahoo"
 # How sender history is counted. 2: `received` counts the inbox and the Archive folder.
 # A cached row counted another way is stale and is looked up again.
 HISTORY_VERSION = 2
+NAME_CHARS = 100  # the longest display name the ledger keeps; the schema checks it
+EXCERPT_CHARS = 200  # the longest excerpt the ledger keeps; the schema checks it
 
 
 @dataclass(frozen=True)
@@ -42,7 +46,24 @@ class MessageRecord:
     subject: str = ""  # shown by `hugo review`; never a body
     authenticated: bool | None = None  # SPF or DKIM passed for the sender's domain
     in_spam: bool | None = None  # found in the spam folder
+    sender_name: str = ""  # the From header's display name, for the board only
+    excerpt: str | None = None  # the start of the visible text, for the board; None if unknown
     run_id: str = ""  # the run that last decided it; set when read back
+
+
+def excerpt(visible_text: str) -> str:
+    """The start of an email's visible text for the ledger, at most `EXCERPT_CHARS` long.
+
+    `visible_text` is `MailMessage.snippet`, which `mail/message.py` has already stripped of
+    hidden content. A longer text is cut at the last space that fits and ends with an ellipsis.
+    """
+    if len(visible_text) <= EXCERPT_CHARS:
+        return visible_text
+    cut = visible_text[: EXCERPT_CHARS - 1]
+    space = cut.rfind(" ")
+    if space > EXCERPT_CHARS // 2:
+        cut = cut[:space]
+    return cut.rstrip() + "\N{HORIZONTAL ELLIPSIS}"
 
 
 def sender_history(brain: Brain, address: str, *, max_age: timedelta) -> SenderHistory | None:
@@ -82,15 +103,16 @@ def record_message(brain: Brain, run: Run, record: MessageRecord) -> None:
     brain.conn.execute(
         "INSERT INTO messages (account, folder, uidvalidity, uid, message_id, in_reply_to, "
         "sender, sent_at, label, status, decided_by, planned_folder, moved_to, run_id, "
-        "updated_at, subject, authenticated, in_spam) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
-        "?, ?, ?, ?, ?, ?, ?) "
+        "updated_at, subject, authenticated, in_spam, sender_name, excerpt) VALUES (?, ?, ?, ?, ?, "
+        "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
         "ON CONFLICT (account, folder, uidvalidity, uid) DO UPDATE SET "
         "label = excluded.label, status = excluded.status, decided_by = excluded.decided_by, "
         "planned_folder = excluded.planned_folder, "
         "moved_to = coalesce(excluded.moved_to, messages.moved_to), "
         "run_id = excluded.run_id, updated_at = excluded.updated_at, "
         "subject = excluded.subject, authenticated = excluded.authenticated, "
-        "in_spam = excluded.in_spam",
+        "in_spam = excluded.in_spam, sender_name = excluded.sender_name, "
+        "excerpt = excluded.excerpt",
         (
             ACCOUNT,
             record.folder,
@@ -110,6 +132,8 @@ def record_message(brain: Brain, run: Run, record: MessageRecord) -> None:
             record.subject,
             None if record.authenticated is None else int(record.authenticated),
             None if record.in_spam is None else int(record.in_spam),
+            record.sender_name[:NAME_CHARS],
+            None if record.excerpt is None else record.excerpt[:EXCERPT_CHARS],
         ),
     )
 
@@ -138,5 +162,7 @@ def message_record(row: Any) -> MessageRecord:
         subject=row["subject"],
         authenticated=None if authenticated is None else bool(authenticated),
         in_spam=None if in_spam is None else bool(in_spam),
+        sender_name=row["sender_name"],
+        excerpt=row["excerpt"],
         run_id=row["run_id"],
     )
