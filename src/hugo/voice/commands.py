@@ -8,7 +8,7 @@ from typing import Any, NoReturn, TextIO
 
 from hugo.board.server import check_token
 from hugo.config import AppConfig
-from hugo.voice.files import voice_files
+from hugo.voice.files import SAMPLE_TEXT, SAMPLES_DIR, installed_voices, voice_files
 from hugo.voice.service import LISTEN, serve
 from hugo.voice.speech import load_speech
 from hugo.wiring import board_token
@@ -25,6 +25,10 @@ def add_voice_commands(groups: Any) -> None:
     say.add_argument("text", help="the line to read")
     say.add_argument("--out", type=Path, required=True, help="the WAV file to write")
     say.set_defaults(handler=_say)
+    voice.add_parser(
+        "samples",
+        help="read the same first-person sample with every installed voice, for Settings",
+    ).set_defaults(handler=_samples)
 
 
 def _terminate(signum: int, frame: object) -> NoReturn:
@@ -61,6 +65,21 @@ def _say(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
     print(f"spoke in {spoke:.2f}s, wrote {args.out}", file=out)
     print(f"heard in {listened:.2f}s: {heard}", file=out)
     return 0 if heard else 1
+
+
+def _samples(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
+    """One WAV per installed voice, at its fixed name under `data/voice/samples/`, which the
+    board's Settings page plays. Every voice is checked against its pins before it speaks."""
+    data_dir = config.paths.data_dir
+    speech = load_speech(voice_files(data_dir))
+    folder = data_dir / SAMPLES_DIR
+    folder.mkdir(parents=True, exist_ok=True)
+    for voice in installed_voices(data_dir):
+        started = time.perf_counter()
+        voice.sample(data_dir).write_bytes(speech.speaker.speak(SAMPLE_TEXT, voice.key))
+        took = time.perf_counter() - started
+        print(f"{voice.key:24} {took:5.2f}s  {voice.name}", file=out, flush=True)
+    return 0
 
 
 __all__ = ["add_voice_commands"]

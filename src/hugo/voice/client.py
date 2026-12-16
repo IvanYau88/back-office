@@ -10,7 +10,8 @@ import json
 from dataclasses import dataclass
 
 from hugo.secret import Secret
-from hugo.voice.service import LISTEN, TOKEN_HEADER
+from hugo.voice.files import DEFAULT_VOICE
+from hugo.voice.service import LISTEN, TOKEN_HEADER, VOICE_HEADER
 
 TIMEOUT_S = 60.0
 
@@ -39,20 +40,28 @@ class VoiceClient:
             raise VoiceOffError("the voice service sent no text")
         return text
 
-    def speak(self, text: str) -> bytes:
-        status, body = self._post("/speak", text.encode("utf-8"), "text/plain; charset=utf-8")
+    def speak(self, text: str, voice: str = DEFAULT_VOICE) -> bytes:
+        status, body = self._post(
+            "/speak", text.encode("utf-8"), "text/plain; charset=utf-8", {VOICE_HEADER: voice}
+        )
         if status != http.client.OK or not body.startswith(b"RIFF"):
             raise VoiceOffError(f"the voice service answered {status}")
         return body
 
-    def _post(self, path: str, body: bytes, content_type: str) -> tuple[int, bytes]:
+    def _post(
+        self, path: str, body: bytes, content_type: str, extra: dict[str, str] | None = None
+    ) -> tuple[int, bytes]:
         conn = http.client.HTTPConnection(LISTEN, self.port, timeout=TIMEOUT_S)
         try:
             conn.request(
                 "POST",
                 path,
                 body=body,
-                headers={"Content-Type": content_type, TOKEN_HEADER: self.token.reveal()},
+                headers={
+                    "Content-Type": content_type,
+                    TOKEN_HEADER: self.token.reveal(),
+                    **(extra or {}),
+                },
             )
             reply = conn.getresponse()
             return reply.status, reply.read()
@@ -74,4 +83,4 @@ def _json(body: bytes) -> dict[str, object]:
 
 def _error(body: bytes) -> str:
     error = _json(body).get("error")
-    return error if isinstance(error, str) else "Hugo could not use that recording"
+    return error if isinstance(error, str) else "I couldn't use that recording"

@@ -386,6 +386,18 @@ tbody tr:hover { background: var(--hover); }
   background: var(--card); display: flex; flex-direction: column; gap: 8px;
   transition: border-color 150ms var(--ease); }
 .opt:hover { border-color: var(--line2); }
+/* Settings: the voice for a call, each with its sample. */
+.voices { list-style: none; margin: 0 0 16px; padding: 0; display: flex; flex-direction: column;
+  gap: 8px; }
+.voice { display: flex; align-items: center; gap: 16px; padding: 12px; border-radius: 12px;
+  border: 1px solid var(--line); }
+.voice.on, .voice:has(input:checked) { border-color: var(--accent); }
+.voice label { flex: 1; min-width: 0; display: grid; grid-template-columns: auto 1fr;
+  column-gap: 12px; align-items: center; cursor: pointer; }
+.voice input { grid-row: span 2; margin: 0; accent-color: var(--accent); }
+.voice .t { color: var(--t1); }
+.voice .s { color: var(--t2); font-size: 13px; margin: 0; }
+.voice audio { width: 220px; height: 36px; flex: none; }
 .opt.on, .opt.on:hover { border-color: var(--accent); }
 .pv { position: relative; display: block; height: 64px; border-radius: 8px;
   border: 1px solid var(--line); overflow: hidden; }
@@ -588,6 +600,8 @@ table.lots td.mono { font-family: var(--mono); }
   .figure { font-size: 28px; }
   .area { padding: 16px; }
   .actions .stamp { width: 100%; }
+  .voice { flex-direction: column; align-items: stretch; gap: 8px; }
+  .voice audio { width: 100%; }
   .ask { max-width: 85%; }
   .chint { display: none; }
   .cword { flex: 1; }

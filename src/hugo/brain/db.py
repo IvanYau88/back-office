@@ -1192,6 +1192,12 @@ _MIGRATIONS: tuple[str, ...] = (
     # its day and the tax year it counts for. A later APY entry replaces an earlier one; code
     # checks the account's kind, as it does for every money entry.
     _MONEY_ENTRIES_MIGRATION,
+    # 18: the voice the owner picked in Settings for a call, as a listed voice's fixed key
+    # (`voice.files.VOICES`); NULL keeps the default voice.
+    """
+    ALTER TABLE owner ADD COLUMN voice TEXT
+        CHECK (voice IS NULL OR (length(voice) BETWEEN 1 AND 40 AND voice NOT GLOB '*[^a-z_]*'));
+    """,
 )
 
 SCHEMA_VERSION = len(_MIGRATIONS)

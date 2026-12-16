@@ -55,6 +55,12 @@ class FakePiper:
     """Writes a short tone for every line, and keeps the lines it was given."""
 
     said: list[str] = field(default_factory=list)
+    loaded: list[str] = field(default_factory=list)  # the other voices asked for, in order
+
+    def load(self, key: str) -> FakePiper:
+        """The Speaker's loader for any other listed voice: this same fake, noted."""
+        self.loaded.append(key)
+        return self
 
     def synthesize_wav(self, text: str, wav_file: wave.Wave_write) -> None:
         self.said.append(text)
@@ -72,7 +78,7 @@ class FakeVoice:
 
 
 def fake_speech(whisper: FakeWhisper, piper: FakePiper) -> Speech:
-    return Speech(Transcriber(whisper, decode_audio), Speaker(piper), describe="fakes")
+    return Speech(Transcriber(whisper, decode_audio), Speaker(piper, piper.load), describe="fakes")
 
 
 def run_voice(token: str, port: int, *, whisper: FakeWhisper | None = None) -> Iterator[FakeVoice]:

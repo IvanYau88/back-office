@@ -70,6 +70,7 @@ from hugo.runtime.wake import wake, wake_path
 from hugo.screens.store import ASK_SKILL, Question, add_question, question
 from hugo.secret import Secret
 from hugo.voice.client import VoiceClient
+from hugo.voice.files import DEFAULT_VOICE, VOICES, installed_voices
 
 MIN_TOKEN = 32
 COOKIE = "hugo_board"
@@ -104,6 +105,8 @@ _DECISION = re.compile(r"/decisions/(?P<kind>[ame])(?P<id>[1-9]\d{0,9})")
 PAGES = ("/", "/decisions", "/ask", "/email", "/jobs", "/money", "/settings")
 MONEY_FORMS = ("/money/account", "/money/buy", "/money/sell", "/money/cash")
 VOICE = "/ask/voice"  # POST one utterance; GET .../status, .../reply, .../hush
+SAMPLE = "/settings/voice/sample"  # GET ?v=<a listed voice's key>: its sample, by fixed name
+PICK_VOICE = "/settings/voice"  # POST the voice to speak in on a call
 CSRF_HEADER = "X-Hugo-CSRF"
 # The vendored Geist faces, the only weights board.css uses (static/fonts/README.md).
 FONTS = (
@@ -347,7 +350,7 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
             if path == "/login":
                 self._html(HTTPStatus.OK, login_page(error=None))
                 return
-            if path.startswith(f"{VOICE}/"):
+            if path.startswith(f"{VOICE}/") or path == SAMPLE:
                 self._voice_get(path, query)
                 return
             if path not in PAGES:
@@ -383,7 +386,8 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                     later=list(session.later),
                     money_settings=config.money,
                 )
-                owner = brain.owner().display_name if path == "/settings" else None
+                profile = brain.owner()
+                owner = profile.display_name if path == "/settings" else None
                 asked = _asked(brain, args.get("id")) if path == "/ask" else None
             if path == "/decisions":
                 return decisions_page(data, ctx, selected=args.get("d"), mailbox=mailbox(config))
@@ -399,7 +403,17 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                 "/email": lambda: email_page(data, ctx, show=args.get("show", "all")),
                 "/jobs": lambda: jobs_page(data, ctx),
                 "/money": lambda: money_page(data, ctx, account=args.get("account")),
-                "/settings": lambda: settings_page(data, ctx, owner=owner, mailbox=mailbox(config)),
+                "/settings": lambda: settings_page(
+                    data,
+                    ctx,
+                    owner=owner,
+                    mailbox=mailbox(config),
+                    voices=[
+                        (v, v.sample(config.paths.data_dir).is_file())
+                        for v in installed_voices(config.paths.data_dir)
+                    ],
+                    voice=profile.voice or DEFAULT_VOICE,
+                ),
             }
             return pages.get(path, lambda: home_page(data, ctx))()
 
@@ -434,6 +448,9 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                     if flash is not None:
                         session.flash = flash
                     self._redirect(f"/ask?id={asked}" if asked else "/ask")
+                elif path == PICK_VOICE:
+                    session.flash = self._pick_voice(form.get("voice", ""))
+                    self._redirect("/settings")
                 elif path in MONEY_FORMS:
                     session.flash = self._money(path, form)
                     view = form.get("view", "")
@@ -499,6 +516,27 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
             app.wake_worker()
             return asked, None
 
+        def _sample(self, query: str) -> None:
+            """A voice's sample, for Settings: only a listed voice's file, by its fixed name."""
+            if app.session(self._sid()) is None:
+                self._plain(HTTPStatus.UNAUTHORIZED, "sign in first\n")
+                return
+            key = parse_qs(query, max_num_fields=1).get("v", [""])[0]
+            voice = VOICES.get(key)
+            path = voice.sample(app.config.paths.data_dir) if voice else None
+            if path is None or not path.is_file():
+                self._plain(HTTPStatus.NOT_FOUND, "no such sample\n")
+                return
+            self._send(HTTPStatus.OK, path.read_bytes(), "audio/wav")
+
+        def _pick_voice(self, key: str) -> tuple[str, str]:
+            installed = {v.key: v for v in installed_voices(app.config.paths.data_dir)}
+            if key not in installed:
+                return ("bad", "Not saved: pick one of the installed voices.")
+            with app.brain() as brain, brain.run(RUNTIME_SKILL, dry_run=True) as run:
+                brain.set_voice(run, key)
+            return ("good", f"Saved. I speak as {installed[key].name} on your next call.")
+
         # --- a call: voice only asks -----------------------------------------------------
 
         def _voice_post(self) -> None:
@@ -533,6 +571,9 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                 self._json(status, value)
 
         def _voice_get(self, path: str, query: str) -> None:
+            if path == SAMPLE:
+                self._sample(query)
+                return
             if app.session(self._sid()) is None:
                 self._json(HTTPStatus.UNAUTHORIZED, {"error": "Sign in again."})
                 return
@@ -547,10 +588,11 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
             elif path == f"{VOICE}/reply":
                 with app.brain() as brain:
                     text = reply_text(brain, question_id=question_id, say=args.get("say"))
+                    voice = brain.owner().voice or DEFAULT_VOICE
                 if text is None:
                     self._plain(HTTPStatus.NOT_FOUND, "nothing to say\n")
                 else:
-                    said = speak(app.voice(), text)
+                    said = speak(app.voice(), text, voice if voice in VOICES else DEFAULT_VOICE)
                     self._send(said.status, said.body, said.content_type)
             else:
                 self._plain(HTTPStatus.NOT_FOUND, "not found\n")

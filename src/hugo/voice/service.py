@@ -1,7 +1,7 @@
 """The voice service: a small HTTP server on 127.0.0.1 that only the board calls.
 
 - `POST /transcribe`: one utterance's audio in, its text out, as JSON.
-- `POST /speak`: text in, a WAV file out.
+- `POST /speak`: text in, a WAV file out, in the voice the `X-Hugo-Voice` header names.
 - `GET /health`: whether it is up, and which engines it runs.
 
 Every request needs the board's token from `.env`. Audio and text live only in memory for the
@@ -16,6 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 from hugo.secret import Secret
+from hugo.voice.files import DEFAULT_VOICE, VOICES
 from hugo.voice.speech import Speech, SpeechError
 
 LISTEN = "127.0.0.1"
@@ -23,6 +24,7 @@ MAX_AUDIO = 4_000_000  # bytes: about two minutes of compressed speech, well pas
 MAX_TEXT = 4096  # bytes of text to speak
 AUDIO_TYPES = frozenset({"audio/webm", "audio/mp4", "audio/ogg", "audio/wav", "audio/x-wav"})
 TOKEN_HEADER = "X-Hugo-Token"
+VOICE_HEADER = "X-Hugo-Voice"  # which listed voice reads the text; a fixed key, never a path
 
 
 def make_handler(speech: Speech, token: Secret) -> type[BaseHTTPRequestHandler]:
@@ -110,7 +112,11 @@ def make_handler(speech: Speech, token: Secret) -> type[BaseHTTPRequestHandler]:
             if raw is None:
                 return
             try:
-                wav = speech.speaker.speak(raw.decode("utf-8", "replace"))
+                voice = self.headers.get(VOICE_HEADER) or DEFAULT_VOICE
+                if voice not in VOICES:
+                    self._json(HTTPStatus.BAD_REQUEST, {"error": "not a listed voice"})
+                    return
+                wav = speech.speaker.speak(raw.decode("utf-8", "replace"), voice)
             except SpeechError as exc:
                 self._json(HTTPStatus.UNPROCESSABLE_ENTITY, {"error": str(exc)})
                 return

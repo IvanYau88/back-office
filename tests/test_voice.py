@@ -29,7 +29,14 @@ from hugo.screens.tools import Count, Data, Item, Stat
 from hugo.secret import Secret
 from hugo.voice import files as voice_files_module
 from hugo.voice.client import HeardError, VoiceClient, VoiceOffError
-from hugo.voice.files import VoiceFilesError, voice_files
+from hugo.voice.files import (
+    DEFAULT_VOICE,
+    VOICES,
+    VoiceFilesError,
+    installed_voices,
+    voice_file,
+    voice_files,
+)
 from hugo.voice.reply import PHRASES, spoken_reply
 from hugo.voice.speech import MAX_SPOKEN, PROMPT, SAMPLE_RATE, SpeechError
 from tests.test_board import NOW, TOKEN, Board, free_port, make_board
@@ -374,3 +381,101 @@ def test_the_voice_port_is_configurable(tmp_path: Path) -> None:
     path.write_text(CONFIG + "\n[voice]\nport = 80\n")
     with pytest.raises(ConfigError, match=r"\[voice\] port"):
         load_config(path)
+
+
+# --- the voice picker ----------------------------------------------------------------------------
+
+
+def test_every_listed_voice_has_a_fixed_key_pins_and_a_licence() -> None:
+    assert DEFAULT_VOICE in VOICES
+    for key, voice in VOICES.items():
+        assert key == voice.key
+        assert re.fullmatch(r"[a-z][a-z_]{0,39}", key)
+        assert all(re.fullmatch(r"[0-9a-f]{64}", d) for d in voice.pins.values())
+        assert voice.licence
+        assert "non-commercial" not in voice.licence.lower()
+        assert voice.sample(Path("/d")) == Path(f"/d/voice/samples/{key}.wav")
+    assert "Jenny (Dioco)" in VOICES["jenny"].name  # the dataset's one condition
+
+
+def test_a_voice_is_loaded_from_its_checked_files_only(tmp_path: Path) -> None:
+    with pytest.raises(VoiceFilesError, match="not a listed voice"):
+        voice_file(tmp_path, "../piper")
+    with pytest.raises(VoiceFilesError, match="missing"):
+        voice_file(tmp_path, "joe")
+    joe = VOICES["joe"]
+    folder = tmp_path / joe.folder
+    folder.mkdir(parents=True)
+    for name in joe.pins:
+        (folder / name).write_bytes(b"not the pinned file")
+    assert [v.key for v in installed_voices(tmp_path)] == ["joe"]
+    with pytest.raises(VoiceFilesError, match="not the pinned file"):
+        voice_file(tmp_path, "joe")
+
+
+def test_the_speaker_loads_another_voice_once_and_refuses_one_not_listed() -> None:
+    piper = FakePiper()
+    speaker = fake_speech(FakeWhisper(), piper).speaker
+    assert speaker.speak("Hello.").startswith(b"RIFF")
+    assert piper.loaded == []
+    speaker.speak("Hello.", "kristin")
+    speaker.speak("Again.", "kristin")
+    assert piper.loaded == ["kristin"]
+    with pytest.raises(SpeechError, match="not a voice"):
+        speaker.speak("Hello.", "../../etc/passwd")
+
+
+def test_the_service_refuses_a_voice_not_listed() -> None:
+    port = free_port()
+    for voice in run_voice(TOKEN, port):
+        client = VoiceClient(port, Secret(TOKEN))
+        assert client.speak("Hi.", "joe").startswith(b"RIFF")
+        assert voice.piper.loaded == ["joe"]
+        with pytest.raises(VoiceOffError, match="400"):
+            client.speak("Hi.", "nobody")
+
+
+def _install(data_dir: Path, key: str, *, sample: bytes | None = b"RIFF sample") -> None:
+    voice = VOICES[key]
+    (data_dir / voice.folder).mkdir(parents=True, exist_ok=True)
+    for name in voice.pins:
+        (data_dir / voice.folder / name).write_bytes(b"x")
+    if sample is not None:
+        voice.sample(data_dir).parent.mkdir(parents=True, exist_ok=True)
+        voice.sample(data_dir).write_bytes(sample)
+
+
+def test_settings_lists_installed_voices_and_serves_samples_by_fixed_name(call: Call) -> None:
+    data_dir = call.board.config.paths.data_dir
+    _install(data_dir, "ljspeech")
+    _install(data_dir, "joe", sample=None)
+    _, _, page = call.board.request("GET", "/settings")
+    assert 'value="ljspeech" checked' in page
+    assert 'src="/settings/voice/sample?v=ljspeech"' in page
+    assert "no sample yet" in page  # joe has none
+    assert 'value="kristin"' not in page  # not installed
+    status, kind, body = call.get("/settings/voice/sample?v=ljspeech")
+    assert (status, kind, body) == (200, "audio/wav", b"RIFF sample")
+    for bad in ("../voice/samples/ljspeech", "joe", "nobody", "ljspeech.wav"):
+        assert call.get(f"/settings/voice/sample?v={bad}")[0] == 404
+    call.board.cookie = ""
+    assert call.get("/settings/voice/sample?v=ljspeech")[0] == 401
+
+
+def test_picking_a_voice_saves_it_and_the_call_speaks_in_it(call: Call) -> None:
+    data_dir = call.board.config.paths.data_dir
+    _install(data_dir, "ljspeech")
+    _install(data_dir, "joe")
+    status, _, _ = call.board.request("POST", "/settings/voice", {"voice": "joe"})
+    assert status == 403  # no CSRF token
+    status, _, _ = call.board.post("/settings/voice", voice="kristin")  # not installed
+    assert status == 303
+    assert call.board.query("SELECT count(*) FROM owner WHERE voice IS NOT NULL")[0][0] == 0
+    status, _, _ = call.board.post("/settings/voice", voice="joe")
+    assert status == 303
+    assert [tuple(r) for r in call.board.query("SELECT voice FROM owner")] == [("joe",)]
+    _, _, page = call.board.request("GET", "/settings")
+    assert 'value="joe" checked' in page
+    status, kind, _ = call.get("/ask/voice/reply?say=missed")
+    assert (status, kind) == (200, "audio/wav")
+    assert call.voice.piper.loaded == ["joe"]

@@ -17,6 +17,7 @@ from typing import Any
 from hugo.brain.store import Brain
 from hugo.screens.store import ASK_SKILL, add_question, question
 from hugo.voice.client import HeardError, VoiceClient, VoiceOffError
+from hugo.voice.files import DEFAULT_VOICE
 from hugo.voice.reply import PHRASES, silence_wav, spoken_reply
 from hugo.voice.service import AUDIO_TYPES
 
@@ -80,8 +81,8 @@ def reply_text(brain: Brain, *, question_id: int | None, say: str | None) -> str
     return spoken_reply(asked)
 
 
-def speak(client: VoiceClient, text: str) -> Reply:
+def speak(client: VoiceClient, text: str, voice: str = DEFAULT_VOICE) -> Reply:
     try:
-        return Reply(HTTPStatus.OK, client.speak(text), "audio/wav")
+        return Reply(HTTPStatus.OK, client.speak(text, voice), "audio/wav")
     except VoiceOffError:
         return Reply(HTTPStatus.SERVICE_UNAVAILABLE, VOICE_OFF.encode(), "text/plain")

@@ -9,6 +9,7 @@ machine.
 import hashlib
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 WHISPER_DIR = "voice/whisper-small.en"
 PIPER_DIR = "voice/piper"
@@ -28,6 +29,145 @@ PIPER_FILES = {
 }
 
 
+CANDIDATES_DIR = "voice/candidates"
+SAMPLES_DIR = "voice/samples"
+DEFAULT_VOICE = "ljspeech"
+# What every sample says, in the first person: fixed text, so voices compare on the same words.
+SAMPLE_TEXT = "Hi, I'm Hugo. I sorted your mail last night, and two emails need you today."
+
+
+@dataclass(frozen=True)
+class Voice:
+    """A Piper voice the owner may pick, from rhasspy/piper-voices at `PIPER_REVISION`. Only
+    voices whose model card gives a licence that allows this use are listed (`docs/voice.md`)."""
+
+    key: str  # the fixed name the board and the service use; never a path
+    name: str  # as the owner sees it
+    file: str  # the .onnx file; its .onnx.json sits beside it
+    folder: str  # under the data folder
+    onnx: str  # SHA-256 pins
+    config: str
+    accent: str
+    licence: str
+    size_mb: int
+
+    @property
+    def pins(self) -> dict[str, str]:
+        return {self.file: self.onnx, f"{self.file}.json": self.config}
+
+    def sample(self, data_dir: Path) -> Path:
+        return data_dir / SAMPLES_DIR / f"{self.key}.wav"
+
+
+PIPER_REVISION = "614fc090ceb399b07c52e6c9e4c8cc6523a44b9f"
+
+
+def _candidate(key: str, file: str, onnx: str, config: str, **rest: Any) -> Voice:
+    return Voice(
+        key=key,
+        file=f"{file}.onnx",
+        folder=f"{CANDIDATES_DIR}/{file}",
+        onnx=onnx,
+        config=config,
+        **rest,
+    )
+
+
+VOICES: dict[str, Voice] = {
+    v.key: v
+    for v in (
+        Voice(
+            key=DEFAULT_VOICE,
+            name="LJ (US, female)",
+            file=PIPER_VOICE,
+            folder=PIPER_DIR,
+            onnx=PIPER_FILES[PIPER_VOICE],
+            config=PIPER_FILES[f"{PIPER_VOICE}.json"],
+            accent="US English, female",
+            licence="Public domain (LJ Speech)",
+            size_mb=109,
+        ),
+        _candidate(
+            "kristin",
+            "en_US-kristin-medium",
+            "5849957f929cbf720c258f8458692d6103fff2f0e3d3b19c8259474bb06a18d4",
+            "5681426d4aead22195de70531eeeeddb46493cfaffc5764b2ea3db73428b651c",
+            name="Kristin (US, female)",
+            accent="US English, female",
+            licence="Public domain (LibriVox)",
+            size_mb=61,
+        ),
+        _candidate(
+            "joe",
+            "en_US-joe-medium",
+            "abf4b998e34045cbd00eaf050de2de620f81ded6eb8b85a24b022a1c2b3f08d2",
+            "9b91a652090ffa8a49e36569afa9acc8ead2b3a22a950e8e6ca11914f3e85d56",
+            name="Joe (US, male)",
+            accent="US English, male",
+            licence="CC0",
+            size_mb=61,
+        ),
+        _candidate(
+            "norman",
+            "en_US-norman-medium",
+            "b9739443232a80a59c7d18810dd856899bf16a7964725f5ab81ea49b1351cb71",
+            "6c2db7f558a4a8deb9fe822583c1c5105f6c4e834dd0f9de8ad17a888ee9fe1d",
+            name="Norman (US, male)",
+            accent="US English, male",
+            licence="Public domain (LibriVox)",
+            size_mb=61,
+        ),
+        _candidate(
+            "cori",
+            "en_GB-cori-high",
+            "470b4dd634c98f8a4850d7626ffc3dfc90774628eeef6605a6dd8f88f30a5903",
+            "9e7fb5b5671612c22f3c81cbe46c1ae87b031a4632bcb509e499dad6f1e2adec",
+            name="Cori (UK, female)",
+            accent="UK English, female",
+            licence="Public domain (LibriVox)",
+            size_mb=109,
+        ),
+        _candidate(
+            "jenny",
+            "en_GB-jenny_dioco-medium",
+            "62ba183a504cfcd8816ec1b50ee856ed318ccc9dd22fd0bedd7d839c95dfa20e",
+            "2d28804145e37cf6b277d17417769a2c84f6e4157273678dfe495240cc6e00e9",
+            # The dataset allows commercial use if the voice is called "Jenny (Dioco)".
+            name="Jenny (Dioco) (UK, female)",
+            accent="UK English, female",
+            licence="Jenny dataset licence: any use, credited as Jenny (Dioco)",
+            size_mb=61,
+        ),
+        _candidate(
+            "northern_english_male",
+            "en_GB-northern_english_male-medium",
+            "41199d55776c142c151e018cf77bea80ca5f01b7b834f81cd781df5b751bf2fb",
+            "0159d481609238e47e31114496d004b86d7b49d1f95a81adfb6e5ff758d99013",
+            name="Northern English (UK, male)",
+            accent="Northern English, male",
+            licence="CC BY-SA 4.0",
+            size_mb=61,
+        ),
+    )
+}
+
+
+def installed_voices(data_dir: Path) -> list[Voice]:
+    """The listed voices whose files are on this PC; each is checked when it is loaded."""
+    return [v for v in VOICES.values() if all((data_dir / v.folder / f).is_file() for f in v.pins)]
+
+
+def voice_file(data_dir: Path, key: str) -> Path:
+    """One listed voice's .onnx, checked against its pins; `VoiceFilesError` otherwise."""
+    voice = VOICES.get(key)
+    if voice is None:
+        raise VoiceFilesError(f"{key!r} is not a listed voice")
+    folder = data_dir / voice.folder
+    for name, digest in voice.pins.items():
+        _check(folder / name, digest)
+    return folder / voice.file
+
+
 class VoiceFilesError(Exception):
     """A speech model file is missing or is not the pinned file."""
 
@@ -35,7 +175,8 @@ class VoiceFilesError(Exception):
 @dataclass(frozen=True)
 class VoiceFiles:
     whisper: Path  # the faster-whisper model folder
-    piper: Path  # the Piper voice's .onnx file; its .onnx.json sits beside it
+    piper: Path  # the default Piper voice's .onnx file; its .onnx.json sits beside it
+    data_dir: Path  # where the other listed voices are
 
 
 def voice_files(data_dir: Path) -> VoiceFiles:
@@ -45,7 +186,7 @@ def voice_files(data_dir: Path) -> VoiceFiles:
     for folder, pins in ((whisper, WHISPER_FILES), (piper, PIPER_FILES)):
         for name, digest in pins.items():
             _check(folder / name, digest)
-    return VoiceFiles(whisper=whisper, piper=piper / PIPER_VOICE)
+    return VoiceFiles(whisper=whisper, piper=piper / PIPER_VOICE, data_dir=data_dir)
 
 
 def _check(path: Path, digest: str) -> None:

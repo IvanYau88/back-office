@@ -5,6 +5,7 @@ The page loads only `/board.css` and `/board.js` from this server: no inline scr
 no font, image, or anything else from another origin. Icons are inline SVG symbols.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from html import escape
@@ -29,6 +30,7 @@ from hugo.runtime.clock import parse_iso
 from hugo.screens.catalog import MAX_QUESTION
 from hugo.screens.render import answer_html
 from hugo.screens.store import Question
+from hugo.voice.files import DEFAULT_VOICE, Voice
 
 LABEL_NAMES = {
     "important": "Important",
@@ -986,7 +988,15 @@ THEMES = (
 )
 
 
-def settings_page(data: Hub, ctx: Context, *, owner: str | None, mailbox: str) -> str:
+def settings_page(
+    data: Hub,
+    ctx: Context,
+    *,
+    owner: str | None,
+    mailbox: str,
+    voices: Sequence[tuple[Voice, bool]] = (),
+    voice: str = DEFAULT_VOICE,
+) -> str:
     name = _e(owner) if owner else '<span class="muted">Not set: run hugo setup</span>'
     access = "moves you approve" if ctx.allow_moves else "read-only"
     options = "".join(
@@ -1005,6 +1015,41 @@ def settings_page(data: Hub, ctx: Context, *, owner: str | None, mailbox: str) -
         '<section class="panel" aria-labelledby="look-h"><h2 id="look-h">Appearance</h2>'
         '<p class="s">How The Hub looks in this browser</p>'
         f'<div class="opts" role="group" aria-label="Appearance">{options}</div></section>'
+        f"{_voice_panel(ctx, voices, voice)}"
         "</div>"
     )
     return shell("Settings - The Hub", "settings", data, ctx, main)
+
+
+def _voice_panel(ctx: Context, voices: Sequence[tuple[Voice, bool]], chosen: str) -> str:
+    """The voice Hugo speaks in on a call: each installed voice, its licence, and a sample of
+    the same two sentences, served by fixed name (`/settings/voice/sample?v=`)."""
+    if not voices:
+        return (
+            '<section class="panel" aria-labelledby="voice-h"><h2 id="voice-h">Voice</h2>'
+            '<p class="s">No voices are installed: see docs/voice.md.</p></section>'
+        )
+    rows = "".join(
+        f'<li class="voice{" on" if v.key == chosen else ""}">'
+        f'<label><input type="radio" name="voice" value="{_e(v.key)}"'
+        f"{' checked' if v.key == chosen else ''}>"
+        f'<span class="t">{_e(v.name)}</span>'
+        f'<span class="s">{_e(v.licence)} · {v.size_mb} MB</span></label>'
+        + (
+            f'<audio controls preload="none" src="/settings/voice/sample?v={_e(v.key)}" '
+            f'aria-label="Sample of {_e(v.name)}"></audio>'
+            if sampled
+            else '<span class="stamp">no sample yet: run hugo voice samples</span>'
+        )
+        + "</li>"
+        for v, sampled in voices
+    )
+    return (
+        '<section class="panel" aria-labelledby="voice-h"><h2 id="voice-h">Voice</h2>'
+        '<p class="s">How I sound on a call. Every sample says the same two sentences.</p>'
+        '<form method="post" action="/settings/voice">'
+        f'<input type="hidden" name="csrf" value="{_e(ctx.csrf)}">'
+        f'<ul class="voices">{rows}</ul>'
+        '<div class="actions"><button type="submit" class="btn primary">Use this voice</button>'
+        "</div></form></section>"
+    )

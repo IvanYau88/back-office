@@ -17,7 +17,7 @@ from typing import Any, Protocol
 
 import numpy as np
 
-from hugo.voice.files import VoiceFiles
+from hugo.voice.files import DEFAULT_VOICE, VOICES, VoiceFiles, VoiceFilesError, voice_file
 
 SAMPLE_RATE = 16_000  # what Whisper hears
 MIN_SECONDS = 0.3  # shorter than this is a click, not a question
@@ -86,20 +86,34 @@ class Transcriber:
 
 
 class Speaker:
-    """Text that code wrote or that passed its checks, read aloud as a WAV file."""
+    """Text that code wrote or that passed its checks, read aloud as a WAV file, in the default
+    voice or another listed one (`files.VOICES`), loaded from its checked files on first use."""
 
-    def __init__(self, voice: PiperLike) -> None:
-        self._voice = voice
+    def __init__(self, voice: PiperLike, load: Callable[[str], PiperLike] | None = None) -> None:
+        self._voices: dict[str, PiperLike] = {DEFAULT_VOICE: voice}
+        self._load = load
         self._lock = threading.Lock()
 
-    def speak(self, text: str) -> bytes:
+    def speak(self, text: str, voice: str = DEFAULT_VOICE) -> bytes:
         line = " ".join(text.split())[:MAX_SPOKEN]
         if not line:
             raise SpeechError("nothing to say")
         out = io.BytesIO()
-        with self._lock, wave.open(out, "wb") as wav:
-            self._voice.synthesize_wav(line, wav)
+        with self._lock:
+            piper = self._voice(voice)
+            with wave.open(out, "wb") as wav:
+                piper.synthesize_wav(line, wav)
         return out.getvalue()
+
+    def _voice(self, key: str) -> PiperLike:
+        if key not in self._voices:
+            if key not in VOICES or self._load is None:
+                raise SpeechError(f"{key!r} is not a voice I have")
+            try:
+                self._voices[key] = self._load(key)
+            except VoiceFilesError as exc:
+                raise SpeechError(str(exc)) from exc
+        return self._voices[key]
 
 
 @dataclass(frozen=True)
@@ -110,7 +124,8 @@ class Speech:
 
 
 def load_speech(files: VoiceFiles, *, threads: int = 0) -> Speech:
-    """The real engines, from the checked local files only. Nothing is downloaded."""
+    """The real engines, from the checked local files only. Nothing is downloaded. Another
+    listed voice loads from `files.data_dir` the first time it is asked for."""
     from faster_whisper import WhisperModel  # noqa: PLC0415 - only the voice service loads it
     from piper_tts import PiperVoice  # noqa: PLC0415
 
@@ -123,9 +138,12 @@ def load_speech(files: VoiceFiles, *, threads: int = 0) -> Speech:
     )
     voice = PiperVoice.load(files.piper)
 
+    def load(key: str) -> PiperLike:
+        return PiperVoice.load(voice_file(files.data_dir, key))
+
     return Speech(
         transcriber=Transcriber(model, decode_audio),
-        speaker=Speaker(voice),
+        speaker=Speaker(voice, load),
         describe="faster-whisper small.en (int8, CPU) and Piper en_US ljspeech high",
     )
 
