@@ -462,6 +462,9 @@ uv run hugo screens eval --set dev --think both --db /tmp/hub-world/data/state.d
 ```
 
 Results go to `data/eval/screens/`.
+The first measurements are in [`docs/screen-plans-eval-2026-12-16.md`](docs/screen-plans-eval-2026-12-16.md): with thinking off, 93% of plans pass every check on the first try, all of them after the retries, at about 3 seconds a question.
+
+![An Ask Hugo answer with made-up data](docs/hub-ask-portfolio-dark.png)
 To try it in a browser on made-up data with the real local model, run `uv run python -m tests.board_demo --worker`.
 
 ## Money

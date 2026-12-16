@@ -35,7 +35,7 @@ memory = []
 ### A mail sort
 Input:
 ```json
-{"question": "How did last night's sort go?", "about": "Mail sort of Dec 15", "facts": {"Emails sorted": "42", "Sent to the owner": "3", "Moved": "0", "Promos": "18", "Newsletters": "9"}}
+{"question": "How did last night's sort go?", "about": "Mail sort of Dec 15", "facts": {"Emails sorted": "42", "Sent to you": "3", "Moved": "0", "Promos": "18", "Newsletters": "9"}}
 ```
 Output:
 ```json

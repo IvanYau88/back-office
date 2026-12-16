@@ -195,7 +195,7 @@ def test_tool_arguments_filter(world: Brain) -> None:
 
 # --- the summary check -------------------------------------------------------------------------
 
-FACTS = {"Emails sorted": "42", "Sent to the owner": "3", "Promos": "18"}
+FACTS = {"Emails sorted": "42", "Sent to you": "3", "Promos": "18"}
 
 
 def test_a_summary_with_a_number_not_in_the_data_is_dropped() -> None:
@@ -517,3 +517,11 @@ def test_the_sphere_turns_while_a_live_worker_answers(board: Board) -> None:
     _, _, page = board.request("GET", headers["Location"])
     assert 'data-running="1"' in page
     assert "working on your question" in page
+
+
+def test_a_half_block_without_a_partner_spans_the_grid() -> None:
+    from hugo.screens.render import _wide  # noqa: PLC0415
+
+    data = Data(tool="metrics", title="x")
+    kinds = ["summary", "stat_tiles", "comparison", "stat_tiles", "line_chart"]
+    assert _wide([Block(k, data) for k in kinds]) == [True, False, False, True, True]

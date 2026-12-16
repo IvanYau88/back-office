@@ -110,7 +110,7 @@ def seed_money(brain: Brain, config: AppConfig, *, now: datetime) -> None:
             bought_on=year_ago.isoformat(),
             today=today,
         )
-    holdings.set_cash(brain, run, cash, amount="6,250", as_of=today.isoformat(), today=today)
+    holdings.set_cash(brain, run, cash, amount="6,250", as_of=year_ago.isoformat(), today=today)
     brain.finish_run(run, RunStatus.DONE)
     market = made_up_market(today)
     stamp = now.strftime("%a, %d %b %Y %H:%M:%S +0000")

@@ -49,10 +49,12 @@ def answer_html(question: Question) -> str:
     answer = question.answer
     if answer is None:
         return ""
-    blocks = "".join(
-        _block(b, question.summary if b.block == "summary" else None) for b in answer.blocks
-    )
     layout = "grid" if answer.layout == "grid" and len(answer.blocks) > 1 else "stack"
+    wide = _wide(answer.blocks) if layout == "grid" else [False] * len(answer.blocks)
+    blocks = "".join(
+        _block(b, question.summary if b.block == "summary" else None, wide=w)
+        for b, w in zip(answer.blocks, wide, strict=True)
+    )
     return f'<div class="screen {layout}">{blocks}</div>'
 
 
@@ -66,11 +68,29 @@ def refusal_html(refusal: str) -> str:
     )
 
 
-def _block(block: Block, summary: str | None) -> str:
+WIDE_BLOCKS = frozenset({"summary", "table", "line_chart", "item_list", "pipeline"})
+
+
+def _wide(blocks: Sequence[Block]) -> list[bool]:
+    """Which blocks span the grid: the wide kinds, and a half block left without a partner."""
+    wide = [b.block in WIDE_BLOCKS for b in blocks]
+    i = 0
+    while i < len(blocks):
+        if wide[i]:
+            i += 1
+        elif i + 1 < len(blocks) and not wide[i + 1]:
+            i += 2
+        else:
+            wide[i] = True
+            i += 1
+    return wide
+
+
+def _block(block: Block, summary: str | None, *, wide: bool) -> str:
     data = block.data
     body = BLOCK_DRAW[block.block](data, summary)
-    wide = " wide" if block.block in ("table", "line_chart", "item_list", "pipeline") else ""
-    return f'<section class="block{wide}"><h3>{_e(data.title)}</h3>{body or _empty(data)}</section>'
+    span = " wide" if wide else ""
+    return f'<section class="block{span}"><h3>{_e(data.title)}</h3>{body or _empty(data)}</section>'
 
 
 def _empty(data: Data) -> str:

@@ -245,7 +245,8 @@ a.area:hover { border-color: var(--line2); background: var(--hover); }
 .block { background: var(--card); border: 1px solid var(--line); border-radius: 12px;
   padding: 16px; min-width: 0; }
 .block h3 { margin: 0 0 12px; }
-.block .tiles { margin-bottom: 0; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+.block .tiles { margin-bottom: 0; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); }
+.block .tile .figure { font-size: 20px; overflow-wrap: anywhere; }
 .block .tile { background: var(--deep); }
 .block .tiles.compare { grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); }
 .block .table { margin: 0; }

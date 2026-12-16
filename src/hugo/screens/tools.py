@@ -167,7 +167,7 @@ def sort_counts(brain: Brain, args: Mapping[str, Any], where: Where, hub_: Hub) 
     data.title = f"Mail sort of {_day(run.started_at, where)}"
     data.stats = [
         Stat("Emails sorted", str(len(run.rows))),
-        Stat("Sent to the owner", str(run.sent_to_owner), "Hugo was unsure"),
+        Stat("Sent to you", str(run.sent_to_owner), "Hugo was unsure"),
         Stat("Moved", str(run.moved), "a dry run moves nothing" if run.dry_run else ""),
     ]
     labels = run.labels
@@ -176,9 +176,7 @@ def sort_counts(brain: Brain, args: Mapping[str, Any], where: Where, hub_: Hub) 
         for label, n in sorted(labels.items(), key=lambda kv: -kv[1])
     ]
     if run.sent_to_owner:
-        data.counts.append(
-            Count("Unsure, sent to the owner", run.sent_to_owner, str(run.sent_to_owner))
-        )
+        data.counts.append(Count("Unsure, sent to you", run.sent_to_owner, str(run.sent_to_owner)))
     return data
 
 
@@ -188,11 +186,11 @@ def emails(brain: Brain, args: Mapping[str, Any], where: Where, hub_: Hub) -> Da
     title = "Emails"
     if label == "needs_owner":
         clauses.append("status <> 'labelled'")
-        title = "Emails Hugo sent to the owner"
+        title = "Emails Hugo sent to you"
     elif label:
         clauses.append("label = ? AND status = 'labelled'")
         params.append(str(label))
-        title = f"{LABEL_WORDS[str(label)]} emails"
+        title = LABEL_WORDS[str(label)]
     sender = args.get("sender")
     if sender:
         clauses.append("(instr(lower(sender), ?) > 0 OR instr(lower(sender_name), ?) > 0)")
@@ -236,7 +234,7 @@ def emails(brain: Brain, args: Mapping[str, Any], where: Where, hub_: Hub) -> Da
 
 def _label_word(label: str | None) -> str:
     if label == "needs_owner":
-        return "Sent to the owner"
+        return "Sent to you"
     return LABEL_WORDS.get(label or "", label or "None")
 
 
@@ -248,8 +246,8 @@ def waiting(brain: Brain, args: Mapping[str, Any], where: Where, hub_: Hub) -> D
     found = [w for w in hub_.waiting if not area or w.area == area]
     data = Data(
         "waiting",
-        "Waiting on the owner" + (f": {area}" if area else ""),
-        empty="Nothing is waiting on the owner.",
+        "Waiting on you" + (f": {area}" if area else ""),
+        empty="Nothing is waiting on you.",
     )
     data.stats = [Stat("Waiting", str(len(found)))]
     for name in ("email", "jobs", "runtime"):
