@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Hub (mock-up)</title>
+<style>
+  :root {
+    --deep: #0f0f10; --bg: #141415; --card: #19191b; --raised: #232325;
+    --line: rgba(237, 237, 237, .08); --line2: rgba(237, 237, 237, .14);
+    --t1: #ededed; --t2: #a1a1a6; --t3: #85858b;
+    --accent: #7cc4ef; --eyes: #ededed; --mark: #a1a1a6;
+    --s1: #5a5a60; --s2: #4a4a50; --s3: #3d3d42; --s4: #333337; --s5: #2b2b2e; --s6: #232325; --good: #4cc38a; --bad: #e5484d;
+    --sans: "Geist", "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --mono: "Geist Mono", "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  body.light {
+    --deep: #f4f4f5; --bg: #fafafa; --card: #ffffff; --raised: #ececee;
+    --line: rgba(23, 23, 23, .08); --line2: rgba(23, 23, 23, .14);
+    --t1: #171717; --t2: #525252; --t3: #737373; --accent: #2f7fb5; --eyes: #171717; --mark: #737373;
+    --s1: #a3a3a8; --s2: #b8b8bc; --s3: #c9c9cc; --s4: #d6d6d9; --s5: #e2e2e4; --s6: #ececee;
+  }
+  body.light .btn.primary, body.light .send { background: #171717; color: #fafafa; }
+  body.light .btn.primary:hover { background: #000; }
+  body.light .mail { box-shadow: 0 8px 24px rgba(0,0,0,.08); border: 1px solid rgba(23,23,23,.08); }
+  .set { max-width: 640px; display: flex; flex-direction: column; gap: 24px; }
+  .set h2 { margin-bottom: 4px; }
+  .set .s { color: var(--t2); margin: 0 0 12px; }
+  .opts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .opt { text-align: left; padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); display: flex; flex-direction: column; gap: 8px; transition: border-color 150ms var(--ease); }
+  .opt.on { border-color: var(--accent); }
+  .opt .pv { position: relative; display: block; height: 64px; border-radius: 8px; border: 1px solid var(--line); overflow: hidden; }
+  .opt .pv i { position: absolute; left: 0; top: 0; bottom: 0; width: 24%; }
+  .opt .pv b { position: absolute; left: 32%; top: 16px; width: 56%; height: 6px; border-radius: 3px; }
+  .opt .pv b + b { top: 28px; }
+  .opt .pv em { position: absolute; left: 32%; top: 42px; width: 16px; height: 8px; border-radius: 3px; }
+  .opt .pv.split { display: flex; } .opt .pv .half { position: relative; flex: 1; }
+  .opt .pv .half b { left: 16%; width: 68%; top: 28px; }
+  .field { display: flex; justify-content: space-between; align-items: center; height: 44px; border-bottom: 1px solid var(--line); color: var(--t2); }
+  .field b { font-weight: 400; color: var(--t1); }
+  .theme { height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line); background: none; color: var(--t2); font-size: 13px; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--t1); font: 400 14px/20px var(--sans); }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  .mono, .stamp, .count { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  .stamp { font-size: 12px; line-height: 16px; color: var(--t3); }
+  .app { display: grid; grid-template-columns: 248px 1fr; min-height: 100vh; }
+
+  nav { background: var(--deep); border-right: 1px solid var(--line); padding: 20px 12px; display: flex; flex-direction: column; }
+  .word { font-size: 16px; font-weight: 500; padding: 0 12px; margin-bottom: 24px; display: flex; align-items: center; gap: 8px; }
+  .word b { width: 8px; height: 8px; border-radius: 2px; background: var(--accent); }
+  .nav { display: flex; flex-direction: column; gap: 2px; }
+  .nav button { height: 36px; display: flex; align-items: center; gap: 10px; padding: 0 12px; background: none; border: 0; border-radius: 8px; color: var(--t2); text-align: left; transition: background-color 150ms var(--ease), color 150ms var(--ease); }
+  .nav button:hover:not(:disabled) { background: var(--card); color: var(--t1); }
+  .nav button.on { background: var(--raised); color: var(--t1); box-shadow: inset 0 1px 0 rgba(255,255,255,.06); }
+  .nav button:disabled { color: var(--t3); cursor: default; }
+  .nav .count { margin-left: auto; font-size: 12px; color: var(--t3); }
+  .nav .count.hot { color: var(--accent); }
+  .nav .later { margin-left: auto; font-size: 12px; color: #5f5f64; }
+  .group { font-size: 12px; color: var(--t3); padding: 0 12px; margin: 24px 0 8px; }
+  .foot { margin-top: auto; padding: 0 12px; display: flex; align-items: center; gap: 8px; color: var(--t3); font-size: 12px; }
+
+  main { padding: 24px 32px 48px; max-width: 1440px; width: 100%; }
+  .top { display: flex; align-items: center; gap: 16px; height: 40px; margin-bottom: 32px; }
+  .search { margin-right: auto; width: 360px; height: 36px; display: flex; align-items: center; gap: 8px; padding: 0 12px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; color: var(--t3); }
+  .local { margin-left: auto; display: flex; align-items: center; gap: 8px; color: var(--t3); font-size: 12px; }
+  .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--good); }
+  h1 { font-size: 28px; line-height: 32px; font-weight: 500; margin: 0; }
+  .lead { color: var(--t2); margin: 8px 0 32px; }
+  h2 { font-size: 15px; line-height: 20px; font-weight: 500; margin: 0; }
+  .view { display: none; } .view.on { display: block; animation: enter 400ms var(--ease); }
+  @keyframes enter { from { opacity: 0; transform: translateY(8px); } }
+  .panel { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 24px; }
+  .btn { height: 36px; padding: 0 16px; border-radius: 8px; border: 1px solid var(--line2); background: var(--raised); transition: background-color 150ms var(--ease), transform 120ms var(--ease); }
+  .btn:hover { background: #3a3a3e; }
+  .btn:active { transform: scale(.98); }
+  .btn.primary { background: var(--t1); color: #141415; border-color: transparent; box-shadow: inset 0 1px 0 rgba(255,255,255,.3); }
+  .btn.primary:hover { background: #ffffff; }
+  .btn.quiet { background: none; border-color: transparent; color: var(--t2); }
+  .btn.quiet:hover { color: var(--t1); background: var(--raised); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .home { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 24px; }
+  .run-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 20px; }
+  .figure { font: 500 32px/1 var(--sans); font-variant-numeric: tabular-nums; }
+  .figure small { font-size: 14px; color: var(--t2); font-weight: 400; margin-left: 8px; }
+  .bar { display: flex; height: 40px; gap: 2px; margin: 24px 0 20px; border-radius: 8px; overflow: hidden; }
+  .legend { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 32px; }
+  .legend div { display: flex; align-items: center; gap: 10px; height: 36px; border-bottom: 1px solid var(--line); color: var(--t2); }
+  .legend i { width: 8px; height: 8px; border-radius: 2px; }
+  .legend .n { margin-left: auto; font-family: var(--mono); color: var(--t1); }
+  .legend .key { color: var(--t1); }
+  .waiting { display: flex; flex-direction: column; }
+  .waiting h2 { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
+  .row { display: flex; flex-direction: column; gap: 4px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+  .row:last-of-type { border-bottom: 0; }
+  .row .s { color: var(--t2); font-size: 13px; }
+  .waiting .btn { margin-top: auto; align-self: flex-start; }
+  .areas { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-top: 24px; }
+  .area { text-align: left; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 20px; display: flex; flex-direction: column; gap: 12px; transition: border-color 150ms var(--ease), background-color 150ms var(--ease); }
+  .area:hover:not(.off) { border-color: var(--line2); background: #1c1c1f; }
+  .area .name { display: flex; align-items: center; gap: 10px; color: var(--t2); }
+  .area .figure { font-size: 28px; }
+  .area .s { color: var(--t2); font-size: 13px; }
+  .area .later-fig { font-size: 15px; line-height: 28px; font-weight: 400; color: var(--t3); }
+  .area.off, .area.off .name, .area.off .s { color: var(--t3); cursor: default; }
+
+  .deck { max-width: 760px; }
+  .meta { display: flex; gap: 16px; margin-bottom: 16px; }
+  .mail { background: #f3f1ec; color: #1f1b16; border-radius: 12px; padding: 20px 24px; margin: 0 0 24px; box-shadow: 0 8px 24px rgba(0,0,0,.35); position: relative; }
+  .mail .hdr { display: grid; grid-template-columns: 64px 1fr; gap: 4px 12px; font-size: 13px; color: #5e554a; padding-bottom: 12px; border-bottom: 1px solid rgba(31,27,22,.1); margin-bottom: 12px; }
+  .mail .hdr b { font-weight: 500; color: #1f1b16; }
+  .mail p { margin: 0; line-height: 22px; }
+  .mail .where { position: absolute; top: 20px; right: 24px; font: 12px/16px var(--mono); color: #7b7266; }
+  .plan { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-bottom: 24px; }
+  .plan div { border-top: 1px solid var(--line2); padding-top: 12px; }
+  .plan .stamp { display: block; margin-bottom: 4px; }
+  .plan small { display: block; color: var(--t2); font-size: 13px; }
+  .choices { display: flex; flex-direction: column; gap: 4px; margin-bottom: 16px; }
+  .choice { display: flex; align-items: center; gap: 12px; height: 40px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; color: var(--t2); cursor: pointer; transition: background-color 150ms var(--ease); }
+  .choice:hover { background: var(--raised); }
+  .choice input { accent-color: var(--accent); margin: 0; }
+  .choice.pick { color: var(--t1); }
+  .choice .why { margin-left: auto; font-size: 12px; color: var(--accent); }
+  .note { height: 40px; display: flex; align-items: center; padding: 0 12px; background: var(--deep); border: 1px solid var(--line); border-radius: 8px; color: var(--t3); margin-bottom: 20px; }
+  .actions { display: flex; align-items: center; gap: 8px; }
+  .actions .stamp { margin-right: auto; }
+  .pager { display: flex; align-items: center; gap: 12px; margin-top: 20px; color: var(--t3); }
+  .pager button { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; border: 1px solid var(--line); background: none; color: var(--t2); }
+
+  .chat { display: grid; grid-template-columns: minmax(0, 1fr); height: calc(100vh - 136px); min-height: 560px; }
+  .tasks { border-right: 1px solid var(--line); padding: 16px; overflow: auto; background: #161618; }
+  .seg { display: flex; padding: 2px; background: var(--deep); border-radius: 8px; margin-bottom: 8px; }
+  .seg button { flex: 1; height: 28px; border: 0; background: none; border-radius: 6px; color: var(--t3); }
+  .seg button.on { background: var(--raised); color: var(--t1); }
+  .tasks .group { padding: 0 4px; }
+  .task { display: flex; gap: 12px; padding: 8px 4px; color: var(--t2); }
+  .task .stamp { width: 64px; flex: none; }
+  .task.wait { color: var(--t1); }
+  .convo { display: flex; flex-direction: column; min-width: 0; }
+  .msgs { flex: 1; overflow: auto; padding: 32px max(40px, calc(50% - 400px)); display: flex; flex-direction: column; gap: 20px; }
+  .ask { align-self: flex-end; background: var(--raised); border-radius: 12px; padding: 8px 16px; max-width: 70%; }
+  .stage { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; }
+  .stage canvas { width: 480px; height: 300px; }
+  .shapes { display: flex; padding: 2px; background: var(--deep); border-radius: 8px; }
+  .shapes button { height: 28px; padding: 0 12px; border: 0; background: none; border-radius: 6px; color: var(--t3); font-size: 13px; transition: background-color 150ms var(--ease), color 150ms var(--ease); }
+  .shapes button.on { background: var(--raised); color: var(--t1); }
+  .msgs.hide, .stage.hide { display: none; }
+  .answer { max-width: 620px; }
+  .answer > p { color: var(--t2); margin: 0 0 12px; }
+  .pipe { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; background: var(--deep); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+  .pipe div { display: flex; flex-direction: column; gap: 4px; }
+  .pipe .figure { font-size: 24px; }
+  .pipe .s { color: var(--t2); font-size: 13px; }
+  .pipe .hot .figure { color: var(--accent); }
+  .answer .src { margin-top: 8px; }
+  .composer { padding: 16px max(40px, calc(50% - 400px)) 24px; }
+  .chips { display: flex; gap: 8px; margin-bottom: 12px; justify-content: center; }
+  .chips button { height: 28px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line); background: none; color: var(--t2); font-size: 13px; transition: background-color 150ms var(--ease), color 150ms var(--ease); }
+  .chips button:hover { background: var(--raised); color: var(--t1); }
+  .input { height: 44px; display: flex; align-items: center; gap: 8px; padding: 0 6px 0 16px; background: var(--deep); border: 1px solid var(--line2); border-radius: 12px; color: var(--t3); }
+  .input span { flex: 1; }
+  .send { width: 32px; height: 32px; display: grid; place-items: center; border: 0; border-radius: 8px; background: var(--t1); color: #141415; }
+
+  .filters { display: flex; gap: 4px; margin-bottom: 16px; }
+  .filters button { height: 32px; padding: 0 12px; border-radius: 8px; border: 0; background: none; color: var(--t2); }
+  .filters button .count { color: var(--t3); margin-left: 6px; font-size: 12px; }
+  .filters button.on { background: var(--raised); color: var(--t1); }
+  table { width: 100%; border-collapse: separate; border-spacing: 0; background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  th, td { text-align: left; height: 44px; padding: 0 16px; border-bottom: 1px solid var(--line); }
+  tr:last-child td { border-bottom: 0; }
+  th { font-weight: 400; font-size: 13px; color: var(--t3); height: 36px; }
+  td.sub { color: var(--t2); }
+  tbody tr { transition: background-color 150ms var(--ease); }
+  tbody tr:hover { background: #1c1c1f; }
+  .tag { font: 12px/16px var(--mono); color: var(--t2); }
+  .tag.key { color: var(--accent); }
+  .tag.good { color: var(--good); }
+  .tag.bad { color: var(--bad); }
+  .mock { position: fixed; right: 16px; bottom: 12px; font: 12px var(--mono); color: #5f5f64; }
+
+  @media (max-width: 900px) {
+    .app { grid-template-columns: 1fr; } nav { display: none; }
+    main { padding: 20px; } .home, .areas, .plan { grid-template-columns: 1fr; }
+    .chat { grid-template-columns: 1fr; } .tasks { display: none; } .search { width: 100%; }
+  }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="home" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V21a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/></symbol>
+  <symbol id="cards" viewBox="0 0 24 24"><rect x="3" y="7" width="14" height="14" rx="2"/><path d="M7 3h12a2 2 0 0 1 2 2v12"/></symbol>
+  <symbol id="chat" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.7 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></symbol>
+  <symbol id="mail" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></symbol>
+  <symbol id="brief" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2M3 13h18"/></symbol>
+  <symbol id="wallet" viewBox="0 0 24 24"><path d="M19 7V5a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3v2a1 1 0 0 1-1 1H5a2 2 0 0 1-2-2V6"/></symbol>
+  <symbol id="car" viewBox="0 0 24 24"><path d="M5 17h14M3 13l2-6h14l2 6v4H3z"/><circle cx="7.5" cy="17" r="1.5"/><circle cx="16.5" cy="17" r="1.5"/></symbol>
+  <symbol id="house" viewBox="0 0 24 24"><path d="M4 11 12 4l8 7M6 9.5V20h12V9.5"/></symbol>
+  <symbol id="pulse" viewBox="0 0 24 24"><path d="M3 12h4l2-5 4 10 2-5h6"/></symbol>
+  <symbol id="search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+  <symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+  <symbol id="left" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
+  <symbol id="right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
+  <symbol id="up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+</svg>
+
+<div class="app">
+  <nav>
+    <div class="word"><b></b>The Hub</div>
+    <div class="nav">
+      <button class="on" data-v="home"><svg class="i"><use href="#home"/></svg>Home</button>
+      <button data-v="decide"><svg class="i"><use href="#cards"/></svg>Decisions<span class="count hot">3</span></button>
+      <button data-v="chat"><svg class="i"><use href="#chat"/></svg>Ask Hugo</button>
+    </div>
+    <div class="group">Areas</div>
+    <div class="nav">
+      <button data-v="email"><svg class="i"><use href="#mail"/></svg>Email<span class="count">2</span></button>
+      <button data-v="jobs"><svg class="i"><use href="#brief"/></svg>Jobs<span class="count">1</span></button>
+      <button disabled><svg class="i"><use href="#wallet"/></svg>Money<span class="later">Later</span></button>
+      <button disabled><svg class="i"><use href="#car"/></svg>Car<span class="later">Later</span></button>
+      <button disabled><svg class="i"><use href="#house"/></svg>House<span class="later">Later</span></button>
+      <button disabled><svg class="i"><use href="#pulse"/></svg>Health<span class="later">Later</span></button>
+    </div>
+    <div class="nav" style="margin-top:auto"><button data-v="settings"><svg class="i"><use href="#gear"/></svg>Settings</button></div>
+    <div class="foot" style="margin-top:12px"><svg class="i"><use href="#lock"/></svg>Runs on this PC only</div>
+  </nav>
+
+  <main>
+    <div class="top">
+      <div class="search"><svg class="i"><use href="#search"/></svg>Search</div>
+      <div class="local" style="margin-left:0"><span class="dot"></span><span class="mono">dry run · next 02:30</span></div>
+    </div>
+
+    <section class="view on" id="home">
+      <h1>Wednesday, December 16</h1>
+      <p class="lead">3 decisions waiting, 1 interview this week</p>
+      <div class="home">
+        <div class="panel">
+          <div class="run-head"><h2>Last night</h2><span class="stamp">02:30 · dry run · 4 min 12 s</span></div>
+          <div class="figure">70<small>emails sorted, none moved</small></div>
+          <div class="bar" aria-label="70 emails by label">
+            <span style="flex:6;background:var(--accent)"></span>
+            <span style="flex:3;background:var(--s1)"></span>
+            <span style="flex:8;background:var(--s2)"></span>
+            <span style="flex:9;background:var(--s3)"></span>
+            <span style="flex:4;background:var(--s4)"></span>
+            <span style="flex:21;background:var(--s5)"></span>
+            <span style="flex:19;background:var(--s6)"></span>
+          </div>
+          <div class="legend">
+            <div class="key"><i style="background:var(--accent)"></i>Important<span class="n">6</span></div>
+            <div><i style="background:var(--s1)"></i>Receipts and bills<span class="n">3</span></div>
+            <div><i style="background:var(--s2)"></i>Newsletters<span class="n">8</span></div>
+            <div><i style="background:var(--s3)"></i>Notifications<span class="n">9</span></div>
+            <div><i style="background:var(--s4)"></i>Social<span class="n">4</span></div>
+            <div><i style="background:var(--s5)"></i>Promo<span class="n">21</span></div>
+            <div><i style="background:var(--s6);outline:1px solid var(--line2)"></i>Spam<span class="n">19</span></div>
+            <div>Unsure, sent to you<span class="n">2</span></div>
+          </div>
+        </div>
+        <div class="panel waiting">
+          <h2>Waiting on you<span class="stamp">3</span></h2>
+          <div class="row"><span class="stamp">02:31 · email</span><span>Rescue Trailhead Running Club from spam</span><span class="s">Saturday group run moves to 8 AM</span></div>
+          <div class="row"><span class="stamp">02:33 · email</span><span>Alex Moreno, lease renewal paperwork</span><span class="s">Hugo couldn't decide after its checks</span></div>
+          <div class="row"><span class="stamp">09:00 · jobs</span><span>Contoso has been quiet for 18 days</span><span class="s">Business Analyst, applied Nov 27</span></div>
+          <button class="btn primary" data-v="decide">Open decisions</button>
+        </div>
+      </div>
+      <div class="areas">
+        <button class="area" data-v="email"><span class="name"><svg class="i"><use href="#mail"/></svg>Email</span><span class="figure">2</span><span class="s">need you, 68 sorted</span></button>
+        <button class="area" data-v="jobs"><span class="name"><svg class="i"><use href="#brief"/></svg>Jobs</span><span class="figure">4</span><span class="s">open, interview Thu 10:00</span></button>
+        <div class="area off"><span class="name"><svg class="i"><use href="#wallet"/></svg>Money</span><span class="figure later-fig">Later</span><span class="s">Bank imports</span></div>
+        <div class="area off"><span class="name"><svg class="i"><use href="#car"/></svg>Car</span><span class="figure later-fig">Later</span><span class="s">Service and insurance</span></div>
+      </div>
+    </section>
+
+    <section class="view" id="decide">
+      <div class="deck">
+        <div class="meta"><span class="stamp">02:31 · email · decision 1 of 3</span><span class="stamp">decided by gemma4:12b on this PC</span></div>
+        <h1>Rescue this email from spam?</h1>
+        <p class="lead">Yahoo put it in Bulk. You rescued this sender once before, so a second rescue makes Hugo propose a rule</p>
+        <div class="mail">
+          <span class="where">Bulk</span>
+          <div class="hdr"><span>From</span><b>Trailhead Running Club</b><span>Subject</span><b>Saturday group run moves to 8 AM</b></div>
+          <p>Heads up for this weekend: we're starting an hour earlier to beat the heat. Same meeting spot by the boathouse, coffee after.</p>
+        </div>
+        <div class="plan">
+          <div><span class="stamp">step 1</span>Move to Hugo/Rescued<small>Only this email</small></div>
+          <div><span class="stamp">step 2</span>Label it social<small>Hugo's answer</small></div>
+          <div><span class="stamp">step 3</span>Count it as a rescue<small>Your second for this sender</small></div>
+        </div>
+        <div class="choices">
+          <label class="choice pick"><input type="radio" name="d" checked>Rescue it<span class="why">Hugo's pick</span></label>
+          <label class="choice"><input type="radio" name="d">Leave it in spam</label>
+          <label class="choice"><input type="radio" name="d">Rescue it as important</label>
+        </div>
+        <div class="note">Anything to add</div>
+        <div class="actions"><span class="stamp">nothing moves until you approve</span><button class="btn quiet">Reject</button><button class="btn">Later</button><button class="btn primary">Approve</button></div>
+        <div class="pager"><button aria-label="Previous"><svg class="i"><use href="#left"/></svg></button><span class="mono">1 of 3</span><button aria-label="Next"><svg class="i"><use href="#right"/></svg></button><span class="stamp">2 new since 02:30</span></div>
+      </div>
+    </section>
+
+    <section class="view" id="chat">
+      <div class="chat">
+        <div class="convo">
+          <div class="stage" id="stage">
+            <canvas id="hugo" width="960" height="600" aria-label="Hugo"></canvas>
+            <span class="stamp" id="hugo-state">working · 2 running · 3 waiting on you</span>
+            
+          </div>
+          <div class="msgs hide" id="msgs">
+            <div class="ask">How's my job search going?</div>
+            <div class="answer">
+              <p>Four applications are open. Northwind is furthest along, with an interview on Thursday at 10:00</p>
+              <div class="pipe">
+                <div><span class="stamp">Applied</span><span class="figure">1</span><span class="s">Contoso</span></div>
+                <div><span class="stamp">Screening</span><span class="figure">1</span><span class="s">Fabrikam</span></div>
+                <div class="hot"><span class="stamp">Interviewing</span><span class="figure">1</span><span class="s">Northwind Traders</span></div>
+                <div><span class="stamp">Offer</span><span class="figure">1</span><span class="s">Woodgrove Bank</span></div>
+              </div>
+              <div class="stamp src">from the jobs table · updated 14:05</div>
+            </div>
+          </div>
+          <div class="composer">
+            <div class="chips"><button data-ask>What needs me today</button><button data-ask>Show last night's sort</button><button data-ask>Anything overdue</button></div>
+            <div class="input"><span>Ask Hugo</span><button class="send" aria-label="Send"><svg class="i"><use href="#up"/></svg></button></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="view" id="email">
+      <h1>Email</h1>
+      <p class="lead">Last night's dry run, nothing was moved</p>
+      <div class="filters"><button class="on">All<span class="count">70</span></button><button>Need you<span class="count">2</span></button><button>Important<span class="count">6</span></button><button>Promo<span class="count">21</span></button><button>Spam<span class="count">19</span></button></div>
+      <table>
+        <thead><tr><th>From</th><th>Subject</th><th>Hugo said</th><th>Would go to</th><th>Time</th></tr></thead>
+        <tbody>
+          <tr><td>Alex Moreno</td><td class="sub">Re: the lease renewal paperwork</td><td><span class="tag key">needs you</span></td><td class="sub">Stays</td><td class="stamp">02:33</td></tr>
+          <tr><td>Riverside Dental</td><td class="sub">Your cleaning is booked for Thursday at 3:40 PM</td><td><span class="tag">important</span></td><td class="sub">Stays</td><td class="stamp">02:31</td></tr>
+          <tr><td>Parcel Desk</td><td class="sub">Your package is out for delivery</td><td><span class="tag">important</span></td><td class="sub">Stays</td><td class="stamp">02:31</td></tr>
+          <tr><td>The Weekly Fold</td><td class="sub">Issue 112: small kitchens, big ideas</td><td><span class="tag">newsletter</span></td><td class="sub">Hugo/Newsletters</td><td class="stamp">02:32</td></tr>
+          <tr><td>Maple Street Books</td><td class="sub">20% off every paperback this weekend</td><td><span class="tag">promo</span></td><td class="sub">Hugo/Promo</td><td class="stamp">02:32</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="view" id="jobs">
+      <h1>Jobs</h1>
+      <p class="lead">4 open applications, 2 ended</p>
+      <table>
+        <thead><tr><th>Company</th><th>Role</th><th>Stage</th><th>Next</th><th>Last news</th></tr></thead>
+        <tbody>
+          <tr><td>Northwind Traders</td><td class="sub">Data Analyst</td><td><span class="tag key">interviewing</span></td><td class="sub">Interview Thu 10:00</td><td class="stamp">Dec 14</td></tr>
+          <tr><td>Woodgrove Bank</td><td class="sub">Financial Analyst</td><td><span class="tag good">offer</span></td><td class="sub">Reply by Dec 21</td><td class="stamp">Dec 15</td></tr>
+          <tr><td>Fabrikam</td><td class="sub">Junior Accountant</td><td><span class="tag">screening</span></td><td><span class="tag bad">1 day overdue</span></td><td class="stamp">Dec 11</td></tr>
+          <tr><td>Contoso</td><td class="sub">Business Analyst</td><td><span class="tag">applied</span></td><td class="sub">Quiet for 18 days</td><td class="stamp">Nov 27</td></tr>
+        </tbody>
+      </table>
+    </section>
+    <section class="view" id="settings">
+      <h1>Settings</h1>
+      <p class="lead">Stored on this PC</p>
+      <div class="set">
+        <div class="panel">
+          <h2>Profile</h2>
+          <div class="field">Name<b>Owner</b></div>
+          <div class="field">Mailbox<b>Yahoo, read-only</b></div>
+          <div class="field">Time zone<b>America/Chicago</b></div>
+        </div>
+        <div class="panel">
+          <h2>Appearance</h2>
+          <p class="s">How The Hub looks on this PC</p>
+          <div class="opts">
+            <button class="opt on" data-theme="dark"><span class="pv" style="background:#141415"><i style="background:#0f0f10"></i><b style="background:#2b2b2e"></b><b style="background:#2b2b2e;width:40%"></b><em style="background:#7cc4ef"></em></span>Dark</button>
+            <button class="opt" data-theme="light"><span class="pv" style="background:#fafafa"><i style="background:#f4f4f5"></i><b style="background:#e2e2e4"></b><b style="background:#e2e2e4;width:40%"></b><em style="background:#2f7fb5"></em></span>Light</button>
+            <button class="opt" data-theme="system"><span class="pv split"><span class="half" style="background:#141415"><b style="background:#2b2b2e"></b></span><span class="half" style="background:#fafafa"><b style="background:#e2e2e4"></b></span></span>Match system</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+<div class="mock">mock-up · made-up data</div>
+<script>
+  const go = v => {
+    document.querySelectorAll('.view').forEach(s => s.classList.toggle('on', s.id === v));
+    document.querySelectorAll('.nav button[data-v]').forEach(b => b.classList.toggle('on', b.dataset.v === v));
+  };
+  document.querySelectorAll('[data-v]').forEach(b => b.addEventListener('click', () => go(b.dataset.v)));
+  const fromHash = () => location.hash && go(location.hash.slice(1));
+  addEventListener('hashchange', fromHash); fromHash();
+  // Hugo: a wireframe that turns while Hugo works; orbit marks are real items
+  const cv = document.getElementById('hugo'), cx = cv.getContext('2d');
+  const W = cv.width, H = cv.height, S = 150;
+  const shapes = {
+    cube() { const v = [], e = [];
+      for (const x of [-1,1]) for (const y of [-1,1]) for (const z of [-1,1]) v.push([x*.8,y*.8,z*.8]);
+      for (let i = 0; i < 8; i++) for (let j = i+1; j < 8; j++) { const d = v[i].reduce((a,c,k)=>a+(c!==v[j][k]),0); if (d===1) e.push([i,j]); }
+      return {v,e}; },
+    sphere() { const v = [], e = [], R = 1, la = 6, lo = 12;
+      for (let i = 1; i < la; i++) { const t = Math.PI*i/la; for (let j = 0; j < lo; j++) { const p = 2*Math.PI*j/lo; v.push([R*Math.sin(t)*Math.cos(p), R*Math.cos(t), R*Math.sin(t)*Math.sin(p)]); } }
+      for (let i = 0; i < la-1; i++) for (let j = 0; j < lo; j++) { const a = i*lo+j; e.push([a, i*lo+(j+1)%lo]); if (i < la-2) e.push([a, a+lo]); }
+      return {v,e}; },
+    lantern() { // a ship's lantern: two rings, a cage of ribs, a cap and a handle
+      const v = [], e = [], n = 8, ring = (y,r) => { const s0 = v.length; for (let j = 0; j < n; j++) { const p = 2*Math.PI*j/n; v.push([r*Math.cos(p), y, r*Math.sin(p)]); } for (let j = 0; j < n; j++) e.push([s0+j, s0+(j+1)%n]); return s0; };
+      const top = ring(-.7,.55), mid = ring(0,.75), bot = ring(.7,.55);
+      for (let j = 0; j < n; j++) { e.push([top+j, mid+j]); e.push([mid+j, bot+j]); }
+      const cap = v.length; v.push([0,-1.05,0]); for (let j = 0; j < n; j += 2) e.push([cap, top+j]);
+      const h = v.length; v.push([-.3,-1.25,0],[0,-1.4,0],[.3,-1.25,0]); e.push([cap,h],[h,h+1],[h+1,h+2],[h+2,cap]);
+      return {v,e}; }
+  };
+  let shape = shapes.sphere(), ang = 0.6;
+  const working = 2, waiting = 3;
+  const proj = ([x,y,z], a) => { const c = Math.cos(a), s = Math.sin(a), t = .35;
+    let X = x*c + z*s, Z = -x*s + z*c; let Y = y*Math.cos(t) - Z*Math.sin(t); Z = y*Math.sin(t) + Z*Math.cos(t);
+    const k = 3.2/(3.2+Z); return [W/2 + X*S*k, H/2 + Y*S*k, Z]; };
+  const css = n => getComputedStyle(document.body).getPropertyValue(n).trim();
+  const rgb = h => [1,3,5].map(i => parseInt(h.slice(i,i+2),16)).join(',');
+  function draw() {
+    const ac = css('--accent'), ey = css('--eyes'), mk = css('--mark');
+    cx.clearRect(0,0,W,H);
+    const n = working + waiting, marks = [];
+    for (let i = 0; i < n; i++) { const a = ang*.6 + i*2*Math.PI/n; marks.push({ x: W/2 + Math.cos(a)*400, y: H/2 + 40 + Math.sin(a)*110, front: Math.sin(a) > 0, run: i < working }); }
+    const mark = m => { cx.beginPath(); cx.arc(m.x, m.y, 7, 0, 7); cx.lineWidth = 2;
+      if (m.run) { cx.fillStyle = ac; cx.fill(); } else { cx.strokeStyle = mk; cx.stroke(); } };
+    marks.filter(m => !m.front).forEach(mark);
+    const P = shape.v.map(p => proj(p, ang));
+    for (const [i,j] of shape.e) { const z = (P[i][2]+P[j][2])/2; cx.strokeStyle = `rgba(${rgb(ac)},${(0.55 - z*0.3).toFixed(2)})`; cx.lineWidth = 2;
+      cx.beginPath(); cx.moveTo(P[i][0],P[i][1]); cx.lineTo(P[j][0],P[j][1]); cx.stroke(); }
+    cx.fillStyle = ac; for (const p of P) { cx.beginPath(); cx.arc(p[0],p[1],2.5,0,7); cx.fill(); }
+    cx.fillStyle = ey; for (const dx of [-22,22]) { cx.beginPath(); cx.roundRect(W/2+dx-6, H/2-14, 12, 28, 6); cx.fill(); }
+    marks.filter(m => m.front).forEach(mark);
+  }
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  (function tick() { if (!still && working) ang += 0.004; draw(); requestAnimationFrame(tick); })();
+  document.querySelectorAll('[data-shape]').forEach(b => b.addEventListener('click', () => {
+    shape = shapes[b.dataset.shape](); document.querySelectorAll('[data-shape]').forEach(x => x.classList.toggle('on', x === b)); }));
+  const setTheme = t => {
+    const light = t === 'light' || (t === 'system' && matchMedia('(prefers-color-scheme: light)').matches);
+    document.body.classList.toggle('light', light);
+    document.querySelectorAll('[data-theme]').forEach(o => o.classList.toggle('on', o.dataset.theme === t)); };
+  document.querySelectorAll('[data-theme]').forEach(o => o.addEventListener('click', () => setTheme(o.dataset.theme)));
+  setTheme(new URLSearchParams(location.search).get('theme') || 'dark');
+  const pick = new URLSearchParams(location.search).get('shape'); if (pick) document.querySelector(`[data-shape="${pick}"]`).click();
+  document.querySelectorAll('[data-ask]').forEach(b => b.addEventListener('click', () => {
+    document.getElementById('stage').classList.add('hide'); document.getElementById('msgs').classList.remove('hide'); }));
+
+</script>
+</body>
+</html>
