@@ -135,12 +135,42 @@ The owner approved the new wording, now in `AGENTS.md`: every model call returns
 ## Voice
 
 The owner talks to Hugo, fully on this machine and free.
-It comes after screen plans, because voice is most useful once Ask Hugo takes free questions.
-- Push-to-talk first: a mic button in Ask Hugo on The Hub.
-- Then a local wake word ("Hugo"), switched on or off in Settings, with the microphone shown as listening only while it is on.
-- Speech to text with faster-whisper on the GPU, and spoken replies with a local voice such as Piper; never a cloud speech service.
-- What the owner says is untrusted input like email text: it becomes an Ask Hugo question or a PC action choice, checked as the model-call rule requires.
-- Audio is not stored; only the transcribed question goes into the run's raw_log entry, as typed questions do.
+The owner chose a hands-free call on The Hub (2026-12-16), not a Discord voice call: a Discord call would carry spoken details through Discord's servers, its bots cannot officially listen, and it would widen the network allow-list.
+
+### How a call works
+- A call button in Ask Hugo starts the call, and hanging up ends it; push-to-talk on the same button is the fallback.
+- The phone or desktop browser records one utterance at a time, cut by a simple silence detector in `board.js`, and sends it to the board.
+- Speech to text runs locally (faster-whisper on the CPU, or whisper.cpp on the GPU through Vulkan or ROCm, whichever measures better on this machine); never a cloud speech service.
+- The text becomes an Ask Hugo question, planned by the worker's `AskJob` exactly like a typed one.
+- The spoken reply is only text that code wrote or that already passed its checks (the checked summary, or a sentence built by code from the figures), read aloud by Piper; the cards appear on screen at the same time.
+- The call is half-duplex: Hugo does not listen while it speaks, and interrupting Hugo comes later.
+
+### Rules
+- Audio is never stored: it is held in memory, or in a temporary file deleted right after transcription, and never logged.
+- The transcribed question is stored like a typed one (`questions`), and raw_log carries only its id.
+- What the owner says is untrusted input like email text, checked as the model-call rule requires.
+- Voice only asks; it cannot approve a decision, move mail, or take any action, which stay one tap on The Hub.
+- No model call from the board: transcription, planning and speech run in the worker or a local voice service on 127.0.0.1.
+
+### Reaching it from the phone
+- Phones allow the microphone only on HTTPS pages, so the phone reaches The Hub through `tailscale serve`, which gives this PC a free HTTPS certificate and forwards to the board on 127.0.0.1.
+- Tailscale connects the phone and the PC directly with encryption, so the voice never passes through anyone else's server.
+- On the PC itself, the board on 127.0.0.1 already counts as secure, so no setup is needed there.
+
+### Owner decisions before building
+- The board's CSP gains `connect-src 'self'` (to send recorded audio) and `media-src 'self'` (to play the reply), and nothing else.
+- Installing the speech tools and downloading their model files once (a Whisper model and one Piper voice), with their sources and licences noted.
+- Setting up Tailscale and `tailscale serve` on the PC and phone.
+
+### Measuring it
+- Each turn's time is measured end to end: speech to text, planning, and speech out, with gemma4 sharing the GPU.
+- A spoken test set comes free: Piper reads the existing screen-plan questions aloud, Whisper transcribes them, and the planner is scored on the transcripts against the same 80% first-try gate.
+- Then the owner tries real calls and says what felt slow or wrong.
+
+### Later
+- Follow-up questions that rely on the previous turn ("and the Roth?"), which needs the planner to see the call's recent questions.
+- Interrupting Hugo while it speaks.
+- A local wake word ("Hugo"), switched on or off in Settings.
 
 ## PC actions
 
