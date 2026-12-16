@@ -407,17 +407,30 @@ uv run hugo actions reject 4        # or --all
 
 To run both as services, and keep WSL awake for them, follow `deploy/README.md`.
 
-### The private board (Stage 6d)
+### The private board: The Hub
 
-`uv run hugo board serve` serves a small web page on `http://127.0.0.1:8765/` with three sections:
-- **Needs you:** emails Hugo could not decide, with sender and subject, and jobs that kept failing.
-- **Waiting for approval:** the moves from Stage 6c, each saying exactly what it does, with Approve and Reject.
-  Both go through the same code and checks as `hugo actions`, so Approve is refused while `allow_moves = false`.
-- **Recent:** what Hugo did today (emails sorted by label, moves made, nudges sent, runs), and the emails it was unsure about.
+`uv run hugo board serve` serves The Hub on `http://127.0.0.1:8765/`, drawn by code from `state.db` on every request (design: [`docs/design/hub-mockup.html`](docs/design/hub-mockup.html)).
+- **Home:** today's date, a one-line summary, the last triage run (time, dry run or live, duration, emails by label as a bar, and how many were sent to you), "Waiting on you" with logbook stamps, and the area cards.
+  Money, Car, House, and Health say "Later" until their stage, never a made-up number.
+- **Decisions:** one card at a time, from pending moves, emails Hugo could not decide, and jobs that kept failing.
+  A move shows the sender, subject, and folder, the steps it would take, and choices with Hugo's pick marked.
+  Approve goes through the same code and checks as `hugo actions`, so it is refused while `allow_moves = false`; Reject and Leave turn the move down.
+  Choosing another label records a correction, as `hugo correct` does, and moves nothing.
+  Later puts the card at the back of the deck for this session and writes nothing.
+- **Ask Hugo:** the sphere, with one filled mark per job the worker is running and one ring per thing waiting on you; it turns only while something runs, and never when the browser asks for reduced motion.
+  It answers three fixed questions (What needs me today, Show last night's sort, Anything overdue) from the database, with no model call; free questions come later.
+- **Email** and **Jobs:** the last triage run as a table with label filters, and open applications with stage, next step, overdue and quiet ones.
+- **Settings:** your name, the mailbox, the time zone, and the appearance (Dark, Light, or Match system), which this browser keeps; nothing new goes in `state.db`.
+
+![The Hub's home page with made-up data](docs/hub-home-dark.png)
 
 Sign in with `HUGO_BOARD_TOKEN` from `.env`; `uv run hugo board token --new` writes a random one (add `--show` to print it once).
-Every form carries a per-session CSRF token, the server refuses another site's requests and any unknown `Host` name, and the page loads no script and nothing from outside this PC.
-Senders and subjects come from emails, so the page escapes every one of them.
+Every form carries a per-session CSRF token, and the server refuses another site's requests and any unknown `Host` name.
+The page loads only its own stylesheet and one script from this PC (`script-src 'self'`, no inline script or style), with no web font, CDN, or telemetry; icons are inline SVG.
+Senders, subjects, and company names come from emails, so the page escapes every one of them, and it never shows an email body.
+
+To look at it with made-up data, run `uv run python -m tests.board_demo` and sign in with the token in `tests/board_demo.py`.
+`uv run --with playwright pytest tests/integration/test_board_browser.py` checks the appearance switch in a real Chrome.
 
 It listens only on 127.0.0.1.
 For your phone, [`deploy/README.md`](deploy/README.md) explains Tailscale: the board can listen on this PC's Tailscale address only when `[board] tailscale = true`, and never on a LAN or wildcard address.
@@ -443,7 +456,7 @@ hugo jobs eval                  # score it, in a throwaway brain
 
 Your edits win: a field you set is never changed by Hugo, except the stage, which only an email newer than your edit may move; an email you unlink is never linked again.
 The runtime tracks new mail after each triage, and an open application with no news for `[jobs] quiet_days` (14) gets one follow-up nudge: "1 application needs a follow-up, check Hugo."
-The board's Jobs section shows the pipeline by stage, next steps, and quiet applications.
+The Hub's Jobs page shows open applications by stage, with next steps, overdue ones, and quiet ones.
 
 ## Skills
 
@@ -504,7 +517,7 @@ src/hugo/
   learn/                    corrections, detected moves, candidate lessons, replay, and their commands
   runtime/                  the always-on runtime: clock, events and timers, scheduler, worker, jobs, approvals, reactions
   notify/                   Stages 6b and 6d: the notify policy, the Discord bot, the dispatcher, reaction polling
-  board/                    Stage 6d: the private board, a local web page (server, views, page, static/)
+  board/                    Stage 6d: The Hub, the private board (server, views, page, static/)
   wiring.py                 build the model, mail, and Discord clients from the config
   triage/export.py          hugo mail export
   triage/export_add.py      hugo mail export --add

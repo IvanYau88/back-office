@@ -1,7 +1,7 @@
 """A made-up mailbox state for the board: tests use it, and so do the screenshots in `docs/`,
 so no real email ever appears in either. Every sender and subject here is invented."""
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from hugo.brain.store import Actor, Brain, LogKind, RunStatus
@@ -12,12 +12,13 @@ from hugo.runtime.store import add_outbox
 UIDVALIDITY = 1700000000
 ZONE = ZoneInfo("America/Chicago")  # the board tests' and screenshots' time zone
 
-# (folder, uid, sender, subject, label, status, decided_by, planned folder)
+# (folder, uid, sender address as triage stores it, subject, label, status, decided_by,
+#  planned folder)
 EMAILS = [
     (
         "Inbox",
         101,
-        "Riverside Dental <office@riverside-dental.example>",
+        "office@riverside-dental.example",
         "Your cleaning is booked for Thursday at 3:40 PM",
         "important",
         "labelled",
@@ -27,7 +28,7 @@ EMAILS = [
     (
         "Inbox",
         102,
-        "Maple Street Books <hello@maplestreet.example>",
+        "hello@maplestreet.example",
         "20% off every paperback this weekend",
         "promo",
         "labelled",
@@ -37,7 +38,7 @@ EMAILS = [
     (
         "Inbox",
         103,
-        "The Weekly Fold <letters@weeklyfold.example>",
+        "letters@weeklyfold.example",
         "Issue 112: small kitchens, big ideas",
         "newsletter",
         "labelled",
@@ -47,7 +48,7 @@ EMAILS = [
     (
         "Inbox",
         104,
-        "Parcel Desk <updates@parceldesk.example>",
+        "updates@parceldesk.example",
         "Your package is out for delivery",
         "notification",
         "labelled",
@@ -57,7 +58,7 @@ EMAILS = [
     (
         "Inbox",
         105,
-        "Alex Moreno <alex.moreno@mailbox.example>",
+        "alex.moreno@mailbox.example",
         "Re: the lease renewal paperwork",
         None,
         "needs_owner",
@@ -67,7 +68,7 @@ EMAILS = [
     (
         "Inbox",
         106,
-        "Cityline Power <billing@cityline.example>",
+        "billing@cityline.example",
         "Your December statement is ready",
         "receipts_bills",
         "labelled",
@@ -77,7 +78,7 @@ EMAILS = [
     (
         "Bulk",
         201,
-        "Trailhead Running Club <club@trailhead.example>",
+        "club@trailhead.example",
         "Saturday group run moves to 8 AM",
         "social",
         "labelled",
@@ -87,7 +88,7 @@ EMAILS = [
     (
         "Inbox",
         107,
-        "Sunny Prize Center <winner@sunny-prize.example>",
+        "winner@sunny-prize.example",
         "<script>alert('you won')</script> Claim your reward",
         "promo",
         "labelled",
@@ -142,14 +143,25 @@ def seed_jobs(brain: Brain, *, now: datetime) -> dict[str, int]:
     return ids
 
 
+def last_triage_start(now: datetime) -> datetime:
+    """The nightly run's start: 02:30 in the owner's time zone, on or before `now`."""
+    local = now.astimezone(ZONE)
+    start = datetime.combine(local.date(), time(2, 30), tzinfo=ZONE)
+    if start > local:
+        start -= timedelta(days=1)
+    return start.astimezone(UTC)
+
+
 def seed(brain: Brain, *, now: datetime) -> dict[str, int]:
     """Fill a fresh brain with the made-up state. Returns ids the tests use."""
     ids: dict[str, int] = {}
     run = brain.start_run("yahoo-triage", dry_run=True)
+    started = last_triage_start(now)
     conn = brain.conn
     with brain.transaction():
         for index, (folder, uid, sender, subject, label, status, by, planned) in enumerate(EMAILS):
-            sent = now - timedelta(hours=3 + index)
+            sent = started - timedelta(hours=3 + index)
+            decided = started + timedelta(minutes=1, seconds=20 * index)
             conn.execute(
                 "INSERT INTO messages (account, folder, uidvalidity, uid, message_id, sender, "
                 "sent_at, label, status, decided_by, planned_folder, run_id, updated_at, subject) "
@@ -166,9 +178,22 @@ def seed(brain: Brain, *, now: datetime) -> dict[str, int]:
                     by,
                     planned,
                     run.id,
-                    iso(now - timedelta(minutes=30)),
+                    iso(decided),
                     subject,
                 ),
+            )
+            # The log entries triage writes, so `hugo review` and corrections find the email.
+            ref = f"yahoo:{folder}:{UIDVALIDITY}:{uid}"
+            if label is None:
+                brain.log(run, LogKind.NEEDS_OWNER, Actor.CODE, item_ref=ref, data={})
+            else:
+                brain.log(run, LogKind.DECISION, Actor.HUGO, item_ref=ref, data={"label": label})
+            brain.log(
+                run,
+                LogKind.ACTION,
+                Actor.CODE,
+                item_ref=ref,
+                data={"planned_folder": planned, "moved": False, "dry_run": True},
             )
         brain.log(
             run,
@@ -188,7 +213,7 @@ def seed(brain: Brain, *, now: datetime) -> dict[str, int]:
                 (
                     planned,
                     run.id,
-                    iso(now - timedelta(minutes=30)),
+                    iso(started + timedelta(minutes=4)),
                     iso(now + timedelta(days=7)),
                     folder,
                     uid,
@@ -199,12 +224,18 @@ def seed(brain: Brain, *, now: datetime) -> dict[str, int]:
             "INSERT INTO events (source, source_id, kind, status, attempts, last_error, run_id, "
             "created_at, not_before, updated_at, done_at) VALUES ('timer', 'drill', "
             "'new_mail', 'needs_owner', 3, 'ModelError', ?, ?, ?, ?, ?)",
-            (run.id, iso(now - timedelta(hours=2)), iso(now), iso(now), iso(now)),
+            (run.id, iso(started), iso(started), iso(started), iso(started)),
         )
         ids["event"] = int(cursor.lastrowid or 0)
     brain.finish_run(
         run, RunStatus.DONE, {"emails": len(EMAILS), "skipped": 0, "actions_proposed": 6}
     )
+    conn.execute(
+        "UPDATE runs SET started_at = ?, finished_at = ? WHERE id = ?",
+        (iso(started), iso(started + timedelta(minutes=4, seconds=12)), run.id),
+    )
+    with brain.run("setup", dry_run=False) as setup:
+        brain.set_owner(setup, display_name="Owner", mail_address=None)
     with brain.run("runtime", dry_run=True) as other:
         ids["outbox"] = add_outbox(
             brain,

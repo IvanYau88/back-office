@@ -1,435 +1,904 @@
-"""The board's HTML, built by code from `views.Board`. Every stored value is escaped here, in
-`_e`, because senders and subjects come from email headers and are untrusted. The page uses
-no script, no external asset, and no font or image from anywhere but this server."""
+"""The Hub's HTML, built by code from `views.Hub`. Every stored value is escaped here, in `_e`,
+because senders, subjects, and company names come from email and are untrusted.
 
+The page loads only `/board.css` and `/board.js` from this server: no inline script or style,
+no font, image, or anything else from another origin. Icons are inline SVG symbols.
+"""
+
+from dataclasses import dataclass
 from datetime import datetime
 from email.utils import parseaddr
 from html import escape
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
-from hugo.board.views import Board, Email, JobCard, JobSearch, RunLine, Waiting
+from hugo.board.views import (
+    JOB_NAMES,
+    RESCUED,
+    Decision,
+    Hub,
+    Job,
+    Jobs,
+    MailRow,
+    TriageRun,
+    Waiting,
+    name_of,
+)
+from hugo.runtime.clock import parse_iso
 
 LABEL_NAMES = {
     "important": "Important",
-    "promo": "Promo",
-    "newsletter": "Newsletters",
-    "social": "Social",
-    "notification": "Notifications",
+    "personal": "Personal",
     "receipts_bills": "Receipts and bills",
+    "newsletter": "Newsletters",
+    "notification": "Notifications",
+    "social": "Social",
+    "promo": "Promo",
+    "cold_outreach": "Cold outreach",
     "spam": "Spam",
 }
-JOB_NAMES = {
-    "triage_nightly": "Nightly triage",
-    "new_mail": "New-mail check",
-    "action_approved": "Approved move",
-    "discord_reaction": "Discord reaction",
-    "application_followup": "Application follow-up",
+LABEL_WORDS = {  # as a tag in a table, in Hugo's own lower-case words
+    "important": "important",
+    "personal": "personal",
+    "receipts_bills": "receipt or bill",
+    "newsletter": "newsletter",
+    "notification": "notification",
+    "social": "social",
+    "promo": "promo",
+    "cold_outreach": "cold outreach",
+    "spam": "spam",
 }
 STAGE_NAMES = {
-    "applied": "Applied",
-    "screening": "Screening",
-    "interviewing": "Interviewing",
-    "offer": "Offer",
-    "rejected": "Rejected",
-    "withdrawn": "Withdrawn",
-    "closed": "Closed",
+    "applied": "applied",
+    "screening": "screening",
+    "interviewing": "interviewing",
+    "offer": "offer",
 }
-MAX_PER_STAGE = 6
+FIXED_QUESTIONS = {
+    "today": "What needs me today",
+    "sort": "Show last night's sort",
+    "overdue": "Anything overdue",
+}
+LATER_AREAS = (
+    ("wallet", "Money", "Bank imports"),
+    ("car", "Car", "Service and insurance"),
+    ("house", "House", "Bills and repairs"),
+    ("pulse", "Health", "Appointments"),
+)
+WAITING_ON_HOME = 3
+
+ICONS = {
+    "home": '<path d="M3 10.5 12 3l9 7.5V21a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/>',
+    "cards": '<rect x="3" y="7" width="14" height="14" rx="2"/>'
+    '<path d="M7 3h12a2 2 0 0 1 2 2v12"/>',
+    "chat": '<path d="M21 12a8 8 0 0 1-11.7 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/>',
+    "mail": '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
+    "brief": '<rect x="3" y="7" width="18" height="13" rx="2"/>'
+    '<path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2M3 13h18"/>',
+    "wallet": '<path d="M19 7V5a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 '
+    '4h3v2a1 1 0 0 1-1 1H5a2 2 0 0 1-2-2V6"/>',
+    "car": '<path d="M5 17h14M3 13l2-6h14l2 6v4H3z"/><circle cx="7.5" cy="17" r="1.5"/>'
+    '<circle cx="16.5" cy="17" r="1.5"/>',
+    "house": '<path d="M4 11 12 4l8 7M6 9.5V20h12V9.5"/>',
+    "pulse": '<path d="M3 12h4l2-5 4 10 2-5h6"/>',
+    "lock": '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+    "left": '<path d="m15 6-6 6 6 6"/>',
+    "right": '<path d="m9 6 6 6-6 6"/>',
+    "gear": '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 '
+    "1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 "
+    "0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 "
+    "0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 "
+    "2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 "
+    "1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 "
+    '1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+    "up": '<path d="M12 19V5M6 11l6-6 6 6"/>',
+    "out": '<path d="M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M10 16l4-4-4-4M14 12H4"/>',
+}
 
 
-COUNT_NAMES = {
-    "emails": ("email", "emails"),
-    "actions_proposed": ("move proposed", "moves proposed"),
-    "skipped": ("skipped", "skipped"),
-    "moved": ("moved", "moved"),
-    "stale": ("stale", "stale"),
-    "acked": ("acknowledged", "acknowledged"),
-    "snoozed": ("snoozed", "snoozed"),
-    "job_emails": ("job email", "job emails"),
-    "followups": ("follow-up", "follow-ups"),
-}
+@dataclass(frozen=True)
+class Context:
+    """What every page needs besides the data: the owner's clock, the session's CSRF token,
+    and the settings the page reports."""
+
+    zone: ZoneInfo
+    now: datetime
+    csrf: str
+    allow_moves: bool
+    model: str
+    flash: tuple[str, str] | None = None
 
 
 def _e(value: object) -> str:
     return escape(str(value), quote=True)
 
 
-def _sender(text: str) -> str:
-    """The sender's name in bold and the address beside it, both escaped."""
-    name, address = parseaddr(text)
-    if name and address and name != address:
-        return (
-            f'<p class="from"><span class="who">{_e(name)}</span> '
-            f'<span class="addr">{_e(address)}</span></p>'
-        )
-    return f'<p class="from"><span class="who">{_e(text)}</span></p>'
+def _plural(n: int, one: str, many: str | None = None) -> str:
+    return f"{n} {one if n == 1 else (many or one + 's')}"
 
 
-def when(text: str, zone: ZoneInfo, *, now: datetime) -> str:
-    """A stored time as the owner reads it: "4:32 PM" today, else "Dec 14, 4:32 PM"."""
+def _icon(name: str) -> str:
+    return f'<svg class="i" aria-hidden="true"><use href="#{name}"/></svg>'
+
+
+def _local(text: str, zone: ZoneInfo) -> datetime | None:
     try:
-        moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        return parse_iso(text).astimezone(zone)
     except ValueError:
-        return text
-    if moment.tzinfo is None:
-        return text
-    local = moment.astimezone(zone)
-    clock = local.strftime("%I:%M %p").lstrip("0")
-    if local.date() == now.astimezone(zone).date():
-        return clock
-    day = local.strftime("%b %d").replace(" 0", " ")
-    if local.year != now.astimezone(zone).year:
-        day += local.strftime(", %Y")
-    return f"{day}, {clock}"
+        return None
 
 
-def page(title: str, body: str, *, signed_in: bool, csrf: str = "") -> str:
-    signout = (
-        f'<form method="post" action="/logout" class="signout">'
-        f'<input type="hidden" name="csrf" value="{_e(csrf)}">'
-        f'<button type="submit" class="link">Sign out</button></form>'
-        if signed_in
-        else ""
+def clock(text: str, ctx: Context) -> str:
+    """A stored time as a logbook stamp: "02:31" today, else "Dec 14"."""
+    if len(text) == 10:  # a bare date, such as a job's next step
+        try:
+            return datetime.fromisoformat(text).strftime("%b %-d")
+        except ValueError:
+            return text
+    local = _local(text, ctx.zone)
+    if local is None:
+        return text
+    if local.date() == ctx.now.astimezone(ctx.zone).date():
+        return local.strftime("%H:%M")
+    return local.strftime("%b %-d")
+
+
+def soon(text: str, ctx: Context) -> str:
+    """A time coming up: "02:30" within a day, else "Dec 18 02:30"."""
+    local = _local(text, ctx.zone)
+    if local is None:
+        return text
+    if (local - ctx.now.astimezone(ctx.zone)).total_seconds() < 86400:
+        return local.strftime("%H:%M")
+    return local.strftime("%b %-d %H:%M")
+
+
+def day(text: str, zone: ZoneInfo) -> str:
+    local = _local(text, zone)
+    return local.strftime("%b %-d") if local is not None else text
+
+
+def _duration(seconds: int) -> str:
+    minutes, rest = divmod(seconds, 60)
+    hours, minutes = divmod(minutes, 60)
+    if hours:
+        return f"{hours} h {minutes} min"
+    return f"{minutes} min {rest} s" if minutes else f"{rest} s"
+
+
+# --- the frame --------------------------------------------------------------------------------
+
+
+def _sprite() -> str:
+    symbols = "".join(
+        f'<symbol id="{name}" viewBox="0 0 24 24">{path}</symbol>' for name, path in ICONS.items()
     )
+    return f'<svg class="sprite" aria-hidden="true">{symbols}</svg>'
+
+
+def document(title: str, body: str, *, page: str) -> str:
     return (
         "<!doctype html>\n"
-        '<html lang="en"><head><meta charset="utf-8">'
+        '<html lang="en" data-theme="dark"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         '<meta name="referrer" content="same-origin">'
-        '<meta name="color-scheme" content="light">'
+        '<meta name="color-scheme" content="dark light">'
         f"<title>{_e(title)}</title>"
         '<link rel="icon" href="/favicon.svg" type="image/svg+xml">'
-        '<link rel="stylesheet" href="/board.css"></head><body>'
-        '<header class="top"><div class="wrap top-row">'
-        '<div class="brand"><span class="mark" aria-hidden="true">H</span>'
-        '<span class="name">Hugo</span></div>'
-        f"{signout}</div></header>"
-        f'<main class="wrap">{body}</main>'
-        '<footer class="wrap foot">Served from this PC only. Nothing on this page leaves it.'
-        "</footer></body></html>"
+        '<link rel="stylesheet" href="/board.css">'
+        '<script src="/board.js"></script></head>'
+        f'<body data-page="{_e(page)}">{_sprite()}{body}</body></html>'
     )
+
+
+def _nav_link(href: str, icon: str, text: str, *, on: bool, count: str = "") -> str:
+    current = ' aria-current="page"' if on else ""
+    return f'<a href="{href}" class="{"on" if on else ""}"{current}>{_icon(icon)}{text}{count}</a>'
+
+
+def _count(n: int, *, hot: bool = False) -> str:
+    if not n:
+        return ""
+    return f'<span class="count{" hot" if hot else ""}">{n}</span>'
+
+
+def shell(title: str, active: str, data: Hub, ctx: Context, main: str) -> str:
+    nav = (
+        '<nav aria-label="The Hub">'
+        '<a class="word" href="/"><b aria-hidden="true"></b>The Hub</a>'
+        '<div class="nav">'
+        + _nav_link("/", "home", "Home", on=active == "home")
+        + _nav_link(
+            "/decisions",
+            "cards",
+            "Decisions",
+            on=active == "decisions",
+            count=_count(len(data.decisions), hot=True),
+        )
+        + _nav_link("/ask", "chat", "Ask Hugo", on=active == "ask")
+        + '</div><div class="group">Areas</div><div class="nav">'
+        + _nav_link("/email", "mail", "Email", on=active == "email", count=_count(data.needs_you))
+        + _nav_link(
+            "/jobs", "brief", "Jobs", on=active == "jobs", count=_count(len(data.jobs.attention))
+        )
+        + "".join(
+            f'<span class="off" aria-disabled="true">{_icon(icon)}{name}'
+            '<span class="later">Later</span></span>'
+            for icon, name, _ in LATER_AREAS
+        )
+        + '</div><div class="nav settings">'
+        + _nav_link("/settings", "gear", "Settings", on=active == "settings")
+        + "</div>"
+        f'<div class="foot">{_icon("lock")}Runs on this PC only</div>'
+        "</nav>"
+    )
+    return document(
+        title,
+        f'<div class="app">{nav}<main id="main">{_top(data, ctx)}{_flash(ctx)}{main}</main></div>',
+        page=active,
+    )
+
+
+def _top(data: Hub, ctx: Context) -> str:
+    mode = "moves on approval" if ctx.allow_moves else "dry run"
+    nxt = f" · next {_e(soon(data.next_triage, ctx))}" if data.next_triage else ""
+    worker = "worker running" if data.worker_alive else "worker stopped"
+    return (
+        '<div class="top">'
+        f'<div class="local" title="{worker}">'
+        f'<span class="dot{" on" if data.worker_alive else ""}">'
+        f'</span><span class="mono">{mode}{nxt}</span></div>'
+        '<form method="post" action="/logout">'
+        f'<input type="hidden" name="csrf" value="{_e(ctx.csrf)}">'
+        f'<button type="submit" class="btn quiet small">{_icon("out")}Sign out</button></form>'
+        "</div>"
+    )
+
+
+def _flash(ctx: Context) -> str:
+    if ctx.flash is None:
+        return ""
+    tone, text = ctx.flash
+    role = "alert" if tone == "bad" else "status"
+    return f'<p class="flash {_e(tone)}" role="{role}">{_e(text)}</p>'
 
 
 def login_page(*, error: str | None) -> str:
     problem = f'<p class="flash bad" role="alert">{_e(error)}</p>' if error else ""
     body = (
-        '<section class="login card">'
+        '<main class="login"><div class="panel">'
+        '<div class="word"><b aria-hidden="true"></b>The Hub</div>'
         "<h1>Sign in</h1>"
-        '<p class="muted">Enter the board token. It is <code>HUGO_BOARD_TOKEN</code> in '
+        '<p class="lead">Enter the board token. It is <code>HUGO_BOARD_TOKEN</code> in '
         "Hugo's <code>.env</code> file.</p>"
         f"{problem}"
         '<form method="post" action="/login">'
         '<label for="token">Board token</label>'
         '<input id="token" name="token" type="password" autocomplete="current-password" '
         "required autofocus>"
-        '<button type="submit" class="primary wide">Sign in</button>'
-        "</form></section>"
+        '<button type="submit" class="btn primary">Sign in</button>'
+        "</form></div>"
+        f'<p class="foot">{_icon("lock")}Runs on this PC only</p></main>'
     )
-    return page("Sign in - Hugo", body, signed_in=False)
+    return document("Sign in - The Hub", body, page="login")
 
 
-def board_page(
-    data: Board,
-    *,
-    zone: ZoneInfo,
-    now: datetime,
-    csrf: str,
-    allow_moves: bool,
-    flash: tuple[str, str] | None,
-) -> str:
-    today = now.astimezone(zone).strftime("%A, %B %d").replace(" 0", " ")
-    note = ""
-    if flash is not None:
-        tone, text = flash
-        role = "alert" if tone == "bad" else "status"
-        note = f'<p class="flash {_e(tone)}" role="{role}">{_e(text)}</p>'
-    body = (
-        f'<div class="intro"><h1>{_e(today)}</h1>'
-        f'<p class="muted">{_summary(data)}</p></div>'
-        f"{note}"
-        f"{_needs_you(data, zone, now, csrf)}"
-        f"{_waiting(data, zone, now, csrf, allow_moves)}"
-        f"{_jobs(data.job_search, zone, now)}"
-        f"{_recent(data, zone, now)}"
+# --- Home -------------------------------------------------------------------------------------
+
+
+def home_page(data: Hub, ctx: Context) -> str:
+    today = ctx.now.astimezone(ctx.zone).strftime("%A, %B %-d")
+    main = (
+        f"<h1>{_e(today)}</h1>"
+        f'<p class="lead">{_e(summary(data))}</p>'
+        '<div class="home">'
+        f'<section class="panel" aria-labelledby="run-h">{_last_night(data.run, ctx)}</section>'
+        f"{_waiting_panel(data, ctx)}"
+        "</div>"
+        f"{_areas(data, ctx)}"
     )
-    return page("Hugo", body, signed_in=True, csrf=csrf)
+    return shell("The Hub", "home", data, ctx, main)
 
 
-def _summary(data: Board) -> str:
-    needs = len(data.emails) + len(data.jobs)
-    parts = [
-        "Nothing needs you" if not needs else f"{needs} thing{'s' if needs != 1 else ''} need you",
-        f"{len(data.waiting)} move{'s' if len(data.waiting) != 1 else ''} waiting for approval",
+def summary(data: Hub) -> str:
+    n = len(data.decisions)
+    parts = [_plural(n, "decision") + " waiting" if n else "Nothing to decide"]
+    week = [j for j in data.jobs.upcoming if (j.days_to_next or 0) <= 6]
+    interviews = [j for j in week if j.stage == "interviewing"]
+    if interviews:
+        parts.append(_plural(len(interviews), "interview") + " this week")
+    elif week:
+        parts.append(_plural(len(week), "job step") + " this week")
+    if data.jobs.overdue:
+        parts.append(_plural(len(data.jobs.overdue), "job step") + " overdue")
+    return ", ".join(parts)
+
+
+def _run_title(run: TriageRun, ctx: Context) -> str:
+    local = _local(run.started_at, ctx.zone)
+    if local is None:
+        return "Last sort"
+    hours = (ctx.now - local).total_seconds() / 3600
+    overnight = local.hour < 6 or local.hour >= 20
+    return "Last night" if overnight and hours < 24 else "Last sort"
+
+
+def _run_stamp(run: TriageRun, ctx: Context) -> str:
+    parts = [clock(run.started_at, ctx), "dry run" if run.dry_run else "live"]
+    if run.status == "running":
+        parts.append("still running")
+    elif run.seconds is not None:
+        parts.append(_duration(run.seconds))
+    if run.status == "failed":
+        parts.append("failed")
+    return " · ".join(parts)
+
+
+def _segments(run: TriageRun) -> list[tuple[str, str, int]]:
+    """(label, colour class, count) for each label the run used, in a fixed order."""
+    counts = run.labels
+    return [
+        (label, f"c-{label}", counts[label])
+        for label in LABEL_NAMES
+        if counts.get(label) or label == "important"
     ]
-    return _e(", ".join(parts) + ".")
 
 
-def _section(ident: str, title: str, count: int | None, inner: str) -> str:
-    badge = f'<span class="count">{count}</span>' if count is not None else ""
-    return (
-        f'<section class="block" aria-labelledby="{ident}">'
-        f'<h2 id="{ident}">{_e(title)}{badge}</h2>{inner}</section>'
-    )
-
-
-def _empty(text: str) -> str:
-    return f'<p class="empty">{_e(text)}</p>'
-
-
-def _email_card(item: Email, zone: ZoneInfo, now: datetime) -> str:
-    label = f" · {_e(LABEL_NAMES.get(item.label, item.label))}" if item.label else ""
-    date = f" · {_e(when(item.when, zone, now=now))}" if item.when else ""
-    return (
-        '<li class="card">'
-        f"{_sender(item.sender)}"
-        f'<p class="subject">{_e(item.subject)}</p>'
-        f'<p class="meta">{_e(item.folder)}{date}{label}</p>'
-        f'<p class="why">{_e(item.why)}</p></li>'
-    )
-
-
-def _needs_you(data: Board, zone: ZoneInfo, now: datetime, csrf: str) -> str:
-    cards = [_email_card(item, zone, now) for item in data.emails]
-    for job in data.jobs:
-        error = f", last error {job.error}" if job.error else ""
-        cards.append(
-            '<li class="card">'
-            f'<p class="from"><span class="who">{_e(JOB_NAMES.get(job.kind, job.kind))} kept '
-            "failing</span></p>"
-            f'<p class="meta">Tried {job.attempts} times{_e(error)} · since '
-            f"{_e(when(job.since, zone, now=now))}</p>"
-            '<p class="why">Run <code>hugo runtime status</code> on the PC to see it.</p></li>'
+def sort_figure(run: TriageRun, ctx: Context) -> str:
+    """The run's total, its stacked bar, and the legend: Home and an Ask Hugo answer share it."""
+    total = len(run.rows)
+    moved = f"{run.moved} moved" if run.moved and not run.dry_run else "none moved"
+    segments = _segments(run)
+    sorted_total = sum(n for _, _, n in segments)
+    rects, x = [], 0.0
+    for label, colour, n in segments:
+        if not n:
+            continue
+        width = 100 * n / sorted_total
+        rects.append(
+            f'<rect class="{colour}" x="{x:.3f}%" width="{max(width - 0.2, 0.1):.3f}%" '
+            f'height="100%"><title>{_e(LABEL_NAMES[label])}: {n}</title></rect>'
         )
-    inner = f'<ul class="cards">{"".join(cards)}</ul>' if cards else _empty("Nothing needs you.")
+        x += width
+    bar = (
+        f'<svg class="bar" role="img" aria-label="{total} emails by label">{"".join(rects)}</svg>'
+        if rects
+        else '<div class="bar empty"></div>'
+    )
+    legend = "".join(
+        f'<div class="{"key" if label == "important" else ""}">'
+        f'<i class="{colour}"></i>{_e(LABEL_NAMES[label])}<span class="n">{n}</span></div>'
+        for label, colour, n in segments
+    )
+    legend += f'<div>Unsure, sent to you<span class="n">{run.sent_to_owner}</span></div>'
+    return (
+        f'<div class="figure">{total}<small>{_e("email" if total == 1 else "emails")} sorted, '
+        f"{_e(moved)}</small></div>"
+        f'{bar}<div class="legend">{legend}</div>'
+    )
+
+
+def _last_night(run: TriageRun | None, ctx: Context) -> str:
+    if run is None:
+        return (
+            '<div class="run-head"><h2 id="run-h">Last night</h2></div>'
+            '<p class="empty">Hugo has not sorted any mail yet. The nightly run fills this in.</p>'
+        )
+    return (
+        f'<div class="run-head"><h2 id="run-h">{_run_title(run, ctx)}</h2>'
+        f'<span class="stamp">{_e(_run_stamp(run, ctx))}</span></div>'
+        f"{sort_figure(run, ctx)}"
+    )
+
+
+def _waiting_row(item: Waiting, ctx: Context) -> str:
+    return (
+        f'<a class="row" href="{_e(item.href)}">'
+        f'<span class="stamp">{_e(clock(item.at, ctx))} · {_e(item.area)}</span>'
+        f'<span class="t">{_e(item.title)}</span>'
+        f'<span class="s">{_e(item.detail)}</span></a>'
+    )
+
+
+def _waiting_panel(data: Hub, ctx: Context) -> str:
+    rows = "".join(_waiting_row(item, ctx) for item in data.waiting[:WAITING_ON_HOME])
+    more = len(data.waiting) - WAITING_ON_HOME
+    if more > 0:
+        rows += f'<p class="more stamp">and {more} more</p>'
+    if not rows:
+        rows = '<p class="empty">Nothing is waiting on you.</p>'
+    unseen = ""
     if data.unseen:
-        inner += (
+        unseen = (
             '<form method="post" action="/outbox/seen" class="unseen">'
-            f'<input type="hidden" name="csrf" value="{_e(csrf)}">'
-            f"<span>{data.unseen} notification{'s' if data.unseen != 1 else ''} not yet "
-            "acknowledged.</span>"
-            '<button type="submit" class="quiet">Mark seen</button></form>'
+            f'<input type="hidden" name="csrf" value="{_e(ctx.csrf)}">'
+            f'<span class="stamp">{_plural(data.unseen, "notification")} unseen</span>'
+            '<button type="submit" class="btn quiet small">Mark seen</button></form>'
         )
-    return _section("needs", "Needs you", len(data.emails) + len(data.jobs), inner)
-
-
-def _waiting(data: Board, zone: ZoneInfo, now: datetime, csrf: str, allow_moves: bool) -> str:
-    notice = (
-        ""
-        if allow_moves
-        else '<p class="notice">Live moves are off (<code>allow_moves = false</code>), so '
-        "moves cannot be approved yet. Rejecting still works.</p>"
-    )
-    if not data.waiting:
-        return _section("waiting", "Waiting for approval", 0, _empty("No moves waiting."))
-    cards = "".join(_waiting_card(item, zone, now, csrf, allow_moves) for item in data.waiting)
-    return _section(
-        "waiting",
-        "Waiting for approval",
-        len(data.waiting),
-        f'{notice}<ul class="cards">{cards}</ul>',
-    )
-
-
-def _waiting_card(
-    item: Waiting, zone: ZoneInfo, now: datetime, csrf: str, allow_moves: bool
-) -> str:
-    approve = (
-        f'<button type="submit" class="primary" formaction="/actions/{item.action_id}/approve">'
-        "Approve</button>"
-        if allow_moves
-        else '<button type="button" class="primary" disabled title="Live moves are off">'
-        "Approve</button>"
-    )
+    button = '<a class="btn primary" href="/decisions">Open decisions</a>' if data.decisions else ""
     return (
-        '<li class="card">'
-        f"{_sender(item.sender or '(no sender)')}"
-        f'<p class="subject">{_e(item.subject or "(no subject)")}</p>'
-        '<p class="does"><span class="verb">Move</span> from '
-        f'<span class="place">{_e(item.folder)}</span> to '
-        f'<span class="place">{_e(item.target)}</span></p>'
-        '<p class="meta">Only this one email moves. Nothing is deleted, answered, or '
-        f"unsubscribed. Hugo labelled it {_e(LABEL_NAMES.get(item.label, item.label))}; "
-        f"proposed {_e(when(item.proposed, zone, now=now))}, expires "
-        f"{_e(when(item.expires, zone, now=now))}.</p>"
-        f'<form method="post" class="decide" action="/actions/{item.action_id}/reject">'
-        f'<input type="hidden" name="csrf" value="{_e(csrf)}">'
-        f"{approve}"
-        '<button type="submit" class="secondary">Reject</button>'
-        "</form></li>"
+        '<section class="panel waiting" aria-labelledby="wait-h">'
+        f'<h2 id="wait-h">Waiting on you<span class="stamp">{len(data.waiting)}</span></h2>'
+        f'{rows}<div class="waiting-foot">{button}{unseen}</div></section>'
     )
 
 
-def _plural(n: int, one: str, many: str) -> str:
-    return f"{n} {one if n == 1 else many}"
+def _jobs_line(jobs: Jobs) -> str:
+    if not jobs.open:
+        return "open, none yet"
+    upcoming = jobs.upcoming
+    if upcoming:
+        job = upcoming[0]
+        what = "interview" if job.stage == "interviewing" else "next step"
+        return f"open, {what} {_due(job)}"
+    return "open, no next step set"
 
 
-def _job_name(card: JobCard) -> str:
-    role = f'<span class="job-role">{_e(card.role)}</span>' if card.role else ""
-    return f'<span class="job-company">{_e(card.company)}</span>{role}'
-
-
-def _jobs(data: JobSearch, zone: ZoneInfo, now: datetime) -> str:
-    closed = sum(data.closed.values())
-    if not data.open and not closed:
-        return _section(
-            "jobs",
-            "Jobs",
-            None,
-            _empty(
-                "No applications yet. Hugo adds them from recruiting mail, or run hugo jobs add."
-            ),
-        )
-    columns = []
-    for stage, cards in data.by_stage.items():
-        shown = "".join(
-            f'<li class="job">{_job_name(card)}<span class="job-meta">{_e(_news(card))}</span></li>'
-            for card in cards[:MAX_PER_STAGE]
-        )
-        more = (
-            f'<li class="job-more">and {len(cards) - MAX_PER_STAGE} more</li>'
-            if len(cards) > MAX_PER_STAGE
-            else ""
-        )
-        body = (
-            f'<ul class="stage-list">{shown}{more}</ul>'
-            if cards
-            else ('<p class="stage-none">None</p>')
-        )
-        columns.append(
-            f'<li class="stage stage-{_e(stage)}"><h4>{_e(STAGE_NAMES[stage])}'
-            f'<span class="count small">{len(cards)}</span></h4>{body}</li>'
-        )
-    pipeline = (
-        f'<ol class="pipeline" aria-label="Open applications by stage">{"".join(columns)}</ol>'
-    )
-    ended = "".join(
-        f'<li><span class="chip-name">{_e(STAGE_NAMES[stage])}</span>'
-        f'<span class="chip-n">{n}</span></li>'
-        for stage, n in data.closed.items()
-    )
-    ended = f'<ul class="chips" aria-label="Ended applications">{ended}</ul>' if ended else ""
-    upcoming = (
-        '<ul class="rows">'
-        + "".join(
-            f'<li><span class="row-when">{_e(_due_day(card))}</span>'
-            f'<span class="row-what">{_job_name(card)}</span>'
-            f'<span class="row-note{" late" if (card.days_to_next or 0) < 0 else ""}">'
-            f"{_e(_due_words(card))}</span></li>"
-            for card in data.upcoming
-        )
-        + "</ul>"
-        if data.upcoming
-        else _empty("No next steps set. Add one with hugo jobs set ID --next-step DATE.")
-    )
-    quiet = (
-        '<ul class="rows">'
-        + "".join(
-            f'<li><span class="row-when">{_e(_plural(card.days_quiet, "day", "days"))}</span>'
-            f'<span class="row-what">{_job_name(card)}</span>'
-            f'<span class="row-note">{_e(STAGE_NAMES[card.stage])}, no news since '
-            f"{_e(_day(card.last_activity, zone))}</span></li>"
-            for card in data.quiet
-        )
-        + "</ul>"
-        if data.quiet
-        else _empty(f"Every open application has had news in the last {data.quiet_days} days.")
-    )
-    lede = f"{_plural(data.open, 'open application', 'open applications')}"
-    if closed:
-        lede += f", {closed} ended"
-    inner = (
-        f'<p class="lede">{_e(lede)}.</p>'
-        f"{pipeline}{ended}"
-        f'<h3>Next steps<span class="count small">{len(data.upcoming)}</span></h3>'
-        f"{upcoming}"
-        f'<h3>Quiet<span class="count small">{len(data.quiet)}</span></h3>'
-        f"{quiet}"
-    )
-    return _section("jobs", "Jobs", data.open, inner)
-
-
-def _news(card: JobCard) -> str:
-    if card.days_quiet <= 0:
-        return "News today"
-    if card.days_quiet == 1:
-        return "News yesterday"
-    return f"News {card.days_quiet} days ago"
-
-
-def _due_day(card: JobCard) -> str:
-    if card.next_step_due is None:
+def _due(job: Job) -> str:
+    days = job.days_to_next
+    if days is None or job.next_step_due is None:
         return ""
-    moment = datetime.fromisoformat(card.next_step_due)
-    return moment.strftime("%b %d").replace(" 0", " ")
-
-
-def _due_words(card: JobCard) -> str:
-    days = card.days_to_next or 0
     if days == 0:
-        return "Today"
+        return "today"
     if days == 1:
-        return "Tomorrow"
-    if days > 1:
-        return f"In {days} days"
-    return f"{_plural(-days, 'day', 'days')} overdue"
+        return "tomorrow"
+    when = datetime.fromisoformat(job.next_step_due)
+    return when.strftime("%a") if days < 7 else when.strftime("%b %-d")
 
 
-def _day(text: str, zone: ZoneInfo) -> str:
-    try:
-        moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
-    except ValueError:
-        return text
-    return moment.astimezone(zone).strftime("%b %d").replace(" 0", " ")
+def _areas(data: Hub, ctx: Context) -> str:
+    sorted_n = sum(data.run.labels.values()) if data.run else 0
+    cards = (
+        f'<a class="area" href="/email"><span class="name">{_icon("mail")}Email</span>'
+        f'<span class="figure">{data.needs_you}</span>'
+        f'<span class="s">need you, {sorted_n} sorted</span></a>'
+        f'<a class="area" href="/jobs"><span class="name">{_icon("brief")}Jobs</span>'
+        f'<span class="figure">{len(data.jobs.open)}</span>'
+        f'<span class="s">{_e(_jobs_line(data.jobs))}</span></a>'
+    )
+    cards += "".join(
+        f'<div class="area off" data-later="{_e(name)}"><span class="name">{_icon(icon)}{name}'
+        f'</span><span class="figure later-fig">Later</span><span class="s">{blurb}</span></div>'
+        for icon, name, blurb in LATER_AREAS
+    )
+    return f'<div class="areas">{cards}</div>'
 
 
-def _recent(data: Board, zone: ZoneInfo, now: datetime) -> str:
-    sorted_total = sum(data.labels.values())
-    chips = "".join(
-        f'<li><span class="chip-name">{_e(LABEL_NAMES.get(label, label))}</span>'
-        f'<span class="chip-n">{n}</span></li>'
-        for label, n in data.labels.items()
-    )
-    stats = (
-        '<dl class="stats">'
-        f"<div><dt>Sorted</dt><dd>{sorted_total}</dd></div>"
-        f"<div><dt>Moved</dt><dd>{data.moved}</dd></div>"
-        f"<div><dt>Nudges</dt><dd>{data.nudges}</dd></div>"
-        "</dl>"
-    )
-    labels = f'<ul class="chips" aria-label="Emails by label">{chips}</ul>' if chips else ""
-    runs = (
-        '<ul class="runs">' + "".join(_run_line(r, zone, now) for r in data.runs) + "</ul>"
-        if data.runs
-        else _empty("Hugo has not run today.")
-    )
-    unsure = (
-        '<ul class="cards">'
-        + "".join(_email_card(item, zone, now) for item in data.unsure)
-        + "</ul>"
-        if data.unsure
-        else _empty("Nothing Hugo was unsure about today.")
-    )
-    inner = (
-        '<p class="lede">So far today.</p>'
-        f"{stats}{labels}"
-        "<h3>Runs</h3>"
-        f"{runs}"
-        f'<h3>Unsure about<span class="count small">{len(data.unsure)}</span></h3>'
-        f"{unsure}"
-    )
-    return _section("recent", "Recent", None, inner)
+# --- Decisions --------------------------------------------------------------------------------
 
 
-def _run_line(item: RunLine, zone: ZoneInfo, now: datetime) -> str:
-    order = list(COUNT_NAMES)
-    shown = sorted(
-        ((k, v) for k, v in item.counts.items() if v and k in COUNT_NAMES),
-        key=lambda kv: order.index(kv[0]),
-    )
-    counts = " · ".join(f"{v} {COUNT_NAMES[k][0 if v == 1 else 1]}" for k, v in shown)
-    state = "" if item.status == "done" else f' <span class="tag">{_e(item.status)}</span>'
+def decisions_page(data: Hub, ctx: Context, *, selected: str | None, mailbox: str) -> str:
+    cards = data.decisions
+    if not cards:
+        main = (
+            '<div class="deck"><h1>Nothing to decide</h1>'
+            '<p class="lead">When Hugo proposes a move or cannot decide an email, it shows up '
+            "here, one card at a time.</p></div>"
+        )
+        return shell("Decisions - The Hub", "decisions", data, ctx, main)
+    keys = [c.key for c in cards]
+    index = keys.index(selected) if selected in keys else 0
+    card = cards[index]
+    main = f'<div class="deck">{_card(card, index, len(cards), ctx, mailbox)}'
+    main += _pager(keys, index) + "</div>"
+    return shell("Decisions - The Hub", "decisions", data, ctx, main)
+
+
+def _pager(keys: list[str], index: int) -> str:
+    prev_key = keys[index - 1] if index > 0 else None
+    next_key = keys[index + 1] if index + 1 < len(keys) else None
+
+    def arrow(key: str | None, icon: str, label: str) -> str:
+        if key is None:
+            return f'<span class="arrow off" aria-hidden="true">{_icon(icon)}</span>'
+        return f'<a class="arrow" href="/decisions?d={key}" aria-label="{label}">{_icon(icon)}</a>'
+
     return (
-        f"<li><time>{_e(when(item.at, zone, now=now))}</time>"
-        f'<span class="run-what">{_e(item.what)}{state}</span>'
-        f'<span class="run-counts">{_e(counts)}</span></li>'
+        '<nav class="pager" aria-label="Decisions">'
+        f"{arrow(prev_key, 'left', 'Previous')}"
+        f'<span class="mono">{index + 1} of {len(keys)}</span>'
+        f"{arrow(next_key, 'right', 'Next')}</nav>"
     )
+
+
+def _who_decided(card: Decision, ctx: Context) -> str:
+    if card.decided_by == "model":
+        return f'<span class="stamp">decided by {_e(ctx.model)} on this PC</span>'
+    if card.decided_by == "code":
+        return '<span class="stamp">decided by code on this PC</span>'
+    return ""
+
+
+def _from(sender: str) -> str:
+    """The sender's name, with the address beside it in a quieter tone; both escaped."""
+    name, address = parseaddr(sender)
+    if name and address and name != address:
+        return f'{_e(name)} <span class="addr">{_e(address)}</span>'
+    return _e(sender or "(no sender)")
+
+
+def _mail_excerpt(card: Decision) -> str:
+    return (
+        '<div class="mail">'
+        f'<span class="where">{_e(card.folder)}</span>'
+        '<div class="hdr">'
+        f"<span>From</span><b>{_from(card.sender)}</b>"
+        f"<span>Subject</span><b>{_e(card.subject or '(no subject)')}</b>"
+        "</div></div>"
+    )
+
+
+def _steps(steps: list[tuple[str, str]]) -> str:
+    return (
+        '<ol class="plan">'
+        + "".join(
+            f'<li><span class="stamp">step {n}</span>{_e(title)}<small>{_e(note)}</small></li>'
+            for n, (title, note) in enumerate(steps, 1)
+        )
+        + "</ol>"
+    )
+
+
+def _choice(value: str, text: str, *, pick: bool, required: bool = False) -> str:
+    why = '<span class="why">Hugo\'s pick</span>' if pick else ""
+    return (
+        f'<label class="choice"><input type="radio" name="choice" value="{_e(value)}"'
+        f"{' checked' if pick else ''}{' required' if required else ''}>"
+        f"{_e(text)}{why}</label>"
+    )
+
+
+def _card(card: Decision, index: int, total: int, ctx: Context, mailbox: str) -> str:
+    area = "runtime" if card.kind == "stuck" else "email"
+    meta = (
+        '<div class="meta">'
+        f'<span class="stamp">{_e(clock(card.at, ctx))} · {area} · decision {index + 1} of '
+        f"{total}</span>{_who_decided(card, ctx)}</div>"
+    )
+    form_open = (
+        f'<form method="post" action="/decisions/{card.key}" class="decide">'
+        f'<input type="hidden" name="csrf" value="{_e(ctx.csrf)}">'
+    )
+    later = (
+        '<button type="submit" name="do" value="later" class="btn" formnovalidate>Later</button>'
+    )
+    if card.kind == "move":
+        label = LABEL_NAMES.get(card.label or "", card.label or "")
+        rescue = card.target == RESCUED
+        title = "Rescue this email from spam?" if rescue else f"Move this email to {card.target}?"
+        lead = (
+            f"{mailbox} put it in {card.folder}. Hugo read it as {label.lower()}"
+            if rescue
+            else f"Hugo labelled it {label.lower()}"
+        )
+        steps = [
+            (f"Move to {card.target}", "Only this email"),
+            (f"Label it {LABEL_WORDS.get(card.label or '', card.label or '')}", "Hugo's answer"),
+            ("Nothing else", "No delete, reply, or unsubscribe"),
+        ]
+        choices = _choice("move", "Rescue it" if rescue else f"Move it to {card.target}", pick=True)
+        choices += _choice("leave", f"Leave it in {'spam' if rescue else card.folder}", pick=False)
+        if card.label != "important":
+            choices += _choice(
+                "label:important", "It's important: teach Hugo, move nothing", pick=False
+            )
+        note = (
+            "nothing moves until you approve"
+            if ctx.allow_moves
+            else "live moves are off, so Approve is refused"
+        )
+        buttons = (
+            '<button type="submit" name="do" value="reject" class="btn quiet" formnovalidate>'
+            f"Reject</button>{later}"
+            '<button type="submit" name="do" value="approve" class="btn primary">Approve</button>'
+        )
+    elif card.kind == "label":
+        title = "How should Hugo label this email?"
+        lead = (
+            "Hugo couldn't decide after its checks, so it left the email where it is"
+            if card.status == "needs_owner"
+            else "The model could not be reached, so Hugo left the email where it is"
+        )
+        steps = [
+            ("Record your label", "A correction Hugo learns from"),
+            (f"Leave it in {card.folder}", "Nothing moves"),
+            ("Take it off the deck", "It stays in the Email table"),
+        ]
+        choices = "".join(
+            _choice(f"label:{label}", name, pick=False, required=n == 0)
+            for n, (label, name) in enumerate(LABEL_NAMES.items())
+        )
+        note = "nothing moves, Hugo learns your label"
+        buttons = (
+            f'{later}<button type="submit" name="do" value="approve" class="btn primary">'
+            "Save label</button>"
+        )
+    else:
+        name = JOB_NAMES.get(card.status, card.status)
+        title = f"{name} kept failing"
+        error = f", last error {card.error}" if card.error else ""
+        lead = f"Hugo tried it {_plural(card.attempts, 'time')}{error}"
+        steps = [
+            ("Look on the PC", "Run hugo runtime status"),
+            ("Fix the cause", "Often the model server or the mail login"),
+            ("Hugo carries on", "The next run picks it up"),
+        ]
+        choices = ""
+        note = "nothing to approve here"
+        buttons = later
+    body = "" if card.kind == "stuck" else _mail_excerpt(card)
+    return (
+        f'{meta}<h1>{_e(title)}</h1><p class="lead">{_e(lead)}</p>{body}{_steps(steps)}'
+        f'{form_open}<fieldset class="choices{" grid" if card.kind == "label" else ""}">'
+        f'<legend class="sr">Choices</legend>{choices}'
+        f'</fieldset><div class="actions"><span class="stamp">{_e(note)}</span>{buttons}</div>'
+        "</form>"
+    )
+
+
+# --- Ask Hugo ---------------------------------------------------------------------------------
+
+
+def ask_page(data: Hub, ctx: Context, *, question: str | None, typed: bool) -> str:
+    if question in FIXED_QUESTIONS:
+        convo = (
+            '<div class="msgs">'
+            f'<div class="ask">{_e(FIXED_QUESTIONS[question])}</div>'
+            f'<div class="answer">{answer(question, data, ctx)}'
+            f'<span class="stamp src">from state.db on this PC · '
+            f"{_e(ctx.now.astimezone(ctx.zone).strftime('%H:%M'))}</span></div></div>"
+        )
+    elif typed:
+        convo = (
+            '<div class="msgs"><div class="answer">'
+            "<p>Free questions come later. For now Hugo answers the three questions below, "
+            "straight from its records, without asking the model.</p></div></div>"
+        )
+    else:
+        convo = _stage(data)
+    chips = "".join(
+        f'<a href="/ask?q={key}" class="{"on" if key == question else ""}">{_e(text)}</a>'
+        for key, text in FIXED_QUESTIONS.items()
+    )
+    composer = (
+        '<div class="composer">'
+        f'<nav class="chips" aria-label="Questions Hugo can answer">{chips}</nav>'
+        '<form class="input" method="get" action="/ask" role="search">'
+        '<input name="text" placeholder="Ask Hugo" aria-label="Ask Hugo" maxlength="200" '
+        'autocomplete="off">'
+        f'<button class="send" type="submit" aria-label="Send">{_icon("up")}</button>'
+        "</form></div>"
+    )
+    main = f'<div class="chat"><div class="convo">{convo}{composer}</div></div>'
+    return shell("Ask Hugo - The Hub", "ask", data, ctx, main)
+
+
+def stage_words(data: Hub) -> str:
+    waiting = len(data.waiting)
+    parts = ["working" if data.running else "idle"]
+    if data.running:
+        parts.append(f"{data.running} running")
+    parts.append(f"{waiting} waiting on you")
+    return " · ".join(parts)
+
+
+def _stage(data: Hub) -> str:
+    words = stage_words(data)
+    return (
+        '<div class="stage">'
+        f'<canvas id="hugo" width="960" height="600" role="img" aria-label="Hugo, {_e(words)}" '
+        f'data-running="{data.running}" data-waiting="{len(data.waiting)}"></canvas>'
+        f'<span class="stamp" id="hugo-state">{_e(words)}</span></div>'
+    )
+
+
+def answer(question: str, data: Hub, ctx: Context) -> str:
+    """An answer card for one fixed question, built by code from the database."""
+    if question == "today":
+        n = len(data.waiting)
+        if not n:
+            return "<p>Nothing needs you today.</p>"
+        rows = "".join(_waiting_row(item, ctx) for item in data.waiting[:6])
+        more = f'<p class="more stamp">and {n - 6} more</p>' if n > 6 else ""
+        lead = f"{_plural(n, 'thing')} {'is' if n == 1 else 'are'} waiting on you"
+        if data.decisions:
+            lead += f", {_plural(len(data.decisions), 'decision')} among them"
+        return f'<p>{_e(lead)}</p><div class="box list">{rows}{more}</div>'
+    if question == "sort":
+        run = data.run
+        if run is None:
+            return "<p>Hugo has not sorted any mail yet.</p>"
+        mode = "a dry run, so nothing moved" if run.dry_run else "a live run"
+        lead = (
+            f"{_run_title(run, ctx)} at {clock(run.started_at, ctx)}, Hugo sorted "
+            f"{_plural(len(run.rows), 'email')} in {mode}. "
+            f"{_plural(run.sent_to_owner, 'email')} went to you."
+        )
+        return f'<p>{_e(lead)}</p><div class="box">{sort_figure(run, ctx)}</div>'
+    late = data.jobs.overdue
+    quiet = [j for j in data.jobs.quiet if j not in late]
+    stuck = [d for d in data.decisions if d.kind == "stuck"]
+    if not (late or quiet or stuck):
+        return "<p>Nothing is overdue.</p>"
+    rows = "".join(
+        '<a class="row" href="/jobs"><span class="stamp">'
+        f"due {_e(clock(j.next_step_due or '', ctx))}"
+        f' · jobs</span><span class="t">{_e(j.company)}: next step '
+        f"{_plural(-(j.days_to_next or 0), 'day')} overdue</span>"
+        f'<span class="s">{_e(j.role or STAGE_NAMES[j.stage])}</span></a>'
+        for j in late
+    )
+    rows += "".join(
+        f'<a class="row" href="/jobs"><span class="stamp">{_e(day(j.last_activity, ctx.zone))}'
+        f' · jobs</span><span class="t">{_e(j.company)} has been quiet for {j.days_quiet} days'
+        f'</span><span class="s">{_e(j.role or STAGE_NAMES[j.stage])}</span></a>'
+        for j in quiet
+    )
+    rows += "".join(
+        f'<a class="row" href="/decisions?d={d.key}"><span class="stamp">'
+        f"{_e(clock(d.at, ctx))} · runtime</span>"
+        f'<span class="t">{_e(JOB_NAMES.get(d.status, d.status))} kept failing</span>'
+        f'<span class="s">Tried {_plural(d.attempts, "time")}</span></a>'
+        for d in stuck
+    )
+    count = len(late) + len(quiet) + len(stuck)
+    lead = f"{_plural(count, 'thing')} {'is' if count == 1 else 'are'} late or gone quiet"
+    return f'<p>{_e(lead)}</p><div class="box list">{rows}</div>'
+
+
+# --- Email ------------------------------------------------------------------------------------
+
+
+def _said(row: MailRow) -> str:
+    if row.status == "needs_owner":
+        return '<span class="tag key">needs you</span>'
+    if row.status == "model_error":
+        return '<span class="tag key">model down</span>'
+    return f'<span class="tag">{_e(LABEL_WORDS.get(row.label or "", row.label or ""))}</span>'
+
+
+def _goes(row: MailRow) -> str:
+    if row.moved_to:
+        return f"Moved to {row.moved_to}"
+    if row.planned_folder:
+        return row.planned_folder
+    return "Stays"
+
+
+def email_page(data: Hub, ctx: Context, *, show: str) -> str:
+    run = data.run
+    if run is None:
+        main = (
+            "<h1>Email</h1>"
+            '<p class="lead">Hugo has not sorted any mail yet. The nightly run fills this in.</p>'
+        )
+        return shell("Email - The Hub", "email", data, ctx, main)
+    labels = run.labels
+    filters = [("all", "All", len(run.rows)), ("needs", "Need you", run.sent_to_owner)]
+    filters += [
+        (label, LABEL_NAMES[label], labels[label]) for label in LABEL_NAMES if labels.get(label)
+    ]
+    if show not in {key for key, _, _ in filters}:
+        show = "all"
+    tabs = "".join(
+        f'<a href="/email{"" if key == "all" else "?show=" + quote(key)}" '
+        f'class="{"on" if key == show else ""}"{" aria-current=page" if key == show else ""}>'
+        f'{_e(text)}<span class="count">{n}</span></a>'
+        for key, text, n in filters
+    )
+    rows = [
+        r
+        for r in run.rows
+        if show == "all"
+        or (show == "needs" and r.needs_owner)
+        or (not r.needs_owner and r.label == show)
+    ]
+    body = "".join(
+        "<tr>"
+        f"<td>{_e(name_of(r.sender))}</td>"
+        f'<td class="sub">{_e(r.subject or "(no subject)")}</td>'
+        f"<td>{_said(r)}</td>"
+        f'<td class="sub">{_e(_goes(r))}</td>'
+        f'<td class="stamp">{_e(clock(r.updated_at, ctx))}</td>'
+        "</tr>"
+        for r in rows
+    )
+    if run.dry_run:
+        lead = f"{_run_title(run, ctx)}'s dry run, nothing was moved"
+    else:
+        lead = f"{_run_title(run, ctx)}'s live run, {_plural(run.moved, 'email')} moved"
+    main = (
+        "<h1>Email</h1>"
+        f'<p class="lead">{_e(lead)}</p>'
+        f'<nav class="filters" aria-label="Filter by label">{tabs}</nav>'
+        '<div class="table"><table><thead><tr><th>From</th><th>Subject</th><th>Hugo said</th>'
+        f"<th>Would go to</th><th>Time</th></tr></thead><tbody>{body}</tbody></table></div>"
+    )
+    return shell("Email - The Hub", "email", data, ctx, main)
+
+
+# --- Jobs -------------------------------------------------------------------------------------
+
+
+def _next_cell(job: Job, jobs: Jobs) -> str:
+    days = job.days_to_next
+    if days is not None and days < 0:
+        return f'<span class="tag bad">{_plural(-days, "day")} overdue</span>'
+    if days is not None and job.next_step_due:
+        when = _due(job)
+        what = "Interview" if job.stage == "interviewing" else "Next step"
+        return f'<span class="sub-t">{what} {_e(when)}</span>'
+    if job.days_quiet >= jobs.quiet_days:
+        return f'<span class="sub-t">Quiet for {job.days_quiet} days</span>'
+    return '<span class="sub-t muted">None set</span>'
+
+
+def jobs_page(data: Hub, ctx: Context) -> str:
+    jobs = data.jobs
+    lead = _plural(len(jobs.open), "open application")
+    if jobs.ended:
+        lead += f", {jobs.ended} ended"
+    if not jobs.open:
+        main = (
+            "<h1>Jobs</h1>"
+            f'<p class="lead">{_e(lead)}. Hugo adds applications from recruiting mail, or run '
+            "<code>hugo jobs add</code>.</p>"
+        )
+        return shell("Jobs - The Hub", "jobs", data, ctx, main)
+    stage_class = {"interviewing": "key", "offer": "good"}
+    body = "".join(
+        "<tr>"
+        f"<td>{_e(j.company)}</td>"
+        f'<td class="sub">{_e(j.role) if j.role else "<span class=muted>No role given</span>"}</td>'
+        f'<td><span class="tag {stage_class.get(j.stage, "")}">'
+        f"{_e(STAGE_NAMES[j.stage])}</span></td>"
+        f'<td class="sub">{_next_cell(j, jobs)}</td>'
+        f'<td class="stamp">{_e(day(j.last_activity, ctx.zone))}</td>'
+        "</tr>"
+        for j in jobs.open
+    )
+    main = (
+        "<h1>Jobs</h1>"
+        f'<p class="lead">{_e(lead)}</p>'
+        '<div class="table"><table><thead><tr><th>Company</th><th>Role</th><th>Stage</th>'
+        f"<th>Next</th><th>Last news</th></tr></thead><tbody>{body}</tbody></table></div>"
+    )
+    return shell("Jobs - The Hub", "jobs", data, ctx, main)
+
+
+# --- Settings ---------------------------------------------------------------------------------
+
+THEMES = (
+    ("dark", "Dark", '<span class="pv pv-dark"><i></i><b></b><b></b><em></em></span>'),
+    ("light", "Light", '<span class="pv pv-light"><i></i><b></b><b></b><em></em></span>'),
+    (
+        "system",
+        "Match system",
+        '<span class="pv split"><span class="half pv-dark"><b></b></span>'
+        '<span class="half pv-light"><b></b></span></span>',
+    ),
+)
+
+
+def settings_page(data: Hub, ctx: Context, *, owner: str | None, mailbox: str) -> str:
+    name = _e(owner) if owner else '<span class="muted">Not set: run hugo setup</span>'
+    access = "moves you approve" if ctx.allow_moves else "read-only"
+    options = "".join(
+        f'<button type="button" class="opt{" on" if key == "dark" else ""}" data-theme="{key}" '
+        f'aria-pressed="{"true" if key == "dark" else "false"}">{preview}{text}</button>'
+        for key, text, preview in THEMES
+    )
+    main = (
+        "<h1>Settings</h1>"
+        '<p class="lead">Stored on this PC</p>'
+        '<div class="set">'
+        '<section class="panel" aria-labelledby="profile-h"><h2 id="profile-h">Profile</h2>'
+        f'<div class="field">Name<b>{name}</b></div>'
+        f'<div class="field">Mailbox<b>{_e(mailbox)}, {access}</b></div>'
+        f'<div class="field">Time zone<b>{_e(ctx.zone.key)}</b></div></section>'
+        '<section class="panel" aria-labelledby="look-h"><h2 id="look-h">Appearance</h2>'
+        '<p class="s">How The Hub looks in this browser</p>'
+        f'<div class="opts" role="group" aria-label="Appearance">{options}</div></section>'
+        "</div>"
+    )
+    return shell("Settings - The Hub", "settings", data, ctx, main)

@@ -8,8 +8,11 @@
   cannot reach it through a DNS trick. A POST must carry its session's CSRF token, and come
   from the board's own origin when the browser says where it came from.
 - Approve and Reject call `runtime/actions.py`, the same code as `hugo actions`, with all of
-  6c's checks. Nothing here moves mail, calls the model, or talks to Discord.
-- Responses forbid scripts, frames, other origins, caching, and referrers.
+  6c's checks, and a label the owner picks is a correction through `learn/corrections.py`, as
+  `hugo correct` makes. Later only reorders this session's deck. Nothing here moves mail,
+  calls the model, or talks to Discord.
+- Responses allow only this server's own stylesheet and script (no inline script or style),
+  and forbid frames, other origins, caching, and referrers.
 """
 
 import hmac
@@ -30,13 +33,25 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs
 
-from hugo.board.page import board_page, login_page
-from hugo.board.views import board
+from hugo.board.page import (
+    FIXED_QUESTIONS,
+    LABEL_NAMES,
+    Context,
+    ask_page,
+    decisions_page,
+    email_page,
+    home_page,
+    jobs_page,
+    login_page,
+    settings_page,
+)
+from hugo.board.views import Hub, hub, mail_row
 from hugo.brain.db import BrainError
 from hugo.brain.store import Brain
 from hugo.config import AppConfig, check_board_address
+from hugo.learn.corrections import CorrectionError, correct, review_items
 from hugo.mail.policy import MailPolicyError
-from hugo.runtime.actions import approve, reject
+from hugo.runtime.actions import action, approve, reject
 from hugo.runtime.store import RUNTIME_SKILL, mark_shown, outbox
 from hugo.secret import Secret
 
@@ -50,6 +65,7 @@ CONTENT_SECURITY_POLICY = "; ".join(
     [
         "default-src 'none'",
         "style-src 'self'",
+        "script-src 'self'",
         "img-src 'self'",
         "form-action 'self'",
         "base-uri 'none'",
@@ -65,7 +81,14 @@ SECURITY_HEADERS = {
     "Cross-Origin-Resource-Policy": "same-origin",
     "Cross-Origin-Opener-Policy": "same-origin",
 }
-_ACTION = re.compile(r"/actions/(?P<id>[1-9]\d{0,9})/(?P<what>approve|reject)")
+_DECISION = re.compile(r"/decisions/(?P<kind>[ame])(?P<id>[1-9]\d{0,9})")
+PAGES = ("/", "/decisions", "/ask", "/email", "/jobs", "/settings")
+ASSETS = {
+    "/board.css": ("board.css", "text/css; charset=utf-8"),
+    "/board.js": ("board.js", "text/javascript; charset=utf-8"),
+    "/favicon.svg": ("favicon.svg", "image/svg+xml"),
+    "/favicon.ico": ("favicon.svg", "image/svg+xml"),
+}
 _TS_NAME = re.compile(r"[a-z0-9-]+\.[a-z0-9-]+\.ts\.net")
 
 
@@ -90,6 +113,7 @@ class Session:
     csrf: str
     created: float
     flash: tuple[str, str] | None = None
+    later: list[str] = field(default_factory=list)  # deck cards put off, oldest first
 
 
 @dataclass
@@ -272,17 +296,14 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
         def do_GET(self) -> None:
             if not self._guard():
                 return
-            path = self.path.split("?")[0]
-            if path == "/board.css":
-                self._asset("board.css", "text/css; charset=utf-8")
-                return
-            if path in ("/favicon.svg", "/favicon.ico"):
-                self._asset("favicon.svg", "image/svg+xml")
+            path, _, query = self.path.partition("?")
+            if path in ASSETS:
+                self._asset(*ASSETS[path])
                 return
             if path == "/login":
                 self._html(HTTPStatus.OK, login_page(error=None))
                 return
-            if path != "/":
+            if path not in PAGES:
                 self._plain(HTTPStatus.NOT_FOUND, "not found\n")
                 return
             session = app.session(self._sid())
@@ -290,25 +311,48 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                 self._redirect("/login")
                 return
             flash, session.flash = session.flash, None
+            args = {k: v[0] for k, v in parse_qs(query, max_num_fields=5).items()}
+            self._html(HTTPStatus.OK, self._page(path, args, session, flash))
+
+        def _page(
+            self, path: str, args: dict[str, str], session: Session, flash: tuple[str, str] | None
+        ) -> str:
+            config = app.config
             now = app.clock()
-            with app.brain() as brain:
-                data = board(
-                    brain,
-                    zone=app.config.runtime.zone,
-                    now=now,
-                    quiet_days=app.config.jobs.quiet_days,
-                )
-            self._html(
-                HTTPStatus.OK,
-                board_page(
-                    data,
-                    zone=app.config.runtime.zone,
-                    now=now,
-                    csrf=session.csrf,
-                    allow_moves=app.config.triage.allow_moves,
-                    flash=flash,
-                ),
+            ctx = Context(
+                zone=config.runtime.zone,
+                now=now,
+                csrf=session.csrf,
+                allow_moves=config.triage.allow_moves,
+                model=config.model.name,
+                flash=flash,
             )
+            with app.brain() as brain:
+                data: Hub = hub(
+                    brain,
+                    zone=ctx.zone,
+                    now=now,
+                    quiet_days=config.jobs.quiet_days,
+                    later=list(session.later),
+                )
+                owner = brain.owner().display_name if path == "/settings" else None
+            if path == "/decisions":
+                return decisions_page(data, ctx, selected=args.get("d"), mailbox=mailbox(config))
+            if path == "/ask":
+                question = args.get("q")
+                return ask_page(
+                    data,
+                    ctx,
+                    question=question if question in FIXED_QUESTIONS else None,
+                    typed="text" in args,
+                )
+            if path == "/email":
+                return email_page(data, ctx, show=args.get("show", "all"))
+            if path == "/jobs":
+                return jobs_page(data, ctx)
+            if path == "/settings":
+                return settings_page(data, ctx, owner=owner, mailbox=mailbox(config))
+            return home_page(data, ctx)
 
         def _asset(self, name: str, content_type: str) -> None:
             body = files("hugo.board").joinpath("static", name).read_bytes()
@@ -329,15 +373,20 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
             else:
                 session = app.session(self._sid())
                 assert session is not None  # _refuse_post checked it
-                match = _ACTION.fullmatch(path)
+                match = _DECISION.fullmatch(path)
                 if path == "/outbox/seen":
                     session.flash = self._seen()
+                    self._redirect("/")
                 elif match is not None:
-                    session.flash = self._decide(int(match.group("id")), match.group("what"))
+                    key = match.group("kind") + match.group("id")
+                    session.flash = self._decide(session, key, form)
+                    # Back to the same card: a refusal stays in view; a card that is gone
+                    # leaves the deck at its first card.
+                    self._redirect(
+                        "/decisions" if form.get("do") == "later" else f"/decisions?d={key}"
+                    )
                 else:
                     self._plain(HTTPStatus.NOT_FOUND, "not found\n")
-                    return
-                self._redirect("/")
 
         def _refuse_post(self) -> tuple[HTTPStatus, str] | None:
             """Why this POST is refused, or None. Only sign-in needs no session."""
@@ -385,24 +434,85 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                         mark_shown(brain, run, pending, now=app.clock())
             return ("good", "Notifications marked seen. Hugo stops reminding you about them.")
 
-        def _decide(self, action_id: int, what: str) -> tuple[str, str]:
+        def _decide(self, session: Session, key: str, form: dict[str, str]) -> tuple[str, str]:
+            what, choice = form.get("do", ""), form.get("choice", "")
+            if what == "later":
+                with app.lock:
+                    if key in session.later:
+                        session.later.remove(key)
+                    session.later.append(key)
+                return ("good", "Put off for now. It waits at the back of the deck.")
             with app.brain() as brain:
-                return self._decide_in(brain, action_id, what)
+                if key.startswith("a"):
+                    return self._decide_move(brain, int(key[1:]), what, choice)
+                if key.startswith("m") and what == "approve":
+                    return self._label(brain, int(key[1:]), choice)
+            return ("bad", "That decision has nothing to approve or reject.")
 
-        def _decide_in(self, brain: Brain, action_id: int, what: str) -> tuple[str, str]:
+        def _decide_move(
+            self, brain: Brain, action_id: int, what: str, choice: str
+        ) -> tuple[str, str]:
+            """Approve makes Hugo's move (refused while live moves are off), Leave and Reject
+            turn it down, and another label is a correction that also turns the move down."""
             config = app.config
             try:
-                if what == "approve":
+                if what == "approve" and choice == "move":
                     with brain.run(RUNTIME_SKILL, dry_run=not config.triage.allow_moves) as run:
                         approve(brain, run, [action_id], config=config, now=app.clock())
                     return ("good", f"Approved move {action_id}. The worker makes it shortly.")
+                if what == "approve" and choice.startswith("label:"):
+                    saved = self._label(brain, self._message_of(brain, action_id), choice)
+                    if saved[0] == "bad":
+                        return saved
+                elif not (what == "reject" or (what == "approve" and choice == "leave")):
+                    return ("bad", f"Move {action_id} was not changed: pick a choice first.")
                 with brain.run(RUNTIME_SKILL, dry_run=True) as run:
                     reject(brain, run, [action_id], now=app.clock())
-                return ("good", f"Rejected move {action_id}. Nothing will move.")
             except (MailPolicyError, BrainError) as exc:
                 return ("bad", f"Move {action_id} was not changed: {exc}")
+            if what == "approve" and choice.startswith("label:"):
+                return ("good", f"Saved your label and turned down move {action_id}.")
+            return ("good", f"Rejected move {action_id}. Nothing will move.")
+
+        def _message_of(self, brain: Brain, action_id: int) -> int:
+            item = action(brain, action_id)
+            row = brain.conn.execute(
+                "SELECT id FROM messages WHERE folder = ? AND uidvalidity = ? AND uid = ?",
+                (item.folder, item.uidvalidity, item.uid),
+            ).fetchone()
+            if row is None:
+                raise BrainError("the email is no longer in the ledger")
+            return int(row[0])
+
+        def _label(self, brain: Brain, message_id: int, choice: str) -> tuple[str, str]:
+            """The owner's label for one email, recorded as a correction, as `hugo correct`
+            records it. Nothing moves."""
+            label = choice.removeprefix("label:")
+            if not choice.startswith("label:") or label not in LABEL_NAMES:
+                return ("bad", "Pick a label first.")
+            mail = mail_row(brain, message_id)
+            if mail is None:
+                return ("bad", "That email is no longer in the ledger.")
+            try:
+                items = [i for i in review_items(brain, mail.run_id) if i.item_ref == mail.ref]
+                if not items:
+                    raise CorrectionError("the email is not in its triage run's log")
+                with brain.run("corrections", dry_run=True) as run:
+                    correct(brain, run, items[0], triage_run_id=mail.run_id, label=label)
+            except (CorrectionError, BrainError, ValueError) as exc:
+                return ("bad", f"Your label was not saved: {exc}")
+            return ("good", f"Saved: {LABEL_NAMES[label].lower()}. Hugo learns from it.")
 
     return Handler
+
+
+def mailbox(config: AppConfig) -> str:
+    """The kind of mailbox, from the mail server's name."""
+    host = config.mail.host.lower()
+    for word, name in (("yahoo", "Yahoo"), ("gmail", "Gmail"), ("outlook", "Outlook")):
+        if word in host:
+            return name
+    return config.mail.host
 
 
 def _cookie(value: str, *, max_age: int) -> str:

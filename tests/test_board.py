@@ -1,6 +1,7 @@
-"""Stage 6d: the private board. A real server on 127.0.0.1, in a thread, with the made-up
+"""Stage 6d: the private board, The Hub. A real server on 127.0.0.1, in a thread, with the made-up
 mailbox from `tests/board_world.py`; requests go through the real `http.client`."""
 
+import ast
 import http.client
 import re
 import socket
@@ -19,6 +20,7 @@ import pytest
 from hugo.board.commands import write_env_value
 from hugo.board.server import (
     FAILURES_ALLOWED,
+    PAGES,
     BoardApp,
     BoardTokenError,
     check_token,
@@ -27,6 +29,7 @@ from hugo.board.server import (
 from hugo.brain.store import Brain
 from hugo.cli import main
 from hugo.config import AppConfig, BoardConfig, ConfigError, RuntimeConfig, parse_config
+from hugo.model.client import ModelClient
 from hugo.secret import Secret
 from hugo.secrets_env import read_env
 from tests.board_world import seed
@@ -142,8 +145,11 @@ def test_every_page_needs_the_token(board: Board) -> None:
     status, headers, _ = board.request("GET", "/")
     assert (status, headers["Location"]) == (303, "/login")
     action = board.ids["action:102"]
-    for path in (f"/actions/{action}/approve", f"/actions/{action}/reject", "/outbox/seen"):
-        status, _, _ = board.request("POST", path, {"csrf": "x"})
+    for path in PAGES:
+        status, headers, _ = board.request("GET", path)
+        assert (status, headers["Location"]) == (303, "/login")
+    for path in (f"/decisions/a{action}", f"/decisions/m{action}", "/outbox/seen", "/logout"):
+        status, _, _ = board.request("POST", path, {"csrf": "x", "do": "reject"})
         assert status == 401
     status, headers, page = board.request("POST", "/login", {"token": "not-the-token"})
     assert status == 401
@@ -176,35 +182,59 @@ def test_the_token_must_be_long_and_present() -> None:
 # --- the page ------------------------------------------------------------------------------
 
 
-def test_the_board_shows_three_sections_escaped(board: Board) -> None:
-    page = board.sign_in()
-    for heading in ("Needs you", "Waiting for approval", "Recent"):
-        assert f">{heading}<" in page
-    assert "Alex Moreno" in page
-    assert "lease renewal" in page
-    assert "kept failing" in page  # the stuck job
-    assert "<script>" not in page  # an email's subject can never run as code
-    assert "&lt;script&gt;alert(&#x27;you won&#x27;)&lt;/script&gt;" in page
-    assert "Move</span> from" in page
-    assert "Hugo/Newsletters" in page
-    assert "Nothing is deleted, answered, or unsubscribed" in page
-    assert "Live moves are off" in page
-    assert page.count('disabled title="Live moves are off"') == 5
-    assert "code overruled the model" in page
-    assert "failed a check" in page
+def test_every_page_escapes_what_came_from_email(board: Board) -> None:
+    board.sign_in()
+    for path in [*PAGES, "/ask?q=today", "/ask?q=sort", "/ask?q=overdue", "/email?show=promo"]:
+        status, _, page = board.request("GET", path)
+        assert status == 200, path
+        assert "<script>" not in page, path  # a subject or company can never run as code
+        assert "<b>Initech" not in page, path
+    _, _, email = board.request("GET", "/email")
+    assert "&lt;script&gt;alert(&#x27;you won&#x27;)&lt;/script&gt;" in email
+    _, _, jobs = board.request("GET", "/jobs")
+    assert "&lt;b&gt;Initech&lt;/b&gt;" in jobs
+    _, _, today = board.request("GET", "/ask?q=today")
+    assert "&lt;script&gt;alert(&#x27;you won&#x27;)&lt;/script&gt;" in today
+    for key in deck_keys(board):
+        _, _, card = board.request("GET", f"/decisions?d={key}")
+        assert "<script>" not in card
 
 
-def test_responses_forbid_scripts_frames_and_caching(board: Board) -> None:
-    for path in ("/login", "/board.css"):
+def test_the_owner_name_is_escaped_in_settings(board: Board) -> None:
+    brain = Brain.open(board.db)
+    with brain.run("setup", dry_run=False) as run:
+        brain.set_owner(run, display_name='O\'Neil & "Co"', mail_address=None)
+    brain.close()
+    board.sign_in()
+    _, _, page = board.request("GET", "/settings")
+    assert "O&#x27;Neil &amp; &quot;Co&quot;" in page
+    assert "Yahoo, read-only" in page
+    assert "America/Chicago" in page
+
+
+def test_responses_allow_only_the_boards_own_script_and_style(board: Board) -> None:
+    for path in ("/login", "/board.css", "/board.js"):
         status, headers, _ = board.request("GET", path)
         assert status == 200
-        assert "default-src 'none'" in headers["Content-Security-Policy"]
-        assert "script-src" not in headers["Content-Security-Policy"]
+        policy = headers["Content-Security-Policy"]
+        assert "default-src 'none'" in policy
+        assert "script-src 'self'" in policy
+        assert "style-src 'self'" in policy
+        assert "unsafe" not in policy
         assert headers["X-Frame-Options"] == "DENY"
         assert headers["Cache-Control"] == "no-store"
-    _, _, page = board.request("GET", "/login")
-    assert "http://" not in page
-    assert "https://" not in page
+    board.sign_in()
+    for path in ("/login", *PAGES, "/ask?q=sort"):
+        _, _, page = board.request("GET", path)
+        assert "http://" not in page, path
+        assert "https://" not in page, path
+        assert "<script>" not in page, path
+        assert " style=" not in page, path
+        assert page.count("<script") == 1, path
+        assert '<script src="/board.js">' in page, path
+    _, _, script = board.request("GET", "/board.js")
+    for word in ("fetch(", "XMLHttpRequest", "WebSocket", "sendBeacon", "http", "eval("):
+        assert word not in script
 
 
 def test_the_session_cookie_is_http_only_and_same_site(board: Board) -> None:
@@ -227,10 +257,11 @@ def test_another_host_name_is_refused(board: Board) -> None:
 def test_a_post_without_the_csrf_token_is_refused(board: Board) -> None:
     board.sign_in()
     action = board.ids["action:102"]
-    status, _, _ = board.request("POST", f"/actions/{action}/reject", {"csrf": "wrong"})
-    assert status == 403
-    status, _, _ = board.request("POST", f"/actions/{action}/reject", {})
-    assert status == 403
+    for path in (f"/decisions/a{action}", "/outbox/seen", "/logout"):
+        status, _, _ = board.request("POST", path, {"csrf": "wrong", "do": "reject"})
+        assert status == 403
+        status, _, _ = board.request("POST", path, {"do": "reject"})
+        assert status == 403
     assert board.query("SELECT status FROM pending_actions WHERE id = ?", action)[0][0] == "pending"
 
 
@@ -246,7 +277,7 @@ def test_a_cross_site_post_is_refused(board: Board, headers: dict[str, str]) -> 
     board.sign_in()
     action = board.ids["action:102"]
     status, _, _ = board.request(
-        "POST", f"/actions/{action}/reject", {"csrf": board.csrf}, headers=headers
+        "POST", f"/decisions/a{action}", {"csrf": board.csrf, "do": "reject"}, headers=headers
     )
     assert status == 403
     assert board.query("SELECT status FROM pending_actions WHERE id = ?", action)[0][0] == "pending"
@@ -258,10 +289,11 @@ def test_a_cross_site_post_is_refused(board: Board, headers: dict[str, str]) -> 
 def test_approving_is_refused_while_live_moves_are_off(board: Board) -> None:
     board.sign_in()
     action = board.ids["action:102"]
-    status, headers, _ = board.post(f"/actions/{action}/approve")
-    assert (status, headers["Location"]) == (303, "/")
-    _, _, page = board.request("GET", "/")
+    status, headers, _ = board.post(f"/decisions/a{action}", do="approve", choice="move")
+    assert (status, headers["Location"]) == (303, f"/decisions?d=a{action}")
+    _, _, page = board.request("GET", f"/decisions?d=a{action}")
     assert "was not changed: live moves are off" in page
+    assert "live moves are off, so Approve is refused" in page
     row = board.query("SELECT status, decided_by FROM pending_actions WHERE id = ?", action)[0]
     assert tuple(row) == ("pending", None)
     assert board.query("SELECT count(*) FROM events WHERE kind = 'action_approved'")[0][0] == 0
@@ -270,7 +302,7 @@ def test_approving_is_refused_while_live_moves_are_off(board: Board) -> None:
 def test_approving_with_live_moves_on_makes_an_owner_event(live_board: Board) -> None:
     live_board.sign_in()
     action = live_board.ids["action:102"]
-    live_board.post(f"/actions/{action}/approve")
+    live_board.post(f"/decisions/a{action}", do="approve", choice="move")
     row = live_board.query(
         "SELECT status, decided_by, event_id FROM pending_actions WHERE id = ?", action
     )[0]
@@ -287,21 +319,80 @@ def test_approving_with_live_moves_on_makes_an_owner_event(live_board: Board) ->
     )
     assert [r[0] for r in logged] == ["owner"]
     # A second approval of the same action is refused by 6c: it is no longer pending.
-    live_board.post(f"/actions/{action}/approve")
-    _, _, page = live_board.request("GET", "/")
+    live_board.post(f"/decisions/a{action}", do="approve", choice="move")
+    _, _, page = live_board.request("GET", "/decisions")
     assert "is approved, not pending" in page
 
 
-def test_rejecting_works_with_live_moves_off(board: Board) -> None:
+@pytest.mark.parametrize(("do", "choice"), [("reject", ""), ("approve", "leave")])
+def test_rejecting_works_with_live_moves_off(board: Board, do: str, choice: str) -> None:
     board.sign_in()
     action = board.ids["action:103"]
-    board.post(f"/actions/{action}/reject")
+    board.post(f"/decisions/a{action}", do=do, choice=choice)
     row = board.query("SELECT status, decided_by FROM pending_actions WHERE id = ?", action)[0]
     assert tuple(row) == ("rejected", "owner")
-    _, _, page = board.request("GET", "/")
+    _, _, page = board.request("GET", "/decisions")
     assert f"Rejected move {action}" in page
-    assert page.count('formaction="/actions/') == 0  # approve stays disabled
-    assert "weeklyfold" not in page  # it left the waiting list
+    assert f"a{action}" not in deck_keys(board)  # it left the deck
+    assert board.query("SELECT count(*) FROM corrections")[0][0] == 0
+
+
+def test_a_different_label_is_an_owner_correction_and_moves_nothing(board: Board) -> None:
+    board.sign_in()
+    action = board.ids["action:103"]  # Hugo said newsletter
+    board.post(f"/decisions/a{action}", do="approve", choice="label:important")
+    row = board.query("SELECT status FROM pending_actions WHERE id = ?", action)[0]
+    assert row["status"] == "rejected"
+    fixed = board.query("SELECT source, hugo_label, label, uid FROM corrections")
+    assert [tuple(r) for r in fixed] == [("owner", "newsletter", "important", 103)]
+    logged = board.query(
+        "SELECT actor FROM raw_log WHERE kind = 'correction' AND item_ref LIKE 'yahoo:%'"
+    )
+    assert [r[0] for r in logged] == ["owner"]
+    assert board.query("SELECT count(*) FROM events WHERE kind = 'action_approved'")[0][0] == 0
+
+
+def test_labelling_an_email_hugo_could_not_decide(board: Board) -> None:
+    board.sign_in()
+    key = f"m{message_id(board, 105)}"
+    assert key in deck_keys(board)
+    _, _, card = board.request("GET", f"/decisions?d={key}")
+    assert "How should Hugo label this email?" in card
+    assert "alex.moreno@mailbox.example" in card
+    assert "lease renewal" in card
+    board.post(f"/decisions/{key}", do="approve", choice="label:personal")
+    fixed = board.query("SELECT hugo_label, label FROM corrections WHERE uid = 105")
+    assert [tuple(r) for r in fixed] == [(None, "personal")]
+    assert key not in deck_keys(board)
+    board.post(f"/decisions/{key}", do="approve", choice="label:nonsense")
+    assert board.query("SELECT count(*) FROM corrections")[0][0] == 1
+
+
+def test_later_puts_a_card_at_the_back_and_changes_nothing(board: Board) -> None:
+    board.sign_in()
+    first = deck_keys(board)[0]
+    before = board.query("SELECT count(*) FROM raw_log")[0][0]
+    board.post(f"/decisions/{first}", do="later")
+    keys = deck_keys(board)
+    assert keys[-1] == first
+    assert keys[0] != first
+    assert board.query("SELECT count(*) FROM raw_log")[0][0] == before
+    assert board.query("SELECT count(*) FROM pending_actions WHERE status = 'pending'")[0][0] == 5
+
+
+def test_the_deck_holds_moves_undecided_emails_and_stuck_jobs(board: Board) -> None:
+    board.sign_in()
+    keys = deck_keys(board)
+    assert sum(k.startswith("a") for k in keys) == 5
+    assert keys.count(f"m{message_id(board, 105)}") == 1
+    assert keys[-1] == f"e{board.ids['event']}"
+    _, _, page = board.request("GET", "/decisions?d=" + f"a{board.ids['action:201']}")
+    assert "Rescue this email from spam?" in page
+    assert "Hugo's pick" in page
+    assert "decided by fake-model on this PC" in page
+    assert "Approve" in page
+    assert "Reject" in page
+    assert "Later" in page
 
 
 def test_mark_seen_acknowledges_the_outbox(board: Board) -> None:
@@ -322,7 +413,7 @@ def test_an_idle_connection_does_not_hold_the_board_up(board: Board) -> None:
 
 def test_unknown_actions_are_not_found(board: Board) -> None:
     board.sign_in()
-    for path in ("/actions/abc/approve", "/actions/1/delete", "/actions/1/approve/x"):
+    for path in ("/decisions/abc", "/decisions/x1", "/decisions/a1/approve", "/actions/1/reject"):
         status, _, _ = board.post(path)
         assert status == 404
 
@@ -371,17 +462,125 @@ def test_hugo_board_token_does_not_print_the_token_unless_asked(
     assert main(["--config", str(config_file), "board", "token"]) == 0
 
 
-def test_the_jobs_section_shows_the_pipeline_next_steps_and_quiet_ones(board: Board) -> None:
-    page = board.sign_in()
-    jobs = page[page.index('id="jobs"') : page.index('id="recent"')]
-    assert "6 open applications, 2 ended." in jobs
-    for stage in ("Applied", "Screening", "Interviewing", "Offer", "Rejected", "Withdrawn"):
-        assert stage in jobs
-    assert "&lt;b&gt;Initech&lt;/b&gt;" in jobs
-    assert "<script>" not in jobs
-    assert "1 day overdue" in jobs
-    assert jobs.index("Fabrikam") < jobs.index("Woodgrove Bank")  # soonest first
-    quiet = jobs[jobs.index(">Quiet<") :]
-    assert "Contoso" in quiet
-    assert "18 days" in quiet
-    assert "Litware" not in quiet
+def test_the_jobs_page_shows_stage_next_step_and_quiet_ones(board: Board) -> None:
+    board.sign_in()
+    _, _, page = board.request("GET", "/jobs")
+    assert "6 open applications, 2 ended" in page
+    assert "Tailspin" not in page  # ended
+    assert '<span class="tag bad">1 day overdue</span>' in page  # Fabrikam
+    assert "Quiet for 18 days" in page  # Contoso
+    assert page.index("Woodgrove Bank") < page.index("Northwind") < page.index("Fabrikam")
+
+
+def test_home_shows_last_night_waiting_and_areas(board: Board) -> None:
+    home = board.sign_in()
+    assert "02:30 · dry run · 4 min 12 s" in home
+    assert '<div class="figure">8<small>emails sorted, none moved' in home
+    assert 'class="c-important"' in home  # the bar's important segment, in the accent
+    assert "Unsure, sent to you" in home
+    assert re.search(r'<span class="stamp">02:3\d · email</span>', home)
+    assert "Contoso has been quiet for 18 days" in board.request("GET", "/ask?q=overdue")[2]
+
+
+def test_later_areas_never_show_a_number(board: Board) -> None:
+    home = board.sign_in()
+    for name in ("Money", "Car", "House", "Health"):
+        card = home[home.index(f'data-later="{name}"') :]
+        card = card[: card.index("</div>")]
+        assert ">Later<" in card
+        assert not re.search(r"\d", card), card
+    nav = home[home.index("<nav") : home.index("</nav>")]
+    assert nav.count('<span class="later">Later</span>') == 4
+
+
+def test_the_email_page_filters_by_label(board: Board) -> None:
+    board.sign_in()
+    _, _, page = board.request("GET", "/email")
+    assert "Last night&#x27;s dry run, nothing was moved" in page
+    assert page.count("<tr>") == 9  # the header row and eight emails
+    _, _, promo = board.request("GET", "/email?show=promo")
+    assert promo.count("<tr>") == 3
+    _, _, needs = board.request("GET", "/email?show=needs")
+    assert needs.count("<tr>") == 2
+    assert "needs you" in needs
+
+
+def test_the_fixed_questions_never_call_the_model(
+    board: Board, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(*args: Any, **kwargs: Any) -> None:
+        raise AssertionError("the board called the model")
+
+    monkeypatch.setattr(ModelClient, "decide", refuse)
+    board.sign_in()
+    for key in ("today", "sort", "overdue"):
+        status, _, page = board.request("GET", f"/ask?q={key}")
+        assert status == 200
+        assert 'class="answer"' in page
+    _, _, typed = board.request("GET", "/ask?text=what+is+the+weather%3Cscript%3E")
+    assert "Free questions come later" in typed
+    assert "weather" not in typed  # typed text is never echoed
+
+
+def test_the_board_never_imports_the_model() -> None:
+    for name in ("server.py", "views.py", "page.py", "commands.py"):
+        tree = ast.parse((Path(__file__).parents[1] / "src/hugo/board" / name).read_text())
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module:
+                assert not node.module.startswith("hugo.model"), (name, node.module)
+
+
+def test_the_sphere_counts_come_from_the_database(board: Board) -> None:
+    board.sign_in()
+    _, _, page = board.request("GET", "/ask")
+    waiting = int(re.search(r'data-waiting="(\d+)"', page).group(1))  # type: ignore[union-attr]
+    assert 'data-running="0"' in page
+    assert f"idle · {waiting} waiting on you" in page
+    # 5 moves, 1 email, 1 stuck job, and 2 jobs: 1 overdue, 1 quiet.
+    assert waiting == 9
+    brain = Brain.open(board.db)
+    with brain.run("runtime", dry_run=True) as run:
+        for n in range(2):
+            brain.conn.execute(
+                "INSERT INTO events (source, source_id, kind, status, run_id, created_at, "
+                "not_before, updated_at) VALUES ('timer', ?, 'new_mail', 'running', ?, "
+                "'2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                (f"t{n}", run.id),
+            )
+    brain.close()
+    _, _, page = board.request("GET", "/ask")
+    assert 'data-running="2"' in page
+    assert f"working · 2 running · {waiting} waiting on you" in page
+
+
+def test_appearance_choices_are_offered_and_default_to_dark(board: Board) -> None:
+    board.sign_in()
+    _, _, page = board.request("GET", "/settings")
+    assert '<html lang="en" data-theme="dark">' in page
+    for key in ("dark", "light", "system"):
+        assert f'data-theme="{key}"' in page
+    assert 'class="opt on" data-theme="dark" aria-pressed="true"' in page
+    _, _, css = board.request("GET", "/board.css")
+    assert ':root[data-theme="light"]' in css
+    assert ':root[data-theme="system"]' in css
+    _, _, script = board.request("GET", "/board.js")
+    assert "localStorage" in script
+
+
+def deck_keys(board: Board) -> list[str]:
+    """The deck's card keys in order, read from the pager."""
+    keys: list[str] = []
+    _, _, page = board.request("GET", "/decisions")
+    while True:
+        here = re.search(r'action="/decisions/([ame]\d+)"', page)
+        if here is None:
+            return keys
+        keys.append(here.group(1))
+        after = re.search(r'href="/decisions\?d=([ame]\d+)" aria-label="Next"', page)
+        if after is None:
+            return keys
+        _, _, page = board.request("GET", f"/decisions?d={after.group(1)}")
+
+
+def message_id(board: Board, uid: int) -> int:
+    return int(board.query("SELECT id FROM messages WHERE uid = ?", uid)[0][0])

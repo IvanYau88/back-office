@@ -40,7 +40,8 @@ This file is the project's committed home for project-intrinsic agent knowledge:
 - Notifications: only `src/hugo/notify/discord.py` opens an HTTPS connection, Hugo's Discord bot, making only the requests `notify/policy.py` `check_request` allows (post a message, add its own reaction, list who reacted, in one channel), with a message `policy.message` builds from counts; never send stored text, and unit tests fail on any real HTTPS connection (`tests/conftest.py`).
   A reaction only acknowledges or snoozes an outbox entry: the reaction code must never import approvals, mail, or the model (`tests/test_reactions.py` checks this).
 - The board (`src/hugo/board/`) listens on 127.0.0.1, or a Tailscale address only with `[board] tailscale = true`; it escapes every stored value, needs the `.env` token and a CSRF token, and approves only through `runtime/actions.py`.
-  Screenshots and tests use the made-up mailbox in `tests/board_world.py`, never real mail.
+  Its CSP allows only its own `board.css` and `board.js`: never inline script or style, so draw with classes and inline SVG, and never a model call from the board (`tests/test_board.py` checks).
+  Screenshots and tests use the made-up mailbox in `tests/board_world.py` (`uv run python -m tests.board_demo`), never real mail.
 - Hugo is user-agnostic: code, stored values, prompts, docs, tests, and `hugo.toml` say "the owner" or `owner`, never a person's name.
   The owner's name lives only in `state.db`'s `owner` table (`hugo setup`), and only text for people and skill `{owner}` placeholders show it.
   `src/hugo/legacy.py` holds the old stored names, for migration 4 and old eval runs; never add a name anywhere else.

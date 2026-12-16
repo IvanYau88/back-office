@@ -1,270 +1,431 @@
-"""What the board shows, read from `state.db` by code. Nothing here calls the model or the
-mail server, and nothing here changes anything: approving and rejecting go through
-`runtime/actions.py`, as `hugo actions` does.
+"""What The Hub shows, read from `state.db` by code. Nothing here calls the model or the mail
+server, and nothing here changes anything: approving, rejecting, and corrections go through
+`runtime/actions.py` and `learn/corrections.py`, from `server.py`.
 
 Senders and subjects come from email headers, so they are untrusted text: the page escapes
 every one of them.
 """
 
-import json
 import sqlite3
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import date, datetime, timedelta
+from email.utils import parseaddr
 from zoneinfo import ZoneInfo
 
 from hugo.brain.mailstate import ACCOUNT
 from hugo.brain.store import Brain
-from hugo.jobsearch.store import OPEN_STAGES, STAGES, applications
+from hugo.jobsearch.store import STAGES, applications
 from hugo.runtime.clock import iso, parse_iso
+from hugo.runtime.scheduler import NIGHTLY_TIMER
+from hugo.runtime.store import lease, lease_is_dead, timer
 
-NEEDS_DAYS = 14
-MAX_ROWS = 50
-FRIENDLY_SKILLS = {
-    "yahoo-triage": "Mail triage",
-    "approved-actions": "Approved moves",
-    "discord-reactions": "Your Discord reactions",
-    "jobs-followup": "Job follow-ups",
-}
+TRIAGE_SKILL = "yahoo-triage"
+NEEDS_DAYS = 14  # how long an email Hugo could not decide stays on the deck
+MAX_ROWS = 200
+RESCUED = "Hugo/Rescued"
 
 
 @dataclass(frozen=True)
-class Email:
+class MailRow:
+    """One email a triage run decided: headers and Hugo's answer, never a body."""
+
+    id: int
+    folder: str
+    uidvalidity: int
+    uid: int
     sender: str
     subject: str
-    folder: str
-    when: str  # the email's Date header, as stored
     label: str | None
-    why: str  # why it is shown, in plain words
+    status: str  # labelled, needs_owner, or model_error
+    decided_by: str
+    planned_folder: str | None
+    moved_to: str | None
+    updated_at: str
+    run_id: str
+
+    @property
+    def ref(self) -> str:
+        return f"yahoo:{self.folder}:{self.uidvalidity}:{self.uid}"
+
+    @property
+    def needs_owner(self) -> bool:
+        return self.status != "labelled"
 
 
 @dataclass(frozen=True)
-class StuckJob:
-    event_id: int
-    kind: str
-    attempts: int
-    error: str | None
-    since: str
-
-
-@dataclass(frozen=True)
-class Waiting:
-    action_id: int
-    sender: str
-    subject: str
-    folder: str
-    target: str
-    label: str
-    proposed: str
-    expires: str
-
-
-@dataclass(frozen=True)
-class RunLine:
-    at: str
-    what: str
+class TriageRun:
+    id: str
+    started_at: str
+    finished_at: str | None
+    dry_run: bool
     status: str
-    counts: dict[str, int]
+    rows: list[MailRow]
+
+    @property
+    def seconds(self) -> int | None:
+        if not self.finished_at:
+            return None
+        return int((parse_iso(self.finished_at) - parse_iso(self.started_at)).total_seconds())
+
+    @property
+    def labels(self) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        for row in self.rows:
+            if not row.needs_owner and row.label:
+                counts[row.label] = counts.get(row.label, 0) + 1
+        return counts
+
+    @property
+    def sent_to_owner(self) -> int:
+        return sum(1 for row in self.rows if row.needs_owner)
+
+    @property
+    def moved(self) -> int:
+        return sum(1 for row in self.rows if row.moved_to)
 
 
 @dataclass(frozen=True)
-class JobCard:
+class Decision:
+    """One card on the Decisions deck. `key` names it in a URL: `a12` is pending action 12,
+    `m40` the email with ledger id 40 that Hugo could not decide, `e3` a stuck job."""
+
+    key: str
+    kind: str  # move, label, or stuck
+    at: str
+    sender: str = ""
+    subject: str = ""
+    folder: str = ""
+    target: str = ""
+    label: str | None = None
+    decided_by: str = "none"
+    status: str = ""  # the email's ledger status, or the job's kind
+    attempts: int = 0
+    error: str | None = None
+
+
+@dataclass(frozen=True)
+class Job:
     id: int
     company: str
     role: str
     stage: str
+    first_seen: str
     last_activity: str
     next_step_due: str | None
-    emails: int
     days_quiet: int  # whole days since the last news, in the owner's time zone
     days_to_next: int | None  # whole days until the next step; negative when overdue
 
 
 @dataclass
-class JobSearch:
-    by_stage: dict[str, list[JobCard]] = field(default_factory=dict)  # open stages, in order
-    closed: dict[str, int] = field(default_factory=dict)  # rejected, withdrawn, closed
-    upcoming: list[JobCard] = field(default_factory=list)  # open, with a next step, soonest
-    quiet: list[JobCard] = field(default_factory=list)  # open, no news for quiet_days or more
+class Jobs:
+    open: list[Job] = field(default_factory=list)  # most advanced stage first
+    ended: int = 0
     quiet_days: int = 14
 
     @property
-    def open(self) -> int:
-        return sum(len(cards) for cards in self.by_stage.values())
+    def overdue(self) -> list[Job]:
+        return [j for j in self.open if j.days_to_next is not None and j.days_to_next < 0]
+
+    @property
+    def quiet(self) -> list[Job]:
+        return sorted(
+            (j for j in self.open if j.days_quiet >= self.quiet_days),
+            key=lambda j: (-j.days_quiet, j.id),
+        )
+
+    @property
+    def upcoming(self) -> list[Job]:
+        return sorted(
+            (j for j in self.open if j.days_to_next is not None and j.days_to_next >= 0),
+            key=lambda j: (j.days_to_next or 0, j.id),
+        )
+
+    @property
+    def attention(self) -> list[Job]:
+        """Open applications that need a look: overdue first, then the quiet ones."""
+        seen = {j.id for j in self.overdue}
+        return self.overdue + [j for j in self.quiet if j.id not in seen]
+
+
+@dataclass(frozen=True)
+class Waiting:
+    """One line of "Waiting on you", with the moment it started waiting."""
+
+    at: str
+    area: str  # email, jobs, or runtime
+    title: str
+    detail: str
+    href: str
 
 
 @dataclass
-class Board:
-    emails: list[Email] = field(default_factory=list)
-    jobs: list[StuckJob] = field(default_factory=list)
-    unseen: int = 0  # outbox entries the owner has not acknowledged
-    waiting: list[Waiting] = field(default_factory=list)
-    runs: list[RunLine] = field(default_factory=list)
-    labels: dict[str, int] = field(default_factory=dict)
-    moved: int = 0
-    nudges: int = 0
-    unsure: list[Email] = field(default_factory=list)
-    day_start: str = ""
-    job_search: JobSearch = field(default_factory=JobSearch)
+class Hub:
+    run: TriageRun | None
+    decisions: list[Decision]
+    jobs: Jobs
+    waiting: list[Waiting]
+    running: int  # events the worker is running now
+    worker_alive: bool
+    next_triage: str | None
+    unseen: int  # notifications the owner has not acknowledged
+
+    @property
+    def needs_you(self) -> int:
+        """Emails on the deck: the ones Hugo could not decide."""
+        return sum(1 for d in self.decisions if d.kind == "label")
 
 
-def start_of_day(now: datetime, zone: ZoneInfo) -> datetime:
-    local = now.astimezone(zone)
-    return datetime.combine(local.date(), time(0, 0), tzinfo=zone).astimezone(UTC)
+def name_of(sender: str) -> str:
+    """The display name of a From header, or its address when it has none."""
+    name, address = parseaddr(sender)
+    return name or address or sender or "(no sender)"
 
 
-def job_search(brain: Brain, *, zone: ZoneInfo, now: datetime, quiet_days: int) -> JobSearch:
-    """The pipeline by stage, next steps, and quiet applications, from the jobs tables."""
-    result = JobSearch(
-        by_stage={stage: [] for stage in STAGES if stage in OPEN_STAGES}, quiet_days=quiet_days
-    )
-    counts = {
-        row["application_id"]: row["n"]
-        for row in brain.conn.execute(
-            "SELECT application_id, count(*) AS n FROM application_emails GROUP BY application_id"
-        )
-    }
-    today = now.astimezone(zone).date()
-    for app in applications(brain):
-        if not app.open:
-            result.closed[app.stage] = result.closed.get(app.stage, 0) + 1
-            continue
-        last = parse_iso(app.last_activity).astimezone(zone).date()
-        due = date.fromisoformat(app.next_step_due) if app.next_step_due else None
-        card = JobCard(
-            id=app.id,
-            company=app.company,
-            role=app.role,
-            stage=app.stage,
-            last_activity=app.last_activity,
-            next_step_due=app.next_step_due,
-            emails=counts.get(app.id, 0),
-            days_quiet=(today - last).days,
-            days_to_next=None if due is None else (due - today).days,
-        )
-        result.by_stage[app.stage].append(card)
-        if due is not None:
-            result.upcoming.append(card)
-        if card.days_quiet >= quiet_days:
-            result.quiet.append(card)
-    result.upcoming.sort(key=lambda c: (c.next_step_due or "", c.id))
-    result.quiet.sort(key=lambda c: (-c.days_quiet, c.id))
-    return result
-
-
-def board(brain: Brain, *, zone: ZoneInfo, now: datetime, quiet_days: int = 14) -> Board:
+def hub(
+    brain: Brain,
+    *,
+    zone: ZoneInfo,
+    now: datetime,
+    quiet_days: int = 14,
+    later: list[str] | None = None,
+) -> Hub:
+    """Everything the pages show, read once per request."""
+    run = last_triage_run(brain)
+    decks = decisions(brain, now=now, later=later or [])
+    jobs = job_search(brain, zone=zone, now=now, quiet_days=quiet_days)
     conn = brain.conn
-    today = iso(start_of_day(now, zone))
-    result = Board(day_start=today)
-    result.job_search = job_search(brain, zone=zone, now=now, quiet_days=quiet_days)
-    for row in conn.execute(
-        "SELECT sender, subject, folder, sent_at, label, status FROM messages "
-        "WHERE account = ? AND status IN ('needs_owner', 'model_error') AND moved_to IS NULL "
-        "AND updated_at >= ? ORDER BY updated_at DESC LIMIT ?",
-        (ACCOUNT, iso(now - timedelta(days=NEEDS_DAYS)), MAX_ROWS),
-    ):
-        why = (
-            "Hugo could not decide after its checks"
-            if row["status"] == "needs_owner"
-            else "the model could not be reached"
-        )
-        result.emails.append(_email(row, why))
-    for row in conn.execute(
-        "SELECT id, kind, attempts, last_error, updated_at FROM events "
-        "WHERE status = 'needs_owner' ORDER BY id DESC LIMIT ?",
-        (MAX_ROWS,),
-    ):
-        result.jobs.append(
-            StuckJob(row["id"], row["kind"], row["attempts"], row["last_error"], row["updated_at"])
-        )
-    result.unseen = conn.execute(
+    running = conn.execute("SELECT count(*) FROM events WHERE status = 'running'").fetchone()[0]
+    current = lease(brain)
+    nightly = timer(brain, NIGHTLY_TIMER)
+    unseen = conn.execute(
         "SELECT count(*) FROM outbox WHERE acked_at IS NULL AND status = 'pending'"
     ).fetchone()[0]
+    return Hub(
+        run=run,
+        decisions=decks,
+        jobs=jobs,
+        waiting=waiting(decks, jobs),
+        running=int(running),
+        worker_alive=current is not None and lease_is_dead(current, now=now) is None,
+        next_triage=nightly.next_due
+        if nightly is not None and nightly.status == "active"
+        else None,
+        unseen=int(unseen),
+    )
+
+
+def last_triage_run(brain: Brain) -> TriageRun | None:
+    """The newest triage run that decided at least one email still in the ledger."""
+    row = brain.conn.execute(
+        "SELECT r.* FROM runs r WHERE r.skill = ? AND EXISTS "
+        "(SELECT 1 FROM messages m WHERE m.run_id = r.id) "
+        "ORDER BY r.started_at DESC, r.rowid DESC LIMIT 1",
+        (TRIAGE_SKILL,),
+    ).fetchone()
+    if row is None:
+        return None
+    rows = [
+        _mail(m)
+        for m in brain.conn.execute(
+            "SELECT * FROM messages WHERE account = ? AND run_id = ? "
+            "ORDER BY updated_at DESC, id DESC LIMIT ?",
+            (ACCOUNT, row["id"], MAX_ROWS),
+        )
+    ]
+    return TriageRun(
+        id=row["id"],
+        started_at=row["started_at"],
+        finished_at=row["finished_at"],
+        dry_run=bool(row["dry_run"]),
+        status=row["status"],
+        rows=rows,
+    )
+
+
+def mail_row(brain: Brain, message_id: int) -> MailRow | None:
+    row = brain.conn.execute(
+        "SELECT * FROM messages WHERE id = ? AND account = ?", (message_id, ACCOUNT)
+    ).fetchone()
+    return _mail(row) if row is not None else None
+
+
+def decisions(brain: Brain, *, now: datetime, later: list[str]) -> list[Decision]:
+    """The deck: pending moves and emails Hugo could not decide, newest first, then stuck jobs.
+    Cards the owner put off with Later go to the back, in the order they were put off."""
+    conn = brain.conn
+    cards: list[Decision] = []
     for row in conn.execute(
-        "SELECT a.id, a.folder, a.target, a.label, a.created_at, a.expires_at, "
-        "coalesce(m.sender, '') AS sender, coalesce(m.subject, '') AS subject "
+        "SELECT a.id, a.folder, a.target, a.label, a.created_at, "
+        "coalesce(m.sender, '') AS sender, coalesce(m.subject, '') AS subject, "
+        "coalesce(m.decided_by, 'none') AS decided_by "
         "FROM pending_actions a LEFT JOIN messages m ON m.account = a.account "
         "AND m.folder = a.folder AND m.uidvalidity = a.uidvalidity AND m.uid = a.uid "
-        "WHERE a.status = 'pending' AND a.expires_at > ? ORDER BY a.id LIMIT 200",
-        (iso(now),),
+        "WHERE a.status = 'pending' AND a.expires_at > ? ORDER BY a.id LIMIT ?",
+        (iso(now), MAX_ROWS),
     ):
-        result.waiting.append(
-            Waiting(
-                action_id=row["id"],
+        cards.append(
+            Decision(
+                key=f"a{row['id']}",
+                kind="move",
+                at=row["created_at"],
                 sender=row["sender"],
                 subject=row["subject"],
                 folder=row["folder"],
                 target=row["target"],
                 label=row["label"],
-                proposed=row["created_at"],
-                expires=row["expires_at"],
+                decided_by=row["decided_by"],
             )
         )
     for row in conn.execute(
-        "SELECT r.started_at, r.skill, r.status, "
-        "(SELECT l.data FROM raw_log l WHERE l.run_id = r.id AND l.kind = 'run_finished' "
-        "ORDER BY l.id DESC LIMIT 1) AS data FROM runs r "
-        "WHERE r.started_at >= ? AND r.skill IN ('yahoo-triage', 'approved-actions', "
-        "'discord-reactions', 'jobs-followup') ORDER BY r.started_at DESC LIMIT 20",
-        (today,),
+        "SELECT m.* FROM messages m WHERE m.account = ? "
+        "AND m.status IN ('needs_owner', 'model_error') AND m.moved_to IS NULL "
+        "AND m.updated_at >= ? AND NOT EXISTS (SELECT 1 FROM corrections c "
+        "WHERE c.source = 'owner' AND c.folder = m.folder AND c.uidvalidity = m.uidvalidity "
+        "AND c.uid = m.uid AND c.at >= m.updated_at) ORDER BY m.updated_at, m.id LIMIT ?",
+        (ACCOUNT, iso(now - timedelta(days=NEEDS_DAYS)), MAX_ROWS),
     ):
-        result.runs.append(
-            RunLine(
-                at=row["started_at"],
-                what=FRIENDLY_SKILLS.get(row["skill"], row["skill"]),
-                status=row["status"],
-                counts=_counts(row["data"]),
+        mail = _mail(row)
+        cards.append(
+            Decision(
+                key=f"m{mail.id}",
+                kind="label",
+                at=mail.updated_at,
+                sender=mail.sender,
+                subject=mail.subject,
+                folder=mail.folder,
+                status=mail.status,
             )
         )
+    cards.sort(key=lambda d: d.at)
     for row in conn.execute(
-        "SELECT label, count(*) AS n FROM messages WHERE account = ? AND updated_at >= ? "
-        "AND label IS NOT NULL GROUP BY label ORDER BY n DESC, label",
-        (ACCOUNT, today),
+        "SELECT id, kind, attempts, last_error, updated_at FROM events "
+        "WHERE status = 'needs_owner' ORDER BY id LIMIT ?",
+        (MAX_ROWS,),
     ):
-        result.labels[row["label"]] = row["n"]
-    result.moved = conn.execute(
-        "SELECT count(*) FROM pending_actions WHERE status = 'done' AND done_at >= ?", (today,)
-    ).fetchone()[0]
-    result.nudges = conn.execute(
-        "SELECT count(*) FROM notify_sends WHERE status = 'sent' AND sent_at >= ?", (today,)
-    ).fetchone()[0]
-    for row in conn.execute(
-        "SELECT m.sender, m.subject, m.folder, m.sent_at, m.label, m.status, m.decided_by "
-        "FROM messages m WHERE m.account = ? AND m.updated_at >= ? AND m.status = 'labelled' "
-        "AND (m.decided_by = 'code' OR EXISTS (SELECT 1 FROM raw_log l JOIN runs r "
-        "ON r.id = l.run_id WHERE l.kind = 'check_failed' AND l.at >= ? "
-        "AND r.skill = 'yahoo-triage' AND l.item_ref = 'yahoo:' || m.folder || ':' "
-        "|| m.uidvalidity || ':' || m.uid)) ORDER BY m.updated_at DESC LIMIT ?",
-        (ACCOUNT, today, today, MAX_ROWS),
-    ):
-        why = (
-            "code overruled the model's answer"
-            if row["decided_by"] == "code"
-            else "the model's first answer failed a check"
+        cards.append(
+            Decision(
+                key=f"e{row['id']}",
+                kind="stuck",
+                at=row["updated_at"],
+                status=row["kind"],
+                attempts=row["attempts"],
+                error=row["last_error"],
+            )
         )
-        result.unsure.append(_email(row, why))
+    put_off = {key: index for index, key in enumerate(later)}
+    return sorted(cards, key=lambda d: put_off.get(d.key, -1))
+
+
+def job_search(brain: Brain, *, zone: ZoneInfo, now: datetime, quiet_days: int) -> Jobs:
+    """Open applications by stage, most advanced first, from the jobs tables."""
+    result = Jobs(quiet_days=quiet_days)
+    today = now.astimezone(zone).date()
+    order = {stage: index for index, stage in enumerate(STAGES)}
+    for app in applications(brain):
+        if not app.open:
+            result.ended += 1
+            continue
+        last = parse_iso(app.last_activity).astimezone(zone).date()
+        due = date.fromisoformat(app.next_step_due) if app.next_step_due else None
+        result.open.append(
+            Job(
+                id=app.id,
+                company=app.company,
+                role=app.role,
+                stage=app.stage,
+                first_seen=app.first_seen,
+                last_activity=app.last_activity,
+                next_step_due=app.next_step_due,
+                days_quiet=(today - last).days,
+                days_to_next=None if due is None else (due - today).days,
+            )
+        )
+    result.open.sort(key=lambda j: (-order[j.stage], j.id))
     return result
 
 
-def _email(row: sqlite3.Row, why: str) -> Email:
-    return Email(
-        sender=row["sender"] or "(no sender)",
-        subject=row["subject"] or "(no subject)",
-        folder=row["folder"],
-        when=row["sent_at"] or "",
-        label=row["label"],
-        why=why,
-    )
+def waiting(decks: list[Decision], jobs: Jobs) -> list[Waiting]:
+    """Decisions and job follow-ups, newest first."""
+    items: list[Waiting] = []
+    for card in decks:
+        if card.kind == "move":
+            verb = "Rescue" if card.target == RESCUED else "Move"
+            where = " from spam" if card.target == RESCUED else f" to {card.target}"
+            title = f"{verb} {name_of(card.sender)}{where}"
+            items.append(Waiting(card.at, "email", title, card.subject, f"/decisions?d={card.key}"))
+        elif card.kind == "label":
+            items.append(
+                Waiting(
+                    card.at,
+                    "email",
+                    f"{name_of(card.sender)}, {card.subject or '(no subject)'}",
+                    "Hugo couldn't decide after its checks"
+                    if card.status == "needs_owner"
+                    else "The model could not be reached",
+                    f"/decisions?d={card.key}",
+                )
+            )
+        else:
+            items.append(
+                Waiting(
+                    card.at,
+                    "runtime",
+                    f"{JOB_NAMES.get(card.status, card.status)} kept failing",
+                    f"Tried {card.attempts} times",
+                    f"/decisions?d={card.key}",
+                )
+            )
+    for job in jobs.attention:
+        if job.days_to_next is not None and job.days_to_next < 0:
+            late = -job.days_to_next
+            title = f"{job.company}: next step {late} day{'s' if late != 1 else ''} overdue"
+            at = job.next_step_due or job.last_activity
+        else:
+            title = f"{job.company} has been quiet for {job.days_quiet} days"
+            at = job.last_activity
+        detail = ", ".join(p for p in (job.role, f"{STAGE_WORDS[job.stage]}") if p)
+        items.append(Waiting(at, "jobs", title, detail, "/jobs"))
+    return sorted(items, key=lambda w: _sortable(w.at), reverse=True)
 
 
-def _counts(data: str | None) -> dict[str, int]:
-    if not data:
-        return {}
+JOB_NAMES = {
+    "triage_nightly": "Nightly triage",
+    "new_mail": "New-mail check",
+    "action_approved": "Approved move",
+    "discord_reaction": "Discord reaction",
+    "application_followup": "Application follow-up",
+}
+STAGE_WORDS = {
+    "applied": "applied",
+    "screening": "screening",
+    "interviewing": "interviewing",
+    "offer": "offer",
+}
+
+
+def _sortable(text: str) -> str:
+    """A stored time or a bare date, comparable as text in UTC."""
+    if len(text) == 10:
+        return f"{text}T00:00:00Z"
     try:
-        parsed = json.loads(data)
+        return iso(parse_iso(text))
     except ValueError:
-        return {}
-    return {
-        k: v
-        for k, v in parsed.items()
-        if isinstance(v, int) and not isinstance(v, bool) and k != "events"
-    }
+        return text
+
+
+def _mail(row: sqlite3.Row) -> MailRow:
+    return MailRow(
+        id=row["id"],
+        folder=row["folder"],
+        uidvalidity=row["uidvalidity"],
+        uid=row["uid"],
+        sender=row["sender"],
+        subject=row["subject"],
+        label=row["label"],
+        status=row["status"],
+        decided_by=row["decided_by"],
+        planned_folder=row["planned_folder"],
+        moved_to=row["moved_to"],
+        updated_at=row["updated_at"],
+        run_id=row["run_id"],
+    )
