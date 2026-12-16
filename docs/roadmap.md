@@ -110,6 +110,8 @@ QuantStats replaced the owner's qtmath package, because it already covers every 
 The owner wants Hugo to build screens on demand, such as a job-search pipeline or a portfolio risk view, not only a fixed dashboard.
 The design: the model designs the screen, and code fills in the facts.
 The first part is built: Ask Hugo answers free questions with screen plans (see "Ask Hugo's screen plans" in the README), drawn with The Hub's own CSS and inline SVG; OpenUI was not needed.
+The owner approved screen plans as finished on 2026-12-16 (commits `0bcb037`, `31279a4`, `32e5d97`; results in `docs/screen-plans-eval-2026-12-16.md`).
+Next tuning, on the dev set only: keep the summary on the tool the question asks about, and filter interviews by stage.
 - Still to come: the countdown and action-button blocks, and the fixed board's life tiles.
 - A catalog of building blocks: card, table, chart, countdown, comparison, action button.
 - The model answers with a screen plan in schema-constrained JSON: which blocks, in what layout, and where each block's data comes from, as references to typed tools (`query_items`, `get_due_soon`, `portfolio_metrics`, the job tracker).
