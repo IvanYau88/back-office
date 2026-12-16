@@ -100,6 +100,8 @@ It reads all important mail and lets its match decision set aside what is not jo
 
 The first part is built: holdings the owner types in, daily closes, QuantStats metrics, a starter screen, market headlines, and the Money tab (see "Money" in the README).
 QuantStats replaced the owner's qtmath package, because it already covers every metric and is free.
+The owner approved the Money tab and the Hub polish as finished on 2026-12-16 (commits `62550ed` through `e5670a1`).
+Next polish: model reasons that say why rather than repeat the code line, small chart labels and the Roth row on phones, the empty area in Home's "Last night" card, and the repeated start and end values under Ask charts.
 - Still to come: bank data from CSV or OFX imports, with SimpleFIN Bridge as an optional connector, all into `state.db`.
 - The model only explains stored numbers and never computes or types one.
 - Read-only: no brokerage or bank connection that can trade or move money.
