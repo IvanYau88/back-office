@@ -25,6 +25,7 @@ from hugo.config import DEV_SET, TEST_SET, AppConfig, ConfigError, load_config
 from hugo.evals.commands import add_eval_commands, set_argument
 from hugo.evals.dataset import EvalError
 from hugo.jobsearch.commands import add_jobs_commands
+from hugo.jobsearch.evals import JobsEvalError
 from hugo.learn.commands import add_learn_commands
 from hugo.mail.imap import MailClient, MailError
 from hugo.mail.policy import MailPolicyError
@@ -215,6 +216,7 @@ def main(argv: Sequence[str] | None = None, out: TextIO | None = None) -> int:
         SetupError,
         NotifyPolicyError,
         BoardTokenError,
+        JobsEvalError,
     ) as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 1

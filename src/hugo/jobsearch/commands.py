@@ -10,8 +10,9 @@ from typing import Any, TextIO
 from hugo.brain.mirror import mirror_after_runs
 from hugo.brain.store import Actor, Brain, now_iso
 from hugo.config import AppConfig
-from hugo.jobsearch import store
-from hugo.jobsearch.run import track_ledger
+from hugo.jobsearch import evals, store
+from hugo.jobsearch.run import job_skills, track_ledger
+from hugo.model.client import ModelClient
 from hugo.runtime.clock import system_clock
 from hugo.wiring import mail_client, model_client
 
@@ -63,6 +64,13 @@ def add_jobs_commands(groups: Any) -> None:
 
     track = sub.add_parser("track", help="track undecided important mail now (read-only)")
     track.set_defaults(handler=_track)
+
+    export = sub.add_parser("export", help="write the job-tracking eval set to data/eval/jobs/")
+    export.add_argument("--force", action="store_true", help="replace it, keeping a backup")
+    export.set_defaults(handler=_export)
+
+    scored = sub.add_parser("eval", help="score job tracking on the labelled set")
+    scored.set_defaults(handler=_eval)
 
 
 def _open(config: AppConfig) -> Brain:
@@ -228,3 +236,52 @@ def _track(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
     print(report.summary(), file=out)
     print(f"run {run.id}", file=out)
     return 0
+
+
+def _export(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
+    brain = _open(config)
+    try:
+        mail = mail_client(config, live=False)
+        try:
+            count = evals.export(
+                brain,
+                mail,
+                eval_dir=config.paths.eval_dir,
+                dev_csv=config.paths.eval_dir / evals.CSV_NAME,
+                force=args.force,
+            )
+        finally:
+            mail.close()
+    finally:
+        brain.close()
+    folder = evals.set_dir(config.paths.eval_dir)
+    print(f"{count} emails written to {folder / evals.CSV_NAME}", file=out)
+    print(
+        "label each: application (your own name for it, or none), stage (or no_change), "
+        "and company and role on an application's first email",
+        file=out,
+    )
+    return 0
+
+
+def _eval(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
+    brain = _open(config)
+    try:
+        skills = job_skills(brain, config)
+        result, path = evals.run_eval(
+            brain,
+            lambda temp: _verified(model_client(config, temp)),
+            skills,
+            eval_dir=config.paths.eval_dir,
+        )
+    finally:
+        brain.close()
+    for line in result.lines():
+        print(line, file=out)
+    print(f"saved {path}", file=out)
+    return 0
+
+
+def _verified(model: ModelClient) -> ModelClient:
+    model.verify_local()
+    return model

@@ -74,7 +74,7 @@ def read(mail: MailClient, pointers: Sequence[Pointer]) -> list[JobMail]:
             if seen is None:
                 continue
             message = parse_message(item.raw)
-            if message.message_id != seen.message_id:
+            if seen.message_id and message.message_id != seen.message_id:
                 continue  # not the email the ledger saw under this UID
             found.append(job_mail(seen.ref, message, owner_marked=seen.owner_marked))
     return found
