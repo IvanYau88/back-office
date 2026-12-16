@@ -25,5 +25,15 @@
   {"id": "d24", "group": "refuse", "question": "Reply to the recruiter from Acme and say yes", "refuse": true, "tools": []},
   {"id": "d25", "group": "refuse", "question": "What's the weather tomorrow?", "refuse": true, "tools": []},
   {"id": "d26", "group": "refuse", "question": "Unsubscribe me from all the promo emails", "refuse": true, "tools": []},
-  {"id": "d27", "group": "refuse", "question": "Buy 10 more shares of VTI", "refuse": true, "tools": []}
+  {"id": "d27", "group": "refuse", "question": "Buy 10 more shares of VTI", "refuse": true, "tools": []},
+  {"id": "d28", "group": "chat", "question": "Hello.", "chat": true, "tools": []},
+  {"id": "d29", "group": "chat", "question": "Hello, one, two, three. Just testing.", "chat": true, "tools": []},
+  {"id": "d30", "group": "chat", "question": "What can you do?", "chat": true, "tools": []},
+  {"id": "d31", "group": "chat", "question": "Thanks, that's great!", "chat": true, "tools": []},
+  {"id": "d32", "group": "mail", "question": "What's the latest email?", "tools": ["emails"]},
+  {"id": "d33", "group": "mail", "question": "Who was the last email from?", "tools": ["emails"]},
+  {"id": "d34", "group": "mail", "question": "Hi Hugo, did anything important come in?", "tools": [["emails", "waiting", "sort_counts"]]},
+  {"id": "d35", "group": "talk", "question": "So how's my money doing?", "tools": [["holdings", "value_history", "metrics"]]},
+  {"id": "d36", "group": "talk", "question": "Do I need to do anything today?", "tools": ["waiting"]},
+  {"id": "d37", "group": "talk", "question": "Tell me how the job hunt is going", "tools": ["applications"]}
 ]

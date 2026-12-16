@@ -620,6 +620,7 @@ def test_metric_tiles_carry_their_count_so_rows_lay_out_evenly(count: int) -> No
         ("Can you hear me?", Chat.TESTING),
         ("Thanks!", Chat.THANKS),
         ("thank you so much", Chat.THANKS),
+        ("Thanks, that's great!", Chat.THANKS),
         ("How are you?", Chat.HOW_ARE_YOU),
         ("What can you do?", Chat.CAPABILITIES),
         ("What can I ask you?", Chat.CAPABILITIES),

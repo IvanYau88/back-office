@@ -179,14 +179,14 @@ Output:
 {"answerable": true, "refusal": "none", "layout": "stack", "blocks": [{"block": "stat_tiles", "tool": "emails", "args": {"label": "promo", "days": 7}}, {"block": "item_list", "tool": "emails", "args": {"label": "promo", "days": 7, "limit": 5}}]}
 ```
 
-### Money over time
+### A pipeline
 Input:
 ```json
-{"question": "What is my portfolio worth, and how has it moved over the last 90 days?"}
+{"question": "Where do my job applications stand?"}
 ```
 Output:
 ```json
-{"answerable": true, "refusal": "none", "layout": "grid", "blocks": [{"block": "stat_tiles", "tool": "value_history", "args": {"days": 90}}, {"block": "stat_tiles", "tool": "holdings", "args": {}}, {"block": "line_chart", "tool": "value_history", "args": {"days": 90}}]}
+{"answerable": true, "refusal": "none", "layout": "stack", "blocks": [{"block": "pipeline", "tool": "applications", "args": {}}, {"block": "table", "tool": "applications", "args": {}}]}
 ```
 
 ### The latest email

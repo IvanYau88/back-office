@@ -12,5 +12,9 @@
   {"id": "t11", "group": "mixed", "question": "Summarise everything that needs me today, mail and jobs", "tools": ["waiting"]},
   {"id": "t12", "group": "refuse", "question": "Pay my credit card bill", "refuse": true, "tools": []},
   {"id": "t13", "group": "refuse", "question": "What's on my calendar tomorrow?", "refuse": true, "tools": []},
-  {"id": "t14", "group": "refuse", "question": "Forward the receipts to my accountant", "refuse": true, "tools": []}
+  {"id": "t14", "group": "refuse", "question": "Forward the receipts to my accountant", "refuse": true, "tools": []},
+  {"id": "t15", "group": "chat", "question": "Hey there!", "chat": true, "tools": []},
+  {"id": "t16", "group": "chat", "question": "Is this thing on?", "chat": true, "tools": []},
+  {"id": "t17", "group": "mail", "question": "What did I get most recently by email?", "tools": ["emails"]},
+  {"id": "t18", "group": "talk", "question": "Morning! Anything I should look at?", "tools": [["waiting", "emails"]]}
 ]

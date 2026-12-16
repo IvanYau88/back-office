@@ -88,6 +88,21 @@ _THANKS = {
     "see",
     "ya",
     "night",
+    "that's",
+    "that",
+    "it's",
+    "was",
+    "helpful",
+    "good",
+    "really",
+    "lovely",
+    "brilliant",
+    "excellent",
+    "alright",
+    "all",
+    "right",
+    "appreciate",
+    "appreciated",
 }
 _CAPABILITIES = {
     "what",
@@ -147,8 +162,22 @@ _KINDS: tuple[tuple[Chat, Callable[[set[str]], bool]], ...] = (
     (
         Chat.THANKS,
         lambda s: bool(
-            s & {"thanks", "thank", "cheers", "ta", "bye", "goodbye", "ok", "okay", "great", "cool"}
-            | s & {"nice", "perfect", "awesome", "got", "later", "night"}
+            s
+            & {
+                "thanks",
+                "thank",
+                "cheers",
+                "ta",
+                "bye",
+                "goodbye",
+                "ok",
+                "okay",
+                "great",
+                "cool",
+                "appreciate",
+            }
+            | s & {"nice", "perfect", "awesome", "got", "later", "night", "helpful", "lovely"}
+            | s & {"brilliant", "excellent", "alright", "appreciated"}
         ),
     ),
     (Chat.HOW_ARE_YOU, lambda s: "how" in s or bool(s & {"up", "sup"})),
