@@ -9,7 +9,7 @@ The plan and its rules are the "Voice" section of [`roadmap.md`](roadmap.md); th
 2. It posts the recording to the board (`POST /ask/voice`, CSRF token in a header), which relays it to the voice service on 127.0.0.1 (`hugo voice serve`).
 3. The voice service decodes it in memory with PyAV and transcribes it with faster-whisper; the recording is never written to disk or logged.
 4. The board stores the text as an ordinary Ask Hugo question, and the worker's `AskJob` answers it exactly like a typed one.
-5. `board.js` waits for the answer, draws it, and plays the reply from the board (`GET /ask/voice/reply`), which Piper reads from the checked summary or from a sentence code builds from the figures (`hugo.voice.reply`).
+5. `board.js` waits for the answer, draws it, and plays the reply from the board (`GET /ask/voice/reply`), which Piper reads in the voice picked in Settings: the same first-person reply the screen leads with (code's fixed text for small talk and refusals, or the model's checked reply), or "Here's what I found" and a sentence code builds from the figures (`hugo.voice.reply`).
 6. The call listens again; it never listens while Hugo speaks.
 
 ## Tools
@@ -57,6 +57,35 @@ mkdir -p data/voice/whisper-small.en data/voice/piper
 for f in config.json model.bin tokenizer.json vocabulary.txt; do curl -fL -o data/voice/whisper-small.en/$f $W/$f; done
 for f in en_US-ljspeech-high.onnx en_US-ljspeech-high.onnx.json MODEL_CARD; do curl -fL -o data/voice/piper/$f $P/$f; done
 uv run hugo voice say "What needs me today?" --out /tmp/hello.wav   # checks the pins, speaks, and hears it back
+```
+
+## Voices to pick from (2026-12-16)
+
+Settings lists every installed voice with a sample of the same two first-person sentences, and saves the pick in `state.db` (`owner.voice`); the board names it on each `/speak`, and the voice service loads it from its pinned files the first time.
+The default stays LJ until the owner picks another.
+`hugo.voice.files.VOICES` holds each voice's pins; only voices whose model card gives a licence that allows this use are listed.
+All are single-speaker, from `rhasspy/piper-voices` at revision `614fc090ceb399b07c52e6c9e4c8cc6523a44b9f`, in `data/voice/candidates/<voice>/` with their `MODEL_CARD`.
+
+| Voice | Key | Licence (model card) | Size |
+| --- | --- | --- | --- |
+| en_US-ljspeech-high (default) | ljspeech | Public domain (LJ Speech) | 109 MB |
+| en_US-kristin-medium | kristin | Public domain (LibriVox) | 61 MB |
+| en_US-joe-medium | joe | CC0 | 61 MB |
+| en_US-norman-medium | norman | Public domain (LibriVox) | 61 MB |
+| en_GB-cori-high | cori | Public domain (LibriVox) | 109 MB |
+| en_GB-jenny_dioco-medium | jenny | Jenny dataset: commercial use allowed if the voice is called "Jenny (Dioco)" | 61 MB |
+| en_GB-northern_english_male-medium | northern_english_male | CC BY-SA 4.0 (share-alike) | 61 MB |
+
+Skipped: lessac, hfc, ryan, semaine, l2arctic, and alan (non-commercial or all rights reserved); libritts_r and reza_ibrahim (fine-tuned from the non-commercial lessac); amy, danny, and kusal (no licence on their card).
+
+```bash
+cd ~/back-office
+P=https://huggingface.co/rhasspy/piper-voices/resolve/614fc090ceb399b07c52e6c9e4c8cc6523a44b9f/en
+for v in en_US/kristin/medium en_US/joe/medium en_US/norman/medium en_GB/cori/high en_GB/jenny_dioco/medium en_GB/northern_english_male/medium; do
+  name=$(echo $v | awk -F/ '{print $1"-"$2"-"$3}'); mkdir -p data/voice/candidates/$name
+  for f in $name.onnx $name.onnx.json MODEL_CARD; do curl -fL -o data/voice/candidates/$name/$f $P/$v/$f; done
+done
+uv run hugo voice samples   # checks the pins and writes data/voice/samples/<key>.wav
 ```
 
 ## Speech to text: CPU or GPU (2026-12-16)

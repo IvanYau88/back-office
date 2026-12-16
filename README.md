@@ -443,17 +443,21 @@ For your phone, [`deploy/README.md`](deploy/README.md) explains Tailscale: the b
 
 ### Ask Hugo's screen plans
 
-The model designs the screen, and code fills in every fact.
+Hugo answers in the first person, with a short reply first and the cards that back it below; the model designs the screen, and code fills in every fact.
+- Small talk (a greeting, thanks, "testing", "what can you do?") gets a fixed first-person reply from code (`screens/chat.py`), with no model call, when every word in it is small talk.
+- Ask Hugo shows the current conversation as a thread; "New chat" starts another, and the History menu (top left) reopens a past one. Each question belongs to a row of `conversations`.
 - The board stores the question in the `questions` table and adds an `ask_question` event; the event and `raw_log` carry only the question's id.
   The board never calls the model.
-- The worker plans it with one call (`skills/screen-plan.md`), which sees only the question and the catalog: blocks (summary, stat tiles, table, line chart, bar chart, stacked bar, item list, pipeline, comparison) and typed tools (the last sort, emails by label, sender or date, what waits on you, the runtime, applications, holdings, value history, metrics, screen matches, headlines).
+- The worker plans it with one call (`skills/screen-plan.md`), which sees only the question and the catalog: blocks (stat tiles, table, line chart, bar chart, stacked bar, item list, pipeline, comparison) and typed tools (the last sort, emails by label, sender or date, what waits on you, the runtime, applications, holdings, value history, metrics, screen matches, headlines).
   A plan names blocks, a layout, and for each block a tool and its arguments; it holds no value, and a text argument must be words from the question.
 - Code checks the plan: the schema, known blocks and tools, which block a tool can fill, each argument's type and range, and the sizes.
   A failed check is retried with its exact problems, twice, and then the answer is "I can't answer that yet" with the questions Hugo can answer, never a guess.
   A question that asks Hugo to do something (send, delete, buy) or needs data Hugo does not keep is refused, and a refused plan runs no tool.
 - The tools read `state.db` with the connection set to `query_only`, reuse the pages' own views, and open no network connection.
   The answer stores the fetched data, and the page draws it with The Hub's own CSS and inline SVG, escaping every value.
-- A plan with a summary block makes a second call with the question and that block's figures; code keeps the summary only if every number, date, and name in it is in those figures, never only in the question, and otherwise the block shows the figures.
+- Every answered plan makes a second call (`skills/screen-reply.md`) with the question and what its tools fetched: figures, and the first few rows, such as an email's sender, subject, label, stored excerpt, and whether it needs you, never its body.
+  Code keeps the reply only if every number, date, and name in it is in that data, never only in the question, and it never says "Hugo"; otherwise the cards show under "Here's what I found."
+  A call speaks the same reply.
   Neither call's answer is copied into `raw_log`, only its keys.
 
 Measure the planner on the written question sets in `evals/screen-questions/` (dev to tune on, test held out) against a throwaway made-up world:
@@ -464,7 +468,7 @@ uv run hugo screens eval --set dev --think both --db /tmp/hub-world/data/state.d
 ```
 
 Results go to `data/eval/screens/`.
-The first measurements are in [`docs/screen-plans-eval-2026-12-16.md`](docs/screen-plans-eval-2026-12-16.md): with thinking off, 93% of plans pass every check on the first try, all of them after the retries, at about 3 seconds a question.
+The first measurements are in [`docs/screen-plans-eval-2026-12-16.md`](docs/screen-plans-eval-2026-12-16.md), and the first-person replies and small talk in [`docs/ask-replies-eval-2026-12-16.md`](docs/ask-replies-eval-2026-12-16.md): on dev, every plan passes its checks on the first try but one, no reply is dropped, at about 4 seconds a question.
 
 ![An Ask Hugo answer with made-up data](docs/hub-ask-portfolio-dark.png)
 To try it in a browser on made-up data with the real local model, run `uv run python -m tests.board_demo --worker`.

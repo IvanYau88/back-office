@@ -243,7 +243,7 @@ a.area:hover { border-color: var(--line2); background: var(--hover); }
 .stage.small canvas { width: 192px; }
 /* History at the left, a new conversation at the right, above the thread. */
 .askbar { display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  min-height: 36px; }
+  min-height: 36px; padding: 0 max(40px, calc(50% - 400px)); }
 .hist { position: relative; }
 .hist summary { width: 36px; height: 36px; display: grid; place-items: center; list-style: none;
   border-radius: 8px; color: var(--t2); cursor: pointer;
@@ -449,6 +449,9 @@ h3.sub-h { margin: 24px 0 8px; }
 .share .track { display: block; width: 100%; height: 8px; border-radius: 4px;
   background: var(--s6); }
 .share .fill { fill: var(--accent); }
+/* An answer's bars carry longer names ("Unsure, sent to you"): a wider name column. */
+.block .share { grid-template-columns: minmax(88px, 168px) minmax(0, 1fr) 48px; }
+.block .share .name { display: block; text-overflow: ellipsis; }
 .share .n, .share .v { font: 12px/16px var(--mono); color: var(--t3);
   font-variant-numeric: tabular-nums; }
 .share .n { color: var(--t1); text-align: right; }
@@ -596,6 +599,7 @@ table.lots td.mono { font-family: var(--mono); }
   main:has(.chat) { padding-bottom: 0; display: flex; flex-direction: column; }
   .chat { flex: 1; height: auto; min-height: 0; }
   .msgs { overflow: visible; padding: 16px 0; mask-image: none; }
+  .askbar { padding: 0; }
   .ask { scroll-margin-top: 64px; }
   .composer { position: sticky; bottom: 0; z-index: 1; background: var(--bg);
     padding: 12px 0 max(16px, env(safe-area-inset-bottom)); }

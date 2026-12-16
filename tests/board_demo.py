@@ -124,6 +124,9 @@ def main() -> None:
                 (f"demo-{n}", run.id, iso(now), iso(now), iso(now)),
             )
     brain.close()
+    voices = REPO / "data" / "voice"
+    if voices.is_dir():  # Settings lists the voices on this PC and plays their samples
+        (config.paths.data_dir / "voice").symlink_to(voices, target_is_directory=True)
     if args.worker:
         threading.Thread(target=_answer_questions, args=(config,), daemon=True).start()
     if args.voice:

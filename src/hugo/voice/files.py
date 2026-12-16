@@ -133,9 +133,9 @@ VOICES: dict[str, Voice] = {
             "62ba183a504cfcd8816ec1b50ee856ed318ccc9dd22fd0bedd7d839c95dfa20e",
             "2d28804145e37cf6b277d17417769a2c84f6e4157273678dfe495240cc6e00e9",
             # The dataset allows commercial use if the voice is called "Jenny (Dioco)".
-            name="Jenny (Dioco) (UK, female)",
+            name="Jenny (Dioco), UK, female",
             accent="UK English, female",
-            licence="Jenny dataset licence: any use, credited as Jenny (Dioco)",
+            licence="Any use, credited as Jenny (Dioco)",
             size_mb=61,
         ),
         _candidate(
