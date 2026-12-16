@@ -543,10 +543,6 @@ table.lots td.mono { font-family: var(--mono); }
   .word { margin: 0 8px 0 0; padding: 0 4px; }
   .nav { flex-direction: row; }
   .nav a { height: 32px; padding: 0 10px; gap: 8px; white-space: nowrap; }
-  /* The bar fits the screen: the page you are on keeps its name, the others show their icon
-     and count, and their names stay for screen readers. */
-  .nav a:not(.on) .label { position: absolute; width: 1px; height: 1px; overflow: hidden;
-    clip-path: inset(50%); white-space: nowrap; }
   .nav .off, .group, .foot { display: none; }
   .nav.settings { margin: 0; }
   main { padding: 16px 20px 40px; }
@@ -565,11 +561,20 @@ table.lots td.mono { font-family: var(--mono); }
   .ask { scroll-margin-top: 64px; }
   .composer { position: sticky; bottom: 0; z-index: 1; background: var(--bg);
     padding: 12px 0 max(16px, env(safe-area-inset-bottom)); }
+  .composer::before { content: ""; position: absolute; left: 0; right: 0; bottom: 100%;
+    height: 24px; background: linear-gradient(to bottom, transparent, var(--bg));
+    pointer-events: none; }
   .screen.grid { grid-template-columns: minmax(0, 1fr); }
   .pipeline { grid-auto-flow: row; }
   .pipeline li, .pipeline li:first-child, .pipeline li:last-child { border-radius: 8px; }
   .opts { grid-template-columns: minmax(0, 1fr); }
   .mforms { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+/* Below the width every name fits, the page you are on keeps its name and the others show
+   their icon and count; their names stay for screen readers. */
+@media (max-width: 820px) {
+  .nav a:not(.on) .label { position: absolute; width: 1px; height: 1px; overflow: hidden;
+    clip-path: inset(50%); white-space: nowrap; }
 }
 @media (max-width: 480px) {
   .word { display: none; }
