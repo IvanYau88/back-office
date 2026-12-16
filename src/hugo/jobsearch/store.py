@@ -162,12 +162,19 @@ def by_thread(brain: Brain, message_ids: Sequence[str]) -> int | None:
     return None if row is None else live_application(brain, row["application_id"]).id
 
 
+# Links code may build on. A model's match may be wrong, and a sender or domain link built on it
+# would carry the mistake to every later email from there, so only these links count.
+_TRUSTED = "('new', 'thread', 'sender', 'domain', 'owner')"
+
+
 def by_sender(brain: Brain, address: str) -> int | None:
     """The live application mail from `address` already belongs to, if exactly one."""
     if not address:
         return None
     rows = brain.conn.execute(
-        "SELECT DISTINCT application_id FROM application_emails WHERE sender = ?", (address,)
+        "SELECT DISTINCT application_id FROM application_emails WHERE sender = ? "
+        f"AND linked_by IN {_TRUSTED}",
+        (address,),
     ).fetchall()
     return _one_live(brain, [row["application_id"] for row in rows])
 
@@ -177,7 +184,8 @@ def by_domain(brain: Brain, domain: str) -> int | None:
     if not domain:
         return None
     rows = brain.conn.execute(
-        "SELECT DISTINCT application_id FROM application_emails WHERE sender LIKE ? ESCAPE '\\'",
+        "SELECT DISTINCT application_id FROM application_emails WHERE sender LIKE ? ESCAPE '\\' "
+        f"AND linked_by IN {_TRUSTED}",
         ("%@" + domain.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_"),),
     ).fetchall()
     return _one_live(brain, [row["application_id"] for row in rows])

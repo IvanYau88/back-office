@@ -648,3 +648,31 @@ def _timer(brain: Brain, app_id: int) -> Timer:
     found = timer(brain, timer_name(app_id))
     assert found is not None
     return found
+
+
+def test_a_model_match_never_becomes_a_sender_link_for_later_mail(tmp_path: Path) -> None:
+    world = World(tmp_path, [])
+    app_id = _seed(world)
+    world.ollama.answers += [
+        json.dumps({"match": f"app-{app_id}"}),  # a wrong match by the model
+        json.dumps({"stage": "no_change"}),
+        json.dumps({"match": "not_job_related"}),  # the next one is asked, not linked by code
+    ]
+    report = world.track(
+        mail(
+            "v1",
+            sender="alerts@vpn.example",
+            name="VPN",
+            subject="Login",
+            sent_at="2026-12-02T00:00:00Z",
+        ),
+        mail(
+            "v2",
+            sender="alerts@vpn.example",
+            name="VPN",
+            subject="Login",
+            sent_at="2026-12-03T00:00:00Z",
+        ),
+    )
+    assert [e.outcome for e in report.emails] == ["linked", "not_job_related"]
+    assert world.ollama.answers == []
