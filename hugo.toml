@@ -73,3 +73,10 @@ quiet_days = 14      # an open application with no news this long gets one follo
 daily_at = "17:00"  # after the 15:00 Central close, so the day's closes are final
 brief_at = "07:30"  # after quiet hours end
 dir = "money"       # the committed universe and example rules; your rules: data/money-rules.toml
+# Your settings for the Money tab, shown there as "your setting". The targets are an aggressive
+# profile from common guidance: mostly broad funds, no single stock above about 10%.
+emergency_fund = 5000  # dollars your cash accounts should hold
+profile = "aggressive"
+core_target = 70       # percent of invested value in core funds (in money/universe.toml)
+single_stock_max = 10  # percent of invested value in any one stock
+rebalance_band = 5     # points a share may drift from its target before it is flagged

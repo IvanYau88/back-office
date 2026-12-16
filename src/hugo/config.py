@@ -279,10 +279,23 @@ class MoneyConfig:
     dir: Path
     daily_at: str = "17:00"
     brief_at: str = "07:30"
+    # The owner's own settings for the Money tab, shown there as "your setting". The target
+    # numbers are an aggressive profile from common guidance: mostly broad funds, no single
+    # stock above about 10%, and a rebalance once a share drifts about 5 points.
+    emergency_fund: float = 5000.0  # dollars the cash accounts should hold
+    profile: str = "aggressive"
+    core_target: int = 70  # percent of invested value in core funds; single stocks get the rest
+    single_stock_max: int = 10  # percent of invested value in any one stock
+    rebalance_band: int = 5  # points a share may drift from its target before it is flagged
 
     def __post_init__(self) -> None:
         local_time(self.daily_at)
         local_time(self.brief_at)
+        if not 0 <= self.emergency_fund <= 1e9:
+            raise ConfigError("[money] emergency_fund must be 0 or more dollars")
+        for name in ("core_target", "single_stock_max", "rebalance_band"):
+            if not 0 <= getattr(self, name) <= 100:
+                raise ConfigError(f"[money] {name} must be a percent from 0 to 100")
 
     @property
     def universe(self) -> Path:
@@ -339,7 +352,18 @@ _KNOWN_KEYS: dict[str, frozenset[str]] = {
     ),
     "board": frozenset({"listen", "port", "tailscale"}),
     "jobs": frozenset({"after_triage", "quiet_days"}),
-    "money": frozenset({"dir", "daily_at", "brief_at"}),
+    "money": frozenset(
+        {
+            "dir",
+            "daily_at",
+            "brief_at",
+            "emergency_fund",
+            "profile",
+            "core_target",
+            "single_stock_max",
+            "rebalance_band",
+        }
+    ),
 }
 
 
@@ -407,8 +431,22 @@ def parse_config(raw: dict[str, Any], *, base_dir: Path) -> AppConfig:
             else (base_dir / "money").resolve(),
             daily_at=_str(money, "daily_at", "money") if "daily_at" in money else "17:00",
             brief_at=_str(money, "brief_at", "money") if "brief_at" in money else "07:30",
+            **_money_settings(money),
         ),
     )
+
+
+def _money_settings(money: dict[str, Any]) -> dict[str, Any]:
+    """The Money tab's optional settings; a missing key keeps its default."""
+    found: dict[str, Any] = {}
+    if "emergency_fund" in money:
+        found["emergency_fund"] = _float(money, "emergency_fund", "money")
+    if "profile" in money:
+        found["profile"] = _str(money, "profile", "money")
+    for key in ("core_target", "single_stock_max", "rebalance_band"):
+        if key in money:
+            found[key] = _pos_int(money, key, "money", allow_zero=True)
+    return found
 
 
 def _runtime(section: dict[str, Any]) -> RuntimeConfig:

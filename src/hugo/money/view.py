@@ -5,19 +5,25 @@ Nothing here fetches, computes metrics, or calls a model.
 
 import dataclasses
 import json
-from collections.abc import Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
+from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from hugo.brain.store import Brain
+from hugo.config import MoneyConfig
 from hugo.money import holdings
-from hugo.money.holdings import KIND_NAMES
-from hugo.money.screen import RULE_TITLES
+from hugo.money.holdings import KIND_NAMES, AccountKind
+from hugo.money.screen import RULE_TITLES, RulesError, load_universe
 
 HEADLINES_SHOWN = 12
 BRIEF_HEADLINES = 3
+CHART_DAYS = 92  # the value chart shows about three months
+ALL = "all"
+# Common guidance: a broad US stock fund has swung about 15 to 20% a year.
+MARKET_SWING = (0.15, 0.20)
 
 
 def dollars(value: float, *, sign: bool = False) -> str:
@@ -30,6 +36,27 @@ def dollars(value: float, *, sign: bool = False) -> str:
 def percent(value: float, *, places: int = 1, sign: bool = False) -> str:
     text = f"{value * 100:.{places}f}%"
     return f"+{text}" if sign and value > 0 else text
+
+
+def rate(value: float) -> str:
+    """A rate as a bank quotes it: 0.035 is "3.5%", 0.0425 is "4.25%"."""
+    return f"{value * 100:.2f}".rstrip("0").rstrip(".") + "%"
+
+
+def whole(value: float, *, sign: bool = False) -> str:
+    """Dollars without cents, as the Money tab's summaries show them."""
+    text = f"${abs(value):,.0f}"
+    if round(value) < 0:
+        return f"-{text}"
+    return f"+{text}" if sign and round(value) > 0 else text
+
+
+def account_label(account: AccountRow | holdings.Account) -> str:
+    """An account's name, with its kind only when the name does not already say it."""
+    kind = account.kind_name if isinstance(account, AccountRow) else KIND_NAMES[account.kind]
+    if account.name.casefold() == kind.casefold():
+        return account.name
+    return f"{account.name} ({kind})"
 
 
 @dataclass(frozen=True)
@@ -53,6 +80,9 @@ class AccountRow:
     cash_as_of: str | None
     value: float | None
     gain: float | None
+    gain_pct: float | None = None
+    apy: float | None = None  # a cash account's newest APY, a fraction
+    apy_as_of: str | None = None
 
 
 @dataclass(frozen=True)
@@ -103,6 +133,78 @@ class Brief:
     new_matches: list[MatchRow]
 
 
+@dataclass(frozen=True)
+class RiskTile:
+    key: str
+    label: str
+    text: str
+    say: str  # what it means, in plain words, built from the numbers
+    source: str  # "computed" or "common guidance"
+    name: str  # the term a reader can look up
+    tone: str = ""
+
+
+@dataclass(frozen=True)
+class TargetRow:
+    name: str
+    share: float  # 0 to 1 of invested value
+    target: float  # the target, or the most one stock may be
+    limit: bool  # True: `target` is a most, not a target
+    flag: str  # "+12", "-12", "over", or ""
+    hot: bool  # drifted past the band, or over the most
+
+
+@dataclass
+class Targets:
+    rows: list[TargetRow]
+    next_step: str
+    scope_note: str  # whose holdings the shares are of
+
+
+@dataclass(frozen=True)
+class HoldingRow:
+    ticker: str
+    shares: float
+    lots: int
+    cost: float  # what the open shares cost, in total
+    value: float | None
+    gain: float | None
+    gain_pct: float | None
+
+
+@dataclass(frozen=True)
+class Meter:
+    """A value against a goal: an emergency fund against the owner's setting, or a year's Roth
+    contributions against the IRS limit (`goal` None when no limit is stored for the year)."""
+
+    label: str
+    value: float
+    goal: float | None
+    source: str
+    year: int | None = None
+
+
+@dataclass
+class Scope:
+    """What the Money tab shows for All accounts or for one account."""
+
+    key: str  # "all", or an account id
+    name: str
+    kind: str | None  # None for All accounts
+    lead: str
+    value: float | None
+    gain: float | None
+    gain_pct: float | None
+    day_return: float | None
+    day: str | None
+    series: list[tuple[str, float, float]]  # day, value, paid in (cost plus cash)
+    holdings: list[HoldingRow]
+    risk: list[RiskTile]
+    risk_note: str
+    targets: Targets | None
+    apy: float | None = None
+
+
 @dataclass
 class MoneyPage:
     accounts: list[AccountRow] = field(default_factory=list)
@@ -121,10 +223,19 @@ class MoneyPage:
     brief: Brief | None = None
     metrics_day: str | None = None
     value: float | None = None
+    scopes: dict[str, Scope] = field(default_factory=dict)
+    fund: Meter | None = None  # cash accounts against the emergency-fund setting
+    roth: Meter | None = None  # this year's Roth contributions against the IRS limit
+    profile: str = ""
+    band: int = 0
 
     @property
     def empty(self) -> bool:
         return not self.accounts
+
+    def scope(self, key: str | None) -> Scope | None:
+        """The chosen scope, or All accounts for a key that names none."""
+        return self.scopes.get(key or ALL) or self.scopes.get(ALL)
 
 
 _TILES = (
@@ -163,8 +274,12 @@ def _tone(key: str, value: float | None) -> str:
     return "good" if value > 0 else "bad" if value < 0 else ""
 
 
-def money(brain: Brain, *, zone: ZoneInfo, now: datetime) -> MoneyPage:
-    page = MoneyPage()
+def money(
+    brain: Brain, *, zone: ZoneInfo, now: datetime, settings: MoneyConfig | None = None
+) -> MoneyPage:
+    settings = settings or MoneyConfig(dir=Path("money"))
+    page = MoneyPage(profile=settings.profile, band=settings.rebalance_band)
+    apys = holdings.apys(brain)
     accounts = holdings.accounts(brain)
     lots = holdings.lots(brain)
     cash = holdings.cash_history(brain)
@@ -207,6 +322,9 @@ def money(brain: Brain, *, zone: ZoneInfo, now: datetime) -> MoneyPage:
                 cash_as_of=entries[-1].as_of.isoformat() if entries else None,
                 value=named.get("value"),
                 gain=named.get("gain") if named.get("cost") else None,
+                gain_pct=named.get("gain_pct"),
+                apy=apys[account.id].apy if account.id in apys else None,
+                apy_as_of=apys[account.id].as_of.isoformat() if account.id in apys else None,
             )
         )
     page.missing = sorted({lot.ticker for lot in lots if lot.open_shares > 0} - set(latest))
@@ -247,7 +365,300 @@ def money(brain: Brain, *, zone: ZoneInfo, now: datetime) -> MoneyPage:
     page.matches = matches(brain)
     page.headlines = headlines(brain, limit=HEADLINES_SHOWN)
     page.brief = brief(brain, total, page.matches, page.headlines)
+    today = now.astimezone(zone).date()
+    page.fund, page.roth = _meters(brain, page, settings, today)
+    _scopes(brain, page, metrics, latest, lots, cash, settings, _funds(settings))
     return page
+
+
+# --- the Money tab's scopes ------------------------------------------------------------------
+
+
+# The IRS limit on Roth IRA contributions, under age 50, by tax year: a dated constant from
+# the IRS's yearly announcement, never carried into a year it does not name.
+ROTH_LIMITS: dict[int, float] = {2025: 7000.0, 2026: 7500.0}
+
+
+def _funds(settings: MoneyConfig) -> frozenset[str]:
+    """Tickers the universe file lists as funds: the core funds of the targets."""
+    try:
+        return frozenset(load_universe(settings.universe).funds)
+    except RulesError:
+        return frozenset()
+
+
+def _meters(
+    brain: Brain, page: MoneyPage, settings: MoneyConfig, today: date
+) -> tuple[Meter | None, Meter | None]:
+    cash_accounts = [a for a in page.accounts if a.kind == AccountKind.CASH.value]
+    fund = None
+    if cash_accounts:
+        held = sum(a.cash or 0.0 for a in cash_accounts)
+        fund = Meter("Emergency fund", held, settings.emergency_fund, "your setting")
+    roth = None
+    if any(a.kind == AccountKind.ROTH_IRA.value for a in page.accounts):
+        made = sum(c.amount for c in holdings.contributions(brain, today.year))
+        limit = ROTH_LIMITS.get(today.year)
+        roth = Meter(f"Roth contributions {today.year}", made, limit, "IRS limit", year=today.year)
+    return fund, roth
+
+
+def _scopes(  # noqa: PLR0917 - what money() already read, passed on rather than read twice
+    brain: Brain,
+    page: MoneyPage,
+    metrics: Mapping[str, Mapping[str, float]],
+    latest: Mapping[str, tuple[str, float]],
+    lots: Sequence[holdings.Lot],
+    cash: Sequence[holdings.Cash],
+    settings: MoneyConfig,
+    funds: Collection[str],
+) -> None:
+    every = [a.id for a in page.accounts]
+    entries: list[tuple[str, str, str | None, list[int]]] = [(ALL, "All accounts", None, every)]
+    entries += [(str(a.id), a.name, a.kind, [a.id]) for a in page.accounts]
+    for key, name, kind, ids in entries:
+        scope_name = "total" if key == ALL else f"account:{key}"
+        named = metrics.get(scope_name, {})
+        rows = _holding_rows([lot for lot in lots if lot.account_id in ids], latest)
+        page.scopes[key] = Scope(
+            key=key,
+            name=name,
+            kind=kind,
+            lead="",
+            value=named.get("value"),
+            gain=named.get("gain") if named.get("cost") else None,
+            gain_pct=named.get("gain_pct"),
+            day_return=named.get("day_return"),
+            day=page.metrics_day,
+            series=_series(brain, scope_name, cash, ids),
+            holdings=rows,
+            risk=_risk_tiles(named),
+            risk_note=_risk_note(named, has_shares=bool(rows), has_metrics=bool(named)),
+            targets=_targets(rows, settings, funds),
+        )
+    whole_targets = page.scopes[ALL].targets
+    for key, scope in page.scopes.items():
+        if scope.targets is None and key != ALL and whole_targets is not None:
+            scope.targets = dataclasses.replace(whole_targets, scope_note="all accounts")
+        scope.lead = _lead(page, scope, lots)
+        if key != ALL:
+            account = next(a for a in page.accounts if str(a.id) == key)
+            scope.apy = account.apy
+
+
+def _series(
+    brain: Brain, scope: str, cash: Sequence[holdings.Cash], ids: Sequence[int]
+) -> list[tuple[str, float, float]]:
+    """About three months of value against what was paid in: the lots' cost plus cash, which
+    counts at face value, so the gap between the lines is the gain."""
+    rows = brain.conn.execute(
+        "SELECT day, value, cost FROM money_values WHERE scope = ? ORDER BY day", (scope,)
+    ).fetchall()
+    if not rows:
+        return []
+    start = (date.fromisoformat(rows[-1]["day"]) - timedelta(days=CHART_DAYS)).isoformat()
+    return [
+        (
+            row["day"],
+            row["value"],
+            row["cost"]
+            + sum(holdings.cash_on(cash, a, date.fromisoformat(row["day"])) for a in ids),
+        )
+        for row in rows
+        if row["day"] >= start
+    ]
+
+
+def _holding_rows(
+    lots: Sequence[holdings.Lot], latest: Mapping[str, tuple[str, float]]
+) -> list[HoldingRow]:
+    by: dict[str, list[holdings.Lot]] = {}
+    for lot in lots:
+        if lot.open_shares > 0:
+            by.setdefault(lot.ticker, []).append(lot)
+    rows = []
+    for ticker, group in by.items():
+        shares = sum(lot.open_shares for lot in group)
+        cost = sum(lot.open_shares * lot.cost_per_share for lot in group)
+        value = shares * latest[ticker][1] if ticker in latest else None
+        gain = value - cost if value is not None else None
+        rows.append(
+            HoldingRow(
+                ticker=ticker,
+                shares=shares,
+                lots=len(group),
+                cost=cost,
+                value=value,
+                gain=gain,
+                gain_pct=gain / cost if gain is not None and cost > 0 else None,
+            )
+        )
+    return sorted(rows, key=lambda r: (-(r.value or 0.0), r.ticker))
+
+
+def swing_words(volatility: float) -> str:
+    """The yearly swing against common guidance for the stock market, in words."""
+    low, high = MARKET_SWING
+    usual = f"the market's usual {low * 100:.0f} to {high * 100:.0f}%"
+    if volatility < low * 2 / 3:
+        return f"calmer than {usual}"
+    if volatility < low:
+        return f"a little calmer than {usual}"
+    if volatility <= high:
+        return f"about {usual}"
+    ratio = round(volatility / ((low + high) / 2) * 2) / 2
+    if ratio <= 1:
+        return f"a little more than {usual}"
+    times = "twice" if ratio == 2 else f"{ratio:g} times"
+    return f"about {times} {usual}"
+
+
+def _risk_tiles(named: Mapping[str, float]) -> list[RiskTile]:
+    vol = named.get("mix_volatility")
+    if vol is None:
+        return []
+    tiles = [
+        RiskTile(
+            "swing",
+            "Swing",
+            percent(vol, places=0),
+            swing_words(vol),
+            "common guidance",
+            "volatility, yearly",
+        )
+    ]
+    drop = named.get("mix_max_drawdown")
+    if drop is not None:
+        tiles.append(
+            RiskTile(
+                "fall",
+                "Worst fall",
+                percent(drop),
+                "from a high to the next low",
+                "computed",
+                "max drawdown",
+                "bad" if drop < 0 else "",
+            )
+        )
+    beta = named.get("mix_beta")
+    if beta is not None:
+        tiles.append(
+            RiskTile(
+                "beta",
+                "Moves with the market",
+                f"{beta:.2f}\N{MULTIPLICATION SIGN}",
+                f"a 10% market drop has meant about {abs(beta) * 10:.0f}% here",
+                "computed",
+                "beta vs VTI",
+            )
+        )
+    var = named.get("mix_var_95")
+    usd = named.get("mix_var_95_usd")
+    if var is not None:
+        dollars_said = f", about {whole(abs(usd))}" if usd is not None else ""
+        tiles.append(
+            RiskTile(
+                "var",
+                "A bad day",
+                percent(var),
+                f"1 day in 20 is this bad or worse{dollars_said}",
+                "computed",
+                "VaR 95%",
+            )
+        )
+    return tiles
+
+
+def _span(days: float) -> str:
+    if days >= 335:
+        return "the past year"
+    if days >= 56:
+        return f"{round(days / 30.44)} months"
+    weeks = round(days / 7)
+    return f"{weeks} week{'s' if weeks != 1 else ''}" if weeks >= 2 else f"{days:.0f} days"
+
+
+def _risk_note(named: Mapping[str, float], *, has_shares: bool, has_metrics: bool) -> str:
+    if not has_shares:
+        return "cash does not swing, so there are no risk numbers"
+    days = named.get("mix_days")
+    if days is None:
+        return "risk appears after the daily job fetches a few weeks of closes"
+    newest = sorted(k.split(":", 1)[1] for k in named if k.startswith("mix_new:"))
+    span = _span(days)
+    note = f"today's mix over {span}" + (f", {newest[0]} is new" if newest else "")
+    if "mix_volatility" not in named:
+        note += ": too few closes yet for risk numbers"
+    return note
+
+
+def _targets(
+    rows: Sequence[HoldingRow], settings: MoneyConfig, funds: Collection[str]
+) -> Targets | None:
+    invested = sum(r.value for r in rows if r.value is not None)
+    if invested <= 0:
+        return None
+    core = sum(r.value for r in rows if r.value is not None and r.ticker in funds) / invested
+    single = 1.0 - core
+    band = settings.rebalance_band / 100
+    core_target = settings.core_target / 100
+    most = settings.single_stock_max / 100
+
+    def bucket(name: str, share: float, target: float) -> TargetRow:
+        points = round((share - target) * 100)
+        return TargetRow(
+            name,
+            share,
+            target,
+            False,
+            f"{points:+d}" if points else "0",
+            abs(share - target) > band,
+        )
+
+    out = [
+        bucket("Core funds", core, core_target),
+        bucket("Single stocks", single, 1 - core_target),
+    ]
+    for row in rows:
+        if row.value is None or row.ticker in funds:
+            continue
+        share = row.value / invested
+        out.append(
+            TargetRow(row.ticker, share, most, True, "over" if share > most else "", share > most)
+        )
+    gaps = {"a core fund": core_target - core, "a single stock": (1 - core_target) - single}
+    under, gap = max(gaps.items(), key=lambda item: item[1])
+    if round(gap * 100) <= 0:
+        step = "Next contribution: both kinds are on target"
+    else:
+        step = (
+            f"Next contribution: putting it into {under} closes the biggest gap, "
+            f"{round(gap * 100)} points under target"
+        )
+    return Targets(out, step, "")
+
+
+def _lead(page: MoneyPage, scope: Scope, lots: Sequence[holdings.Lot]) -> str:
+    if scope.key == ALL:
+        count = len(page.accounts)
+        return f"{count} account{'s' if count != 1 else ''} · you enter holdings, Hugo never trades"
+    account = next(a for a in page.accounts if str(a.id) == scope.key)
+    parts = [account.name]
+    if account.kind != AccountKind.CASH.value and account.kind_name.casefold() not in (
+        account.name.casefold()
+    ):
+        parts.append(account.kind_name)
+    if account.kind == AccountKind.CASH.value:
+        parts.append("your emergency fund")
+        if account.apy is not None:
+            parts.append(f"{rate(account.apy)} APY")
+    elif account.kind == AccountKind.ROTH_IRA.value:
+        parts.append("long-term, tax-free growth")
+    else:
+        opened = [lot.bought_on for lot in lots if lot.account_id == account.id]
+        if opened:
+            parts.append(f"first lot {min(opened).strftime('%b %-d, %Y')}")
+    return " · ".join(parts)
 
 
 def _holdings_shares(page: MoneyPage, total: dict[str, float]) -> list[Share]:

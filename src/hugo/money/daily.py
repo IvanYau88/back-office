@@ -101,6 +101,17 @@ def run_daily(
     results = quant.compute(accounts, lots, cash, prices, benchmark=BENCHMARK)
     report.day = results.last_day
     if results.last_day is not None:
+        mix = quant.mix_risk(
+            accounts,
+            lots,
+            cash,
+            holdings.apys(brain),
+            prices,
+            benchmark=BENCHMARK,
+            end=results.last_day,
+        )
+        for scope, named in mix.items():
+            results.metrics.setdefault(scope, {}).update(named)
         store_results(brain, run, results)
 
     universe = screen.load_universe(config.money.universe)

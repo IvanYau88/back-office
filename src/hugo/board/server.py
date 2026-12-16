@@ -339,6 +339,7 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                     now=now,
                     quiet_days=config.jobs.quiet_days,
                     later=list(session.later),
+                    money_settings=config.money,
                 )
                 owner = brain.owner().display_name if path == "/settings" else None
                 asked = _asked(brain, args.get("id")) if path == "/ask" else None
@@ -355,7 +356,7 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
             pages: dict[str, Callable[[], str]] = {
                 "/email": lambda: email_page(data, ctx, show=args.get("show", "all")),
                 "/jobs": lambda: jobs_page(data, ctx),
-                "/money": lambda: money_page(data, ctx),
+                "/money": lambda: money_page(data, ctx, account=args.get("account")),
                 "/settings": lambda: settings_page(data, ctx, owner=owner, mailbox=mailbox(config)),
             }
             return pages.get(path, lambda: home_page(data, ctx))()

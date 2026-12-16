@@ -1,12 +1,13 @@
 """The Money tab and the morning brief card, drawn by code from `hugo.money.view`.
 
-Every number shown was entered by the owner, fetched, or computed by code; the model's only
-words are a screen match's one checked line, shown apart from the facts as Hugo's line. Charts
-are inline SVG with classes and attributes only (the board's CSP allows no inline style), and
-every stored value is escaped. A headline's link is shown only if it is http or https, which
-the schema also enforces.
+Every number and word shown was entered by the owner, fetched, or computed by code: the tab
+shows no model text. One page shows All accounts or one account, picked with `?account=`.
+Charts and bars are inline SVG with classes and attributes only (the board's CSP allows no
+inline style), and every stored value is escaped. A headline's link is shown only if it is
+http or https, which the schema also enforces.
 """
 
+import math
 from collections.abc import Sequence
 from datetime import date
 from html import escape
@@ -16,14 +17,18 @@ from hugo.money.view import (
     Brief,
     HeadlineRow,
     MatchRow,
+    Meter,
     MoneyPage,
-    Share,
+    Scope,
+    TargetRow,
+    Targets,
     dollars,
     percent,
+    rate,
+    whole,
 )
 
-CHART_W, CHART_H = 720, 220
-DD_H = 96
+CHART_W, CHART_H = 720, 220  # the screen plans' charts (`hugo.screens.render`)
 PAD_L, PAD_R, PAD_T, PAD_B = 64, 16, 12, 24
 MAX_POINTS = 1500
 HOVER_POINTS = 60
@@ -63,144 +68,108 @@ def _compact(value: float) -> str:
 # --- charts ------------------------------------------------------------------------------------
 
 
-def value_chart(series: Sequence[tuple[str, float, float]]) -> str:
-    """Value and cost over time: one y-axis in dollars, a legend, and the ends labelled."""
+HERO_W, HERO_H = 688, 248
+HERO_L, HERO_R, HERO_T, HERO_B = 52, 4, 28, 40  # room for y labels, the cost label, the dates
+
+
+def _nice_step(span: float, wanted: int = 3) -> float:
+    raw = span / wanted
+    power = 10 ** math.floor(math.log10(raw)) if raw > 0 else 1.0
+    for factor in (1, 2, 2.5, 5, 10):
+        if raw <= factor * power:
+            return factor * power
+    return 10 * power
+
+
+def _tick(value: float, step: float) -> str:
+    if abs(value) >= 1e6:
+        return f"${value / 1e6:.{1 if step < 1e6 else 0}f}M"
+    if abs(value) >= 1e3:
+        text = f"{value / 1e3:.1f}" if step % 1000 else f"{value / 1e3:.0f}"
+        return f"${text}k"
+    return f"${value:.0f}"
+
+
+def value_chart(series: Sequence[tuple[str, float, float]], *, cost_line: bool) -> str:
+    """Value over about three months, a line with a soft fill, against what was paid in as a
+    dashed line labelled at its end. Ticks are round dollars on a muted grid."""
     if len(series) < 2:
         return '<p class="empty">The chart starts after two closes.</p>'
     points = _thin(series, MAX_POINTS)
-    low = min(min(v, c) for _, v, c in points)
-    high = max(max(v, c) for _, v, c in points)
-    low, high = (low * 0.98, high * 1.02) if high > low else (low - 1, high + 1)
-    plot_w, plot_h = CHART_W - PAD_L - PAD_R, CHART_H - PAD_T - PAD_B
+    seen = [v for _, v, _ in points] + ([c for _, _, c in points] if cost_line else [])
+    low, high = min(seen), max(seen)
+    pad = (high - low) * 0.08 or max(high * 0.02, 1.0)
+    low, high = max(low - pad, 0.0), high + pad
+    plot_w, plot_h = HERO_W - HERO_L - HERO_R, HERO_H - HERO_T - HERO_B
+    bottom = HERO_T + plot_h
 
     def x(i: int) -> float:
-        return PAD_L + plot_w * i / (len(points) - 1)
+        return HERO_L + plot_w * i / (len(points) - 1)
 
     def y(value: float) -> float:
-        return PAD_T + plot_h * (1 - (value - low) / (high - low))
+        return HERO_T + plot_h * (1 - (value - low) / (high - low))
 
-    value_path = " ".join(f"{x(i):.1f},{y(v):.1f}" for i, (_, v, _) in enumerate(points))
-    cost_path = " ".join(f"{x(i):.1f},{y(c):.1f}" for i, (_, _, c) in enumerate(points))
+    step = _nice_step(high - low)
+    first = math.ceil(low / step) * step
+    ticks = [first + step * k for k in range(int((high - first) // step) + 1)]
     grid = "".join(
-        f'<line class="grid" x1="{PAD_L}" x2="{CHART_W - PAD_R}" y1="{y(v):.1f}" y2="{y(v):.1f}"/>'
-        f'<text class="axis" x="{PAD_L - 8}" y="{y(v) + 4:.1f}" text-anchor="end">'
-        f"{_e(_compact(v))}</text>"
-        for v in (low + (high - low) * k / 3 for k in range(4))
+        f'<line class="grid" x1="{HERO_L}" x2="{HERO_W - HERO_R}" y1="{y(v):.1f}" '
+        f'y2="{y(v):.1f}"/><text class="axis" x="0" y="{y(v) + 4:.1f}">{_e(_tick(v, step))}</text>'
+        for v in ticks
     )
-    dates = (
-        f'<text class="axis" x="{PAD_L}" y="{CHART_H - 6}">{_e(_short(points[0][0]))}</text>'
-        f'<text class="axis" x="{CHART_W - PAD_R}" y="{CHART_H - 6}" text-anchor="end">'
-        f"{_e(_short(points[-1][0]))}</text>"
-    )
+    line = " ".join(f"{x(i):.1f},{y(v):.1f}" for i, (_, v, _) in enumerate(points))
+    area = f"{x(0):.1f},{bottom} {line} {x(len(points) - 1):.1f},{bottom}"
+    last = points[-1]
+    cost = ""
+    if cost_line:
+        cost_points = " ".join(f"{x(i):.1f},{y(c):.1f}" for i, (_, _, c) in enumerate(points))
+        label_y = y(last[2]) - 8 if y(last[2]) - 8 > 12 else y(last[2]) + 16
+        cost = (
+            f'<polyline class="c-line" points="{cost_points}"/>'
+            f'<text class="axis" x="{HERO_W - HERO_R}" y="{label_y:.1f}" text-anchor="end">'
+            f"cost {_e(whole(last[2]))}</text>"
+        )
     hover = "".join(
-        f'<rect class="hit" x="{x(points.index(p)) - 6:.1f}" y="{PAD_T}" width="12" '
-        f'height="{plot_h}"><title>{_e(_day(p[0]))}: value {_e(dollars(p[1]))}, '
-        f"cost {_e(dollars(p[2]))}</title></rect>"
+        f'<rect class="hit" x="{x(points.index(p)) - 6:.1f}" y="{HERO_T}" width="12" '
+        f'height="{plot_h}"><title>{_e(_day(p[0]))}: value {_e(dollars(p[1]))}'
+        + (f", cost {_e(dollars(p[2]))}" if cost_line else "")
+        + "</title></rect>"
         for p in _thin(points, HOVER_POINTS)
     )
-    last = points[-1]
-    end = f'<circle class="v-dot" cx="{x(len(points) - 1):.1f}" cy="{y(last[1]):.1f}" r="4"/>'
-    return (
-        '<div class="chart-legend" aria-hidden="true"><span><i class="v-key"></i>Value</span>'
-        '<span><i class="c-key"></i>Cost</span></div>'
-        f'<svg class="chart" viewBox="0 0 {CHART_W} {CHART_H}" role="img" '
-        f'aria-label="Value {_e(dollars(last[1]))} against cost {_e(dollars(last[2]))} on '
-        f'{_e(_day(last[0]))}">{grid}{dates}'
-        f'<polyline class="c-line" points="{cost_path}"/>'
-        f'<polyline class="v-line" points="{value_path}"/>{end}{hover}</svg>'
+    mid = HERO_L + plot_w / 2
+    key_y = HERO_H - 6
+    legend = (
+        f'<line class="v-key" x1="{mid - 72}" x2="{mid - 56}" y1="{key_y - 4}" '
+        f'y2="{key_y - 4}"/><text class="axis" x="{mid - 48}" y="{key_y}">value</text>'
     )
-
-
-def drawdown_chart(series: Sequence[tuple[str, float]]) -> str:
-    if len(series) < 2:
-        return ""
-    points = _thin(series, MAX_POINTS)
-    deepest = min(d for _, d in points)
-    floor = min(deepest * 1.1, -0.01)
-    plot_w, plot_h = CHART_W - PAD_L - PAD_R, DD_H - PAD_T - PAD_B
-
-    def x(i: int) -> float:
-        return PAD_L + plot_w * i / (len(points) - 1)
-
-    def y(value: float) -> float:
-        return PAD_T + plot_h * (value / floor)
-
-    line = " ".join(f"{x(i):.1f},{y(d):.1f}" for i, (_, d) in enumerate(points))
-    area = f"{x(0):.1f},{PAD_T} {line} {x(len(points) - 1):.1f},{PAD_T}"
-    worst = min(range(len(points)), key=lambda i: points[i][1])
-    return (
-        f'<svg class="chart dd" viewBox="0 0 {CHART_W} {DD_H}" role="img" '
-        f'aria-label="Drawdown, deepest {_e(percent(deepest))} on {_e(_day(points[worst][0]))}">'
-        f'<line class="grid" x1="{PAD_L}" x2="{CHART_W - PAD_R}" y1="{PAD_T}" y2="{PAD_T}"/>'
-        f'<text class="axis" x="{PAD_L - 8}" y="{PAD_T + 4}" text-anchor="end">0%</text>'
-        f'<text class="axis" x="{PAD_L - 8}" y="{y(deepest) + 4:.1f}" text-anchor="end">'
-        f"{_e(percent(deepest, places=0))}</text>"
-        f'<polygon class="dd-area" points="{area}"/><polyline class="dd-line" points="{line}"/>'
-        f'<text class="axis" x="{PAD_L}" y="{DD_H - 6}">{_e(_short(points[0][0]))}</text>'
-        f'<text class="axis" x="{CHART_W - PAD_R}" y="{DD_H - 6}" text-anchor="end">'
-        f"{_e(_short(points[-1][0]))}</text></svg>"
-    )
-
-
-def shares(rows: Sequence[Share], label: str) -> str:
-    if not rows:
-        return '<p class="empty">No values yet.</p>'
-    items = "".join(
-        f'<div class="share"><span class="name">{_e(row.name)}'
-        f'<span class="v">{_e(dollars(row.value))}</span></span>'
-        f'<svg class="track" role="img" aria-label="{_e(row.name)} {_e(percent(row.share))}">'
-        f'<rect class="fill" width="{max(row.share * 100, 0.5):.2f}%" height="100%" rx="4"/>'
-        f'</svg><span class="n">{_e(percent(row.share))}</span></div>'
-        for row in rows
-    )
-    return f'<div class="shares" aria-label="{_e(label)}">{items}</div>'
-
-
-# --- pieces ----------------------------------------------------------------------------------
-
-
-def tiles(page: MoneyPage) -> str:
-    return "".join(
-        f'<div class="tile" title="{_e(t.hint)}"><span class="s">{_e(t.label)}</span>'
-        f'<span class="figure{" " + t.tone if t.tone else ""}">{_e(t.text)}</span>'
-        f'<span class="hint">{_e(t.hint)}</span></div>'
-        for t in page.tiles
-    )
-
-
-def match_row(match: MatchRow) -> str:
-    facts = "".join(
-        f'<span class="fact">{_e(name)} <b>{_e(value)}</b></span>'
-        for name, value in match.facts.items()
-    )
-    reason = (
-        f'<p class="said"><span class="who">Hugo</span>{_e(match.reason)}</p>'
-        if match.reason
-        else ""
-    )
-    new = '<span class="tag key">new</span>' if match.new else ""
-    name = f'<span class="sub">{_e(match.name)}</span>' if match.name else ""
-    return (
-        f'<li class="match"><div class="m-head"><b class="mono">{_e(match.ticker)}</b>'
-        f'{name}{new}</div><div class="facts">{facts}</div>{reason}</li>'
-    )
-
-
-def matches_panel(found: Sequence[MatchRow]) -> str:
-    if not found:
-        body = '<p class="empty">No matches today.</p>'
-    else:
-        groups: dict[str, list[MatchRow]] = {}
-        for match in found:
-            groups.setdefault(match.title, []).append(match)
-        body = "".join(
-            f'<h3>{_e(title)}</h3><ul class="matches">{"".join(map(match_row, rows))}</ul>'
-            for title, rows in groups.items()
+    if cost_line:
+        legend += (
+            f'<line class="c-key" x1="{mid + 4}" x2="{mid + 20}" y1="{key_y - 4}" '
+            f'y2="{key_y - 4}"/><text class="axis" x="{mid + 28}" y="{key_y}">cost</text>'
         )
+    said = f"Value {dollars(last[1])} on {_day(last[0])}" + (
+        f", against cost {dollars(last[2])}" if cost_line else ""
+    )
     return (
-        '<section class="panel" aria-labelledby="screen-h"><div class="run-head">'
-        '<h2 id="screen-h">Screen</h2><span class="stamp">found by code, not advice</span>'
-        f"</div>{body}</section>"
+        f'<svg class="hero-chart" viewBox="0 0 {HERO_W} {HERO_H}" role="img" '
+        f'aria-label="{_e(said)}"><defs><linearGradient id="v-fill" x1="0" x2="0" y1="0" '
+        'y2="1"><stop class="v-fill-top" offset="0"/><stop class="v-fill-end" offset="1"/>'
+        f'</linearGradient></defs>{grid}<polygon class="v-area" points="{area}"/>{cost}'
+        f'<polyline class="v-line" points="{line}"/>'
+        f'<circle class="v-dot" cx="{x(len(points) - 1):.1f}" cy="{y(last[1]):.1f}" r="4"/>'
+        f'<text class="axis" x="0" y="{key_y}">{_e(_short(points[0][0]))}</text>'
+        f'<text class="axis" x="{HERO_W - HERO_R}" y="{key_y}" text-anchor="end">'
+        f"{_e(_short(last[0]))}</text>{legend}{hover}</svg>"
+    )
+
+
+def meter(share: float, label: str) -> str:
+    """A bar toward a goal, drawn as SVG so its width needs no inline style."""
+    width = min(max(share, 0.0), 1.0) * 100
+    fill = f'<rect class="fill" width="{width:.2f}%" height="100%" rx="4"/>' if width else ""
+    return (
+        f'<svg class="meter" role="img" aria-label="{_e(label)}">'
+        f'<rect class="track" width="100%" height="100%" rx="4"/>{fill}</svg>'
     )
 
 
@@ -221,61 +190,255 @@ def headline_row(item: HeadlineRow) -> str:
     )
 
 
-def headlines_panel(items: Sequence[HeadlineRow]) -> str:
-    body = (
-        f'<ul class="newslist">{"".join(map(headline_row, items))}</ul>'
-        if items
-        else '<p class="empty">No headlines yet. The daily job reads the feeds.</p>'
+def _tone(value: float | None) -> str:
+    if value is None or round(value * 1000) == 0:
+        return ""
+    return "good" if value > 0 else "bad"
+
+
+def _src(source: str, name: str) -> str:
+    return f'<span class="src"><b>{_e(source)}</b> · {_e(name)}</span>'
+
+
+def picker(page: MoneyPage, chosen: Scope) -> str:
+    """The account picker: a GET form, so `?account=` names the choice; board.js submits it on
+    change and remembers it in this browser."""
+    options = "".join(
+        f'<option value="{_e(scope.key)}"{" selected" if scope.key == chosen.key else ""}>'
+        f"{_e(scope.name)}</option>"
+        for scope in page.scopes.values()
     )
     return (
-        '<section class="panel" aria-labelledby="news-h"><div class="run-head">'
-        '<h2 id="news-h">Headlines</h2><span class="stamp">as published</span></div>'
+        '<form class="pick" method="get" action="/money"><label><span class="sr">Account</span>'
+        f'<select name="account" data-pick="money">{options}</select></label>'
+        '<noscript><button class="btn small" type="submit">Show</button></noscript></form>'
+    )
+
+
+def hero(page: MoneyPage, scope: Scope, today: str) -> str:
+    if scope.value is None:
+        return '<p class="empty">No values yet: the daily job computes them.</p>'
+    parts = [f'<span class="big">{_e(whole(scope.value))}</span>']
+    if scope.kind == AccountKind.CASH.value:
+        fund = page.fund
+        if fund is not None and fund.goal:
+            tone = "good" if scope.value >= fund.goal else ""
+            parts.append(
+                f'<span class="chg {tone}">{_e(whole(scope.value))} of '
+                f"{_e(whole(fund.goal))} target</span>"
+            )
+        if scope.apy:
+            monthly = scope.value * scope.apy / 12
+            parts.append(
+                f'<span class="chg muted">about {_e(whole(monthly))} interest a month at '
+                f"{_e(rate(scope.apy))}</span>"
+            )
+        else:
+            parts.append('<span class="chg muted">no APY entered yet</span>')
+    else:
+        if scope.gain is not None:
+            pct = f" ({percent(scope.gain_pct, sign=True)})" if scope.gain_pct is not None else ""
+            parts.append(
+                f'<span class="chg {_tone(scope.gain)}">'
+                f"{_e(whole(scope.gain, sign=True))}{_e(pct)} vs cost</span>"
+            )
+        if scope.day_return is not None and scope.day:
+            when = "today" if scope.day == today else _short(scope.day)
+            parts.append(
+                f'<span class="chg muted">{_e(when)} '
+                f"{_e(percent(scope.day_return, sign=True))}</span>"
+            )
+    has_cost = bool(scope.holdings)
+    return (
+        f'<div class="hero">{"".join(parts)}</div>{value_chart(scope.series, cost_line=has_cost)}'
+    )
+
+
+def _fund_meter(fund: Meter) -> str:
+    goal = fund.goal or 0.0
+    share = fund.value / goal if goal else 1.0
+    said = f"{whole(fund.value)} of {whole(goal)} target"
+    return f'{meter(share, said)}<span class="src">{_e(said)} · <b>{_e(fund.source)}</b></span>'
+
+
+def _roth_meter(roth: Meter) -> str:
+    if roth.goal is None:
+        return (
+            f'<div class="acct-row"><span>{_e(roth.label)}</span>'
+            f'<span class="mono">{_e(whole(roth.value))}</span></div>'
+            f'<span class="src">no IRS limit stored for {roth.year}</span>'
+        )
+    left = roth.goal - roth.value
+    said = f"{whole(left)} left this year" if left >= 0 else f"{whole(-left)} over the limit"
+    return (
+        f'<div class="acct-row"><span>{_e(roth.label)}</span><span class="mono">'
+        f"{_e(whole(roth.value))} of {_e(whole(roth.goal))}</span></div>"
+        f"{meter(roth.value / roth.goal, f'{whole(roth.value)} of {whole(roth.goal)}')}"
+        f'<span class="src{" bad" if left < 0 else ""}">{_e(said)} · '
+        f"<b>{_e(roth.source)}</b></span>"
+    )
+
+
+def accounts_panel(page: MoneyPage) -> str:
+    cash_ids = [a.id for a in page.accounts if a.kind == AccountKind.CASH.value]
+    items = []
+    for account in page.accounts:
+        value = whole(account.value) if account.value is not None else "-"
+        head = (
+            f'<div class="acct-row"><span>{_e(account.name)}</span>'
+            f'<span class="mono">{_e(value)}</span></div>'
+        )
+        if account.kind == AccountKind.CASH.value:
+            apy = (
+                f'<span class="stamp" title="as of {_e(_day(account.apy_as_of or ""))}">'
+                f"{_e(rate(account.apy))} APY · emergency fund</span>"
+                if account.apy is not None
+                else '<span class="stamp">emergency fund · no APY entered</span>'
+            )
+            body = apy
+            if page.fund is not None and account.id == cash_ids[-1]:
+                body += _fund_meter(page.fund)
+        elif account.gain_pct is not None:
+            body = (
+                f'<span class="chg {_tone(account.gain_pct)}">'
+                f"{_e(percent(account.gain_pct, sign=True))} vs cost</span>"
+            )
+        else:
+            body = '<span class="stamp">no cost yet</span>'
+        items.append(f'<div class="acct">{head}{body}</div>')
+    if page.roth is not None:
+        items.append(f'<div class="acct">{_roth_meter(page.roth)}</div>')
+    return (
+        '<section class="panel accts" aria-labelledby="accts-h"><h2 id="accts-h">Accounts</h2>'
+        f"{''.join(items)}</section>"
+    )
+
+
+def risk_section(scope: Scope) -> str:
+    tiles = "".join(
+        f'<div class="rtile"><span class="lbl">{_e(t.label)}</span>'
+        f'<span class="v{" " + t.tone if t.tone else ""}">{_e(t.text)}</span>'
+        f'<span class="say">{_e(t.say)}</span>{_src(t.source, t.name)}</div>'
+        for t in scope.risk
+    )
+    grid = f'<div class="risk">{tiles}</div>' if tiles else ""
+    return (
+        '<section class="risk-sec" aria-labelledby="risk-h"><h2 class="sec" id="risk-h">'
+        f'Risk, in plain words<span class="stamp">{_e(scope.risk_note)}</span></h2>'
+        f"{grid}</section>"
+    )
+
+
+def targets_panel(page: MoneyPage, targets: Targets | None) -> str:
+    stamp = f"{page.profile} profile · rebalance past {page.band} points · not advice"
+    if targets is None:
+        body = '<p class="empty">Targets appear once a holding has a price.</p>'
+    else:
+        rows = "".join(
+            f'<div class="tgt"><span{_CORE_TITLE if r.name == "Core funds" else ""}>'
+            f"{_e(r.name)}</span>"
+            f"{target_bar(r)}"
+            f'<span class="d">{_e(percent(r.share))} of {_e(percent(r.target, places=0))}'
+            f"{' max' if r.limit else ''}"
+            + (
+                f' <span class="flag{" hot" if r.hot else ""}">{_e(r.flag)}</span>'
+                if r.flag
+                else ""
+            )
+            + "</span></div>"
+            for r in targets.rows
+        )
+        whose = f" · shares of {targets.scope_note}" if targets.scope_note else ""
+        body = (
+            f'{rows}<p class="src note">{_e(targets.next_step)}{_e(whose)} · <b>common '
+            "guidance</b>: no single stock above 5 to 10%, rebalance at about 5 points</p>"
+        )
+    return (
+        '<section class="panel" aria-labelledby="tgt-h"><h2 class="sec" id="tgt-h">Targets'
+        f'<span class="stamp">{_e(stamp)}</span></h2>{body}</section>'
+    )
+
+
+_CORE_TITLE = ' title="the funds listed in money/universe.toml; your settings are in hugo.toml"'
+
+
+def target_bar(row: TargetRow) -> str:
+    share = min(max(row.share, 0.0), 1.0) * 100
+    mark = min(max(row.target, 0.0), 1.0) * 100
+    return (
+        f'<svg class="bars" role="img" aria-label="{_e(percent(row.share))} against '
+        f'{_e(percent(row.target, places=0))}"><rect class="track" width="100%" height="10" '
+        f'y="4" rx="5"/><rect class="fill" width="{share:.2f}%" height="10" y="4" rx="5"/>'
+        f'<rect class="mark" x="{mark:.2f}%" width="2" height="18" transform="translate(-1 0)"/>'
+        "</svg>"
+    )
+
+
+def ideas_panel(found: Sequence[MatchRow]) -> str:
+    if not found:
+        body = '<p class="empty">No ideas today.</p>'
+    else:
+        body = "".join(
+            f'<div class="idea"><div class="t"><b class="mono">{_e(m.ticker)}</b>'
+            f'<span class="muted">{_e(m.title)}</span>'
+            + ('<span class="tag key">new</span>' if m.new else "")
+            + '</div><div class="why">'
+            + " · ".join(f"{_e(k)} {_e(v)}" for k, v in m.facts.items())
+            + "</div></div>"
+            for m in found
+        )
+    return (
+        '<section class="panel" aria-labelledby="ideas-h"><h2 class="sec" id="ideas-h">Ideas'
+        f'<span class="stamp">found by code · not advice</span></h2>{body}</section>'
+    )
+
+
+def headlines_panel(items: Sequence[HeadlineRow], today: str) -> str:
+    if not items:
+        body = '<p class="empty">No headlines yet. The daily job reads the feeds.</p>'
+    else:
+        rows = []
+        for item in items:
+            when = ""
+            if item.published_at:
+                when = "today" if item.published_at[:10] == today else _short(item.published_at)
+            about = " · ".join(x for x in (item.about or item.source, when) if x)
+            title = (
+                f'<a href="{_e(item.link)}" target="_blank" rel="noopener noreferrer">'
+                f"{_e(item.title)}</a>"
+                if _link(item.link)
+                else f"<span>{_e(item.title)}</span>"
+            )
+            rows.append(f'<div class="hl"><span class="stamp">{_e(about)}</span>{title}</div>')
+        body = "".join(rows)
+    return (
+        '<section class="panel news-panel" aria-labelledby="news-h"><h2 class="sec" '
+        'id="news-h">Headlines<span class="stamp">as published</span></h2>'
         f"{body}</section>"
     )
 
 
-def holdings_table(page: MoneyPage) -> str:
-    rows = []
-    for account in page.accounts:
-        value = dollars(account.value) if account.value is not None else "-"
-        rows.append(
-            f'<tr class="acct"><td>{_e(account.name)}</td>'
-            f'<td class="sub">{_e(account.kind_name)}</td><td></td><td></td>'
-            f'<td class="num">{_e(value)}</td></tr>'
-        )
-        for lot in account.lots:
-            worth = dollars(lot.value) if lot.value is not None else "no price"
-            rows.append(
-                f'<tr><td class="lot mono">{_e(lot.ticker)}</td>'
-                f'<td class="sub">{_e(f"{lot.shares:,.4f}".rstrip("0").rstrip("."))} sh</td>'
-                f'<td class="sub">{_e(dollars(lot.cost_per_share))}</td>'
-                f'<td class="stamp">{_e(_day(lot.bought_on))}</td>'
-                f'<td class="num">{_e(worth)}</td></tr>'
-            )
-        if account.cash is not None:
-            rows.append(
-                '<tr><td class="lot">Cash</td><td></td><td></td>'
-                f'<td class="stamp">{_e(_day(account.cash_as_of or ""))}</td>'
-                f'<td class="num">{_e(dollars(account.cash))}</td></tr>'
-            )
-    return (
-        '<div class="table"><table><thead><tr><th>Holding</th><th>Shares</th>'
-        '<th>Cost per share</th><th>Since</th><th class="num">Value</th></tr></thead>'
-        f"<tbody>{''.join(rows)}</tbody></table></div>"
-    )
+def _shares(n: float) -> str:
+    return f"{n:,.4f}".rstrip("0").rstrip(".")
 
 
-def pairs_table(page: MoneyPage) -> str:
-    if not page.pairs:
-        return ""
-    body = "".join(
-        f'<tr><td class="mono">{_e(a)} / {_e(b)}</td><td class="num">{value:.2f}</td></tr>'
-        for a, b, value in page.pairs
+def holdings_table(scope: Scope) -> str:
+    rows = "".join(
+        f'<tr><td class="mono">{_e(r.ticker)}</td><td class="sub mono">{_e(_shares(r.shares))}</td>'
+        f'<td class="sub mono">{r.lots}</td>'
+        f'<td class="sub mono">{_e(dollars(r.cost / r.shares))}</td>'
+        f'<td class="num">{_e(whole(r.value) if r.value is not None else "no price")}</td>'
+        f'<td class="num chg {_tone(r.gain_pct)}">'
+        f"{_e(percent(r.gain_pct, sign=True) if r.gain_pct is not None else '-')}</td></tr>"
+        for r in scope.holdings
     )
+    lots = sum(r.lots for r in scope.holdings)
     return (
-        '<section class="panel" aria-labelledby="corr-h"><div class="run-head">'
-        '<h2 id="corr-h">Correlation</h2><span class="stamp">1 year of daily returns</span>'
-        f'</div><table class="mini"><tbody>{body}</tbody></table></section>'
+        '<section class="panel" aria-labelledby="hold-h"><h2 class="sec" id="hold-h">Holdings'
+        f'<span class="stamp">entered by you · {lots} lot{"s" if lots != 1 else ""}</span></h2>'
+        '<div class="table"><table class="lots"><thead><tr><th>Holding</th><th>Shares</th>'
+        '<th>Lots</th><th>Avg cost</th><th class="num">Value</th><th class="num">Gain</th>'
+        f"</tr></thead><tbody>{rows}</tbody></table></div></section>"
     )
 
 
@@ -347,8 +510,8 @@ def stale_note(page: MoneyPage) -> str:
     return f'<p class="flash bad" role="alert">{_e(text)}</p>'
 
 
-def main(page: MoneyPage, *, csrf: str, today: str) -> str:
-    """The Money tab's content, inside the board's frame."""
+def main(page: MoneyPage, *, csrf: str, today: str, account: str | None = None) -> str:
+    """The Money tab's content, inside the board's frame, for All accounts or one account."""
     if page.empty:
         return (
             "<h1>Money</h1>"
@@ -356,34 +519,29 @@ def main(page: MoneyPage, *, csrf: str, today: str) -> str:
             "Hugo fetches closes after the market closes and does the math.</p>"
             f'<section class="panel">{forms(page, csrf, today)}</section>'
         )
-    when = f" at the {_day(page.prices_day)} close" if page.prices_day else ""
-    lead = f"{len(page.accounts)} account{'s' if len(page.accounts) != 1 else ''}{when}"
+    scope = page.scope(account)
+    assert scope is not None  # an account gives the page an All accounts scope
+    lead = scope.lead
+    if page.prices_day:
+        lead += f" · prices at the {_day(page.prices_day)} close"
     if page.missing:
-        lead += f". No close yet for {', '.join(page.missing)}"
-    figure = (
-        f'<div class="figure">{_e(dollars(page.value))}<small>total value</small></div>'
-        if page.value is not None
-        else '<p class="empty">No values yet: the daily job computes them.</p>'
+        lead += f" · no close yet for {', '.join(page.missing)}"
+    panels = (
+        f'<div class="grid2">{targets_panel(page, scope.targets)}{ideas_panel(page.matches)}</div>'
+    )
+    news = headlines_panel(page.headlines, today)
+    lower = (
+        f'<div class="grid2">{holdings_table(scope)}{news}</div>'
+        if scope.holdings
+        else f'<div class="solo">{news}</div>'  # cash only: no holdings to list
     )
     return (
-        f'<h1>Money</h1><p class="lead">{_e(lead)}</p>{stale_note(page)}'
-        '<div class="home money">'
-        '<section class="panel" aria-labelledby="value-h"><div class="run-head">'
-        '<h2 id="value-h">Value over time</h2><span class="stamp">against cost</span></div>'
-        f"{figure}{value_chart(page.series)}"
-        f'<h3 class="sub-h">Drawdown</h3>{drawdown_chart(page.drawdown)}</section>'
-        '<section class="panel" aria-labelledby="alloc-h"><div class="run-head">'
-        '<h2 id="alloc-h">Allocation</h2></div>'
-        f'<h3 class="sub-h">By account</h3>{shares(page.by_account, "by account")}'
-        f'<h3 class="sub-h">By holding</h3>{shares(page.by_holding, "by holding")}</section>'
-        "</div>"
-        f'<div class="tiles">{tiles(page)}</div>'
-        f'<div class="home money">{matches_panel(page.matches)}'
-        f"{headlines_panel(page.headlines)}</div>"
-        '<div class="home money"><section class="panel" aria-labelledby="hold-h">'
-        '<div class="run-head"><h2 id="hold-h">Holdings</h2>'
-        '<span class="stamp">entered by you</span></div>'
-        f"{holdings_table(page)}</section>{pairs_table(page)}</div>"
+        f'<div class="mhead"><h1>Money</h1>{picker(page, scope)}</div>'
+        f'<p class="lead">{_e(lead)}</p>{stale_note(page)}'
+        f'<div class="grid2"><section class="panel" aria-label="Value">{hero(page, scope, today)}'
+        f"</section>{accounts_panel(page)}</div>"
+        f"{risk_section(scope)}{panels}"
+        f"{lower}"
         '<section class="panel" aria-labelledby="rec-h"><div class="run-head">'
         '<h2 id="rec-h">Record a change</h2><span class="stamp">what you did at Vanguard; '
         f"Hugo cannot trade</span></div>{forms(page, csrf, today)}</section>"

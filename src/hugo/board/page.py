@@ -919,9 +919,9 @@ def jobs_page(data: Hub, ctx: Context) -> str:
 # --- Money ------------------------------------------------------------------------------------
 
 
-def money_page(data: Hub, ctx: Context) -> str:
+def money_page(data: Hub, ctx: Context, *, account: str | None = None) -> str:
     today = ctx.now.astimezone(ctx.zone).date().isoformat()
-    main = money.main(data.money, csrf=ctx.csrf, today=today)
+    main = money.main(data.money, csrf=ctx.csrf, today=today, account=account)
     return shell("Money - The Hub", "money", data, ctx, main)
 
 

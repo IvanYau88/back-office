@@ -70,6 +70,24 @@ def add_money_commands(groups: Any) -> None:
     cash_set.add_argument("--date", help="the day of the balance, YYYY-MM-DD (default today)")
     cash_set.set_defaults(handler=_cash_set)
 
+    apy = sub.add_parser("apy", help="a cash account's interest rate").add_subparsers(
+        dest="apy_action", required=True
+    )
+    apy_set = apy.add_parser("set", help="set a cash account's APY, as the bank quotes it")
+    apy_set.add_argument("account", help="the cash account's name")
+    apy_set.add_argument("rate", help='the yearly rate in percent, such as "3.5"')
+    apy_set.add_argument("--date", help="the day the bank quoted it, YYYY-MM-DD (default today)")
+    apy_set.set_defaults(handler=_apy_set)
+
+    contribute = sub.add_parser("contribute", help="record a contribution to a Roth IRA")
+    contribute.add_argument("account", help="the Roth IRA's name")
+    contribute.add_argument("amount", help="the contribution in dollars")
+    contribute.add_argument("--date", help="the day you made it, YYYY-MM-DD (default today)")
+    contribute.add_argument(
+        "--year", type=int, help="the tax year it counts for (default the year of --date)"
+    )
+    contribute.set_defaults(handler=_contribute)
+
     listing = sub.add_parser("list", help="accounts, open lots, cash, and the latest values")
     listing.set_defaults(handler=_list)
 
@@ -203,6 +221,39 @@ def _cash_set(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
     return _change(config, out, work)
 
 
+def _apy_set(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
+    def work(brain: Brain, run: Any) -> str:
+        account = holdings.account_named(brain, args.account)
+        rate = holdings.set_apy(
+            brain,
+            run,
+            account,
+            apy=args.rate,
+            as_of=args.date or _today(config),
+            today=_today(config),
+        )
+        return f"set the APY of {account.name} to {view.percent(rate, places=2)}"
+
+    return _change(config, out, work)
+
+
+def _contribute(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
+    def work(brain: Brain, run: Any) -> str:
+        account = holdings.account_named(brain, args.account)
+        made = holdings.add_contribution(
+            brain,
+            run,
+            account,
+            amount=args.amount,
+            made_on=args.date or _today(config),
+            today=_today(config),
+            tax_year=args.year,
+        )
+        return f"recorded a {made.tax_year} contribution to {account.name}"
+
+    return _change(config, out, work)
+
+
 def _list(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
     brain = _open(config)
     try:
@@ -214,7 +265,7 @@ def _list(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
         return 0
     for account in page.accounts:
         value = f"  {view.dollars(account.value)}" if account.value is not None else ""
-        print(f"{account.id:>3}  {account.name} ({account.kind_name}){value}", file=out)
+        print(f"{account.id:>3}  {view.account_label(account)}{value}", file=out)
         for lot in account.lots:
             print(
                 f"       lot {lot.id:>3}  {lot.ticker:<6} {lot.shares:>12,.4f} sh at "
@@ -223,6 +274,11 @@ def _list(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
             )
         if account.cash is not None:
             print(f"       cash  {view.dollars(account.cash)} on {account.cash_as_of}", file=out)
+        if account.apy is not None:
+            print(
+                f"       APY   {view.percent(account.apy, places=2)} as of {account.apy_as_of}",
+                file=out,
+            )
     if page.prices_day:
         print(f"prices as of {page.prices_day}", file=out)
     if page.stale:

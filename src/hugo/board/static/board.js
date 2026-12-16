@@ -1,5 +1,6 @@
 // The Hub's only script, served from this PC. It reads nothing from the network and sends
-// nothing anywhere: it applies the appearance kept in this browser, and draws Hugo.
+// nothing anywhere: it applies the appearance kept in this browser, remembers the Money tab's
+// account in this browser, and draws Hugo.
 "use strict";
 
 (() => {
@@ -35,6 +36,38 @@
       option.setAttribute("aria-pressed", String(on));
     });
     listeners.forEach((fn) => fn());
+  };
+
+  // The Money tab's account picker. The choice lives in the URL (`?account=`), which the
+  // server reads, and in this browser, so /money opens on the account picked last.
+  const PICK = "hub-money-account";
+  const remembered = () => {
+    try {
+      return localStorage.getItem(PICK);
+    } catch {
+      return null;
+    }
+  };
+  const remember = (value) => {
+    try {
+      localStorage.setItem(PICK, value);
+    } catch {
+      // A browser that keeps nothing still shows the account in the URL.
+    }
+  };
+  // Runs in <head>, before the page paints, so the remembered account shows without a flash.
+  if (location.pathname === "/money" && !new URLSearchParams(location.search).has("account")) {
+    const last = remembered();
+    if (last && last !== "all" && /^[0-9]+$/.test(last)) {
+      location.replace(`/money?account=${last}`);
+    }
+  }
+  const wirePicker = (select) => {
+    remember(select.value);
+    select.addEventListener("change", () => {
+      remember(select.value);
+      select.form.requestSubmit();
+    });
   };
 
   // Hugo: a wire sphere with two eyes. Filled marks on the orbit are events the worker is
@@ -151,6 +184,7 @@
     document.querySelectorAll("button[data-theme]").forEach((option) => {
       option.addEventListener("click", () => setTheme(option.dataset.theme, true));
     });
+    document.querySelectorAll('select[data-pick="money"]').forEach(wirePicker);
     const canvas = document.getElementById("hugo");
     if (canvas) drawHugo(canvas);
   });

@@ -772,6 +772,30 @@ _SCREENS_MIGRATION = (
     """
 )
 
+
+_MONEY_ENTRIES_MIGRATION = f"""
+    CREATE TABLE money_apy (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        account_id INTEGER NOT NULL REFERENCES money_accounts (id),
+        apy        REAL NOT NULL CHECK (apy >= 0 AND apy <= 0.25),
+        as_of      TEXT NOT NULL CHECK (as_of {_DAY}),
+        run_id     TEXT NOT NULL REFERENCES runs (id),
+        created_at TEXT NOT NULL
+    ) STRICT;
+    CREATE INDEX money_apy_account ON money_apy (account_id, as_of);
+
+    CREATE TABLE money_contributions (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        account_id INTEGER NOT NULL REFERENCES money_accounts (id),
+        amount     REAL NOT NULL CHECK (amount > 0 AND amount <= 100000),
+        made_on    TEXT NOT NULL CHECK (made_on {_DAY}),
+        tax_year   INTEGER NOT NULL CHECK (tax_year BETWEEN 1998 AND 2200),
+        run_id     TEXT NOT NULL REFERENCES runs (id),
+        created_at TEXT NOT NULL
+    ) STRICT;
+    CREATE INDEX money_contributions_year ON money_contributions (tax_year, account_id);
+"""
+
 _MIGRATIONS: tuple[str, ...] = (
     # 1: the first schema.
     """
@@ -1163,6 +1187,11 @@ _MIGRATIONS: tuple[str, ...] = (
     # `questions` holds what the owner asked Ask Hugo, the checked plan, and the answer's data.
     # Only a question's id goes in an event or raw_log, never its text.
     _SCREENS_MIGRATION,
+    # 17: what the owner enters about a cash account and a Roth IRA, by hand: a cash account's
+    # yearly interest rate (APY) with the day it was quoted, and each Roth contribution with
+    # its day and the tax year it counts for. A later APY entry replaces an earlier one; code
+    # checks the account's kind, as it does for every money entry.
+    _MONEY_ENTRIES_MIGRATION,
 )
 
 SCHEMA_VERSION = len(_MIGRATIONS)

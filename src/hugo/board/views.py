@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 
 from hugo.brain.mailstate import ACCOUNT
 from hugo.brain.store import Brain
+from hugo.config import MoneyConfig
 from hugo.jobsearch.store import STAGES, applications
 from hugo.money.view import MoneyPage
 from hugo.money.view import money as money_view
@@ -203,6 +204,7 @@ def hub(
     now: datetime,
     quiet_days: int = 14,
     later: list[str] | None = None,
+    money_settings: MoneyConfig | None = None,
 ) -> Hub:
     """Everything the pages show, read once per request."""
     run = last_triage_run(brain)
@@ -226,7 +228,7 @@ def hub(
         if nightly is not None and nightly.status == "active"
         else None,
         unseen=int(unseen),
-        money=money_view(brain, zone=zone, now=now),
+        money=money_view(brain, zone=zone, now=now, settings=money_settings),
     )
 
 

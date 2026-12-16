@@ -477,13 +477,17 @@ uv run hugo money account add "Brokerage" --kind brokerage     # kinds: brokerag
 uv run hugo money buy Brokerage VTI 10 --cost 250.00 --date 2025-03-04
 uv run hugo money sell Brokerage VTI 2 --price 300.00 --date 2026-06-01   # oldest lots first
 uv run hugo money cash set "Cash Plus" 8500 --date 2026-12-01
+uv run hugo money apy set "Cash Plus" 3.5 --date 2026-12-01      # the rate your bank quotes, in percent
+uv run hugo money contribute "Roth IRA" 500 --date 2026-12-01    # --year 2025 for last year's, until mid-April
 uv run hugo money remove-lot 7                                  # a lot entered by mistake; asks you to type "remove 7"
 uv run hugo money list                                          # accounts, lots, and cash
 uv run hugo money update                                        # the daily job, now
 uv run hugo money report                                        # the stored metrics and matches
 ```
 
-The Hub's Money tab has the same four forms.
+The Hub's Money tab has the same four forms (APY and contributions are CLI only for now).
+Its account picker shows All accounts or one account; the choice is in the URL (`/money?account=2`) and is remembered in the browser.
+For each it shows the value against cost, a three-month chart, risk in plain words, targets, ideas, headlines, and the holdings.
 Every change writes a `raw_log` entry, without amounts.
 `remove-lot` deletes a lot and the sales recorded from it, only after you type the confirmation in a terminal; the board has no remove button.
 
@@ -492,6 +496,11 @@ Every change writes a `raw_log` entry, without amounts.
   A failed fetch is retried twice, then the board says "prices not updated" with the last real close, never a guessed price.
 - **Metrics:** per account and in total: value, gain against cost, CAGR, volatility, Sharpe, Sortino, max drawdown, historical VaR and CVaR, beta and alpha against VTI, and the correlation between holdings.
   Returns are time-weighted, so buying more does not count as a gain.
+- **Risk on the Money tab:** today's holdings, with their share counts fixed, replayed over the past year of each ticker's daily closes, with cash as a steady part growing at its APY.
+  So a new account has risk numbers from its first day.
+  When a held ticker has a shorter history, the window is the longest one every ticker covers, and the tab says so (for example "6 months, XYZ is new"); history is never padded.
+- **Your settings:** `[money]` in `hugo.toml` holds the emergency-fund target (`emergency_fund`, $5,000 by default) and the target profile (`core_target` 70% in the funds listed in `money/universe.toml`, `single_stock_max` 10%, `rebalance_band` 5 points).
+  The Roth IRA limit is the IRS's, stored by year in `src/hugo/money/view.py`; a year it does not list shows no limit rather than an old one.
 - **Screen:** starter rules (cheap fund alternatives, diversifiers, quality on sale, steady dividends, and a concentration check) over the committed universe in `money/universe.toml`.
   Copy `money/rules.example.toml` to `data/money-rules.toml` to change a threshold.
   Code finds every match; the model may add a one-line reason, which is dropped unless every number in it is one code computed.
