@@ -93,6 +93,8 @@ If Discord is ever an input, code parses it, accepts only the owner's user id in
 A tracker for the owner's job search, built from mail labelled important with the topic recruiting, plus anything the owner enters by hand.
 Code keeps a table of applications (company, role, stage, dates, the emails behind each), and the model only makes narrow decisions, such as which stage an email moves an application to, as one enum answer with the email as untrusted data.
 Names, dates, and companies come from the email headers and the owner's entries, checked by code.
+Built: see "Job tracking" in the README.
+It reads all important mail and lets its match decision set aside what is not job related, because triage has no topic yet.
 
 ## Finance
 

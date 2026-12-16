@@ -422,6 +422,29 @@ Senders and subjects come from emails, so the page escapes every one of them.
 It listens only on 127.0.0.1.
 For your phone, [`deploy/README.md`](deploy/README.md) explains Tailscale: the board can listen on this PC's Tailscale address only when `[board] tailscale = true`, and never on a LAN or wildcard address.
 
+## Job tracking
+
+Hugo keeps a table of the owner's job applications (company, role, stage, dates, next step, notes) and the emails behind each, in `state.db`.
+Triage has no topic yet, so tracking looks at every email triage labelled important, plus any the owner corrected to important with the topic recruiting.
+Code links an email first, by thread (In-Reply-To and References), then by a sender or company domain already linked; hiring platforms and free mail never link by domain.
+The rest are three narrow model decisions with the email as untrusted data: which application it belongs to (`job-match`, an enum of candidate ids plus `new` and `not_job_related`), what stage it moves it to (`job-stage`), and, for a new application, the company and role as exact quotes that code finds verbatim in the email (`job-new`), or the sender's company when it names none.
+Dates always come from the email headers.
+
+```bash
+hugo jobs track                 # read-only: decide undecided important mail now
+hugo jobs list                  # open applications; --all adds ended and merged ones
+hugo jobs show ID
+hugo jobs add --company C [--role R] [--stage S] [--next-step YYYY-MM-DD]
+hugo jobs set ID [--stage S] [--company C] [--role R] [--next-step YYYY-MM-DD] [--notes N]
+hugo jobs link MESSAGE-ID ID    # unlink MESSAGE-ID, merge A B
+hugo jobs export                # the eval set, in data/eval/jobs/
+hugo jobs eval                  # score it, in a throwaway brain
+```
+
+Your edits win: a field you set is never changed by Hugo, except the stage, which only an email newer than your edit may move; an email you unlink is never linked again.
+The runtime tracks new mail after each triage, and an open application with no news for `[jobs] quiet_days` (14) gets one follow-up nudge: "1 application needs a follow-up, check Hugo."
+The board's Jobs section shows the pipeline by stage, next steps, and quiet applications.
+
 ## Skills
 
 Each job is one Markdown file in `skills/`, loaded only when that job runs.
