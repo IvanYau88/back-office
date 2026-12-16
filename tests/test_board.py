@@ -369,3 +369,19 @@ def test_hugo_board_token_does_not_print_the_token_unless_asked(
     assert len(token) >= 32
     assert token not in capsys.readouterr().out
     assert main(["--config", str(config_file), "board", "token"]) == 0
+
+
+def test_the_jobs_section_shows_the_pipeline_next_steps_and_quiet_ones(board: Board) -> None:
+    page = board.sign_in()
+    jobs = page[page.index('id="jobs"') : page.index('id="recent"')]
+    assert "6 open applications, 2 ended." in jobs
+    for stage in ("Applied", "Screening", "Interviewing", "Offer", "Rejected", "Withdrawn"):
+        assert stage in jobs
+    assert "&lt;b&gt;Initech&lt;/b&gt;" in jobs
+    assert "<script>" not in jobs
+    assert "1 day overdue" in jobs
+    assert jobs.index("Fabrikam") < jobs.index("Woodgrove Bank")  # soonest first
+    quiet = jobs[jobs.index(">Quiet<") :]
+    assert "Contoso" in quiet
+    assert "18 days" in quiet
+    assert "Litware" not in quiet

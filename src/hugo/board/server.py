@@ -292,7 +292,12 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
             flash, session.flash = session.flash, None
             now = app.clock()
             with app.brain() as brain:
-                data = board(brain, zone=app.config.runtime.zone, now=now)
+                data = board(
+                    brain,
+                    zone=app.config.runtime.zone,
+                    now=now,
+                    quiet_days=app.config.jobs.quiet_days,
+                )
             self._html(
                 HTTPStatus.OK,
                 board_page(

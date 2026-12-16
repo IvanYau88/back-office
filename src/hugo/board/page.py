@@ -7,7 +7,7 @@ from email.utils import parseaddr
 from html import escape
 from zoneinfo import ZoneInfo
 
-from hugo.board.views import Board, Email, RunLine, Waiting
+from hugo.board.views import Board, Email, JobCard, JobSearch, RunLine, Waiting
 
 LABEL_NAMES = {
     "important": "Important",
@@ -23,7 +23,18 @@ JOB_NAMES = {
     "new_mail": "New-mail check",
     "action_approved": "Approved move",
     "discord_reaction": "Discord reaction",
+    "application_followup": "Application follow-up",
 }
+STAGE_NAMES = {
+    "applied": "Applied",
+    "screening": "Screening",
+    "interviewing": "Interviewing",
+    "offer": "Offer",
+    "rejected": "Rejected",
+    "withdrawn": "Withdrawn",
+    "closed": "Closed",
+}
+MAX_PER_STAGE = 6
 
 
 COUNT_NAMES = {
@@ -34,6 +45,8 @@ COUNT_NAMES = {
     "stale": ("stale", "stale"),
     "acked": ("acknowledged", "acknowledged"),
     "snoozed": ("snoozed", "snoozed"),
+    "job_emails": ("job email", "job emails"),
+    "followups": ("follow-up", "follow-ups"),
 }
 
 
@@ -136,6 +149,7 @@ def board_page(
         f"{note}"
         f"{_needs_you(data, zone, now, csrf)}"
         f"{_waiting(data, zone, now, csrf, allow_moves)}"
+        f"{_jobs(data.job_search, zone, now)}"
         f"{_recent(data, zone, now)}"
     )
     return page("Hugo", body, signed_in=True, csrf=csrf)
@@ -243,6 +257,129 @@ def _waiting_card(
         '<button type="submit" class="secondary">Reject</button>'
         "</form></li>"
     )
+
+
+def _plural(n: int, one: str, many: str) -> str:
+    return f"{n} {one if n == 1 else many}"
+
+
+def _job_name(card: JobCard) -> str:
+    role = f'<span class="job-role">{_e(card.role)}</span>' if card.role else ""
+    return f'<span class="job-company">{_e(card.company)}</span>{role}'
+
+
+def _jobs(data: JobSearch, zone: ZoneInfo, now: datetime) -> str:
+    closed = sum(data.closed.values())
+    if not data.open and not closed:
+        return _section(
+            "jobs",
+            "Jobs",
+            None,
+            _empty(
+                "No applications yet. Hugo adds them from recruiting mail, or run hugo jobs add."
+            ),
+        )
+    columns = []
+    for stage, cards in data.by_stage.items():
+        shown = "".join(
+            f'<li class="job">{_job_name(card)}<span class="job-meta">{_e(_news(card))}</span></li>'
+            for card in cards[:MAX_PER_STAGE]
+        )
+        more = (
+            f'<li class="job-more">and {len(cards) - MAX_PER_STAGE} more</li>'
+            if len(cards) > MAX_PER_STAGE
+            else ""
+        )
+        body = (
+            f'<ul class="stage-list">{shown}{more}</ul>'
+            if cards
+            else ('<p class="stage-none">None</p>')
+        )
+        columns.append(
+            f'<li class="stage stage-{_e(stage)}"><h4>{_e(STAGE_NAMES[stage])}'
+            f'<span class="count small">{len(cards)}</span></h4>{body}</li>'
+        )
+    pipeline = (
+        f'<ol class="pipeline" aria-label="Open applications by stage">{"".join(columns)}</ol>'
+    )
+    ended = "".join(
+        f'<li><span class="chip-name">{_e(STAGE_NAMES[stage])}</span>'
+        f'<span class="chip-n">{n}</span></li>'
+        for stage, n in data.closed.items()
+    )
+    ended = f'<ul class="chips" aria-label="Ended applications">{ended}</ul>' if ended else ""
+    upcoming = (
+        '<ul class="rows">'
+        + "".join(
+            f'<li><span class="row-when">{_e(_due_day(card))}</span>'
+            f'<span class="row-what">{_job_name(card)}</span>'
+            f'<span class="row-note{" late" if (card.days_to_next or 0) < 0 else ""}">'
+            f"{_e(_due_words(card))}</span></li>"
+            for card in data.upcoming
+        )
+        + "</ul>"
+        if data.upcoming
+        else _empty("No next steps set. Add one with hugo jobs set ID --next-step DATE.")
+    )
+    quiet = (
+        '<ul class="rows">'
+        + "".join(
+            f'<li><span class="row-when">{_e(_plural(card.days_quiet, "day", "days"))}</span>'
+            f'<span class="row-what">{_job_name(card)}</span>'
+            f'<span class="row-note">{_e(STAGE_NAMES[card.stage])}, no news since '
+            f"{_e(_day(card.last_activity, zone))}</span></li>"
+            for card in data.quiet
+        )
+        + "</ul>"
+        if data.quiet
+        else _empty(f"Every open application has had news in the last {data.quiet_days} days.")
+    )
+    lede = f"{_plural(data.open, 'open application', 'open applications')}"
+    if closed:
+        lede += f", {closed} ended"
+    inner = (
+        f'<p class="lede">{_e(lede)}.</p>'
+        f"{pipeline}{ended}"
+        f'<h3>Next steps<span class="count small">{len(data.upcoming)}</span></h3>'
+        f"{upcoming}"
+        f'<h3>Quiet<span class="count small">{len(data.quiet)}</span></h3>'
+        f"{quiet}"
+    )
+    return _section("jobs", "Jobs", data.open, inner)
+
+
+def _news(card: JobCard) -> str:
+    if card.days_quiet <= 0:
+        return "News today"
+    if card.days_quiet == 1:
+        return "News yesterday"
+    return f"News {card.days_quiet} days ago"
+
+
+def _due_day(card: JobCard) -> str:
+    if card.next_step_due is None:
+        return ""
+    moment = datetime.fromisoformat(card.next_step_due)
+    return moment.strftime("%b %d").replace(" 0", " ")
+
+
+def _due_words(card: JobCard) -> str:
+    days = card.days_to_next or 0
+    if days == 0:
+        return "Today"
+    if days == 1:
+        return "Tomorrow"
+    if days > 1:
+        return f"In {days} days"
+    return f"{_plural(-days, 'day', 'days')} overdue"
+
+
+def _day(text: str, zone: ZoneInfo) -> str:
+    try:
+        moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return text
+    return moment.astimezone(zone).strftime("%b %d").replace(" 0", " ")
 
 
 def _recent(data: Board, zone: ZoneInfo, now: datetime) -> str:

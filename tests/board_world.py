@@ -2,12 +2,15 @@
 so no real email ever appears in either. Every sender and subject here is invented."""
 
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from hugo.brain.store import Actor, Brain, LogKind, RunStatus
+from hugo.jobsearch import store as jobs
 from hugo.runtime.clock import iso
 from hugo.runtime.store import add_outbox
 
 UIDVALIDITY = 1700000000
+ZONE = ZoneInfo("America/Chicago")  # the board tests' and screenshots' time zone
 
 # (folder, uid, sender, subject, label, status, decided_by, planned folder)
 EMAILS = [
@@ -93,6 +96,51 @@ EMAILS = [
     ),
 ]
 
+# (company, role, stage, days since the last news, days to the next step)
+APPLICATIONS = [
+    ("Northwind Traders", "Data Analyst", "interviewing", 2, 2),
+    ("Contoso", "Business Analyst", "applied", 18, None),
+    ("Fabrikam", "Junior Accountant", "screening", 5, -1),
+    ("Litware", "", "applied", 1, None),
+    ("Woodgrove Bank", "Financial Analyst, Treasury Operations", "offer", 1, 6),
+    ("<b>Initech</b>", "Analyst <script>alert(1)</script>", "applied", 3, None),
+    ("Tailspin Toys", "Operations Coordinator", "rejected", 9, None),
+    ("Adatum", "Data Engineer", "withdrawn", 30, None),
+]
+
+
+def seed_jobs(brain: Brain, *, now: datetime) -> dict[str, int]:
+    """Made-up applications, added the way the owner and tracking add them."""
+    ids: dict[str, int] = {}
+    with brain.run("jobs", dry_run=False) as run:
+        for company, role, stage, quiet, next_step in APPLICATIONS:
+            app_id = jobs.create(
+                brain,
+                run,
+                company=company,
+                role=role,
+                stage=stage,
+                source="mail",
+                first_seen=iso(now - timedelta(days=quiet, hours=1)),
+                actor=Actor.HUGO,
+            )
+            jobs.link(
+                brain,
+                run,
+                app_id,
+                message_id=f"<job{app_id}@example.invalid>",
+                sender=f"talent@{company.lower().replace(' ', '')}.example",
+                sent_at=iso(now - timedelta(days=quiet, hours=1)),
+                linked_by="new",
+                actor=Actor.HUGO,
+            )
+            if next_step is not None:
+                local = (now + timedelta(days=next_step)).astimezone(ZONE)
+                due = local.date().isoformat()
+                jobs.owner_edit(brain, run, app_id, next_step_due=due)
+            ids[company] = app_id
+    return ids
+
 
 def seed(brain: Brain, *, now: datetime) -> dict[str, int]:
     """Fill a fresh brain with the made-up state. Returns ids the tests use."""
@@ -165,4 +213,5 @@ def seed(brain: Brain, *, now: datetime) -> dict[str, int]:
             reported=[("email_needs_owner", f"yahoo:Inbox:{UIDVALIDITY}:105", "")],
             now=now,
         )
+    ids.update(seed_jobs(brain, now=now))
     return ids

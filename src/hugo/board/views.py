@@ -9,12 +9,13 @@ every one of them.
 import json
 import sqlite3
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from hugo.brain.mailstate import ACCOUNT
 from hugo.brain.store import Brain
-from hugo.runtime.clock import iso
+from hugo.jobsearch.store import OPEN_STAGES, STAGES, applications
+from hugo.runtime.clock import iso, parse_iso
 
 NEEDS_DAYS = 14
 MAX_ROWS = 50
@@ -22,6 +23,7 @@ FRIENDLY_SKILLS = {
     "yahoo-triage": "Mail triage",
     "approved-actions": "Approved moves",
     "discord-reactions": "Your Discord reactions",
+    "jobs-followup": "Job follow-ups",
 }
 
 
@@ -64,6 +66,32 @@ class RunLine:
     counts: dict[str, int]
 
 
+@dataclass(frozen=True)
+class JobCard:
+    id: int
+    company: str
+    role: str
+    stage: str
+    last_activity: str
+    next_step_due: str | None
+    emails: int
+    days_quiet: int  # whole days since the last news, in the owner's time zone
+    days_to_next: int | None  # whole days until the next step; negative when overdue
+
+
+@dataclass
+class JobSearch:
+    by_stage: dict[str, list[JobCard]] = field(default_factory=dict)  # open stages, in order
+    closed: dict[str, int] = field(default_factory=dict)  # rejected, withdrawn, closed
+    upcoming: list[JobCard] = field(default_factory=list)  # open, with a next step, soonest
+    quiet: list[JobCard] = field(default_factory=list)  # open, no news for quiet_days or more
+    quiet_days: int = 14
+
+    @property
+    def open(self) -> int:
+        return sum(len(cards) for cards in self.by_stage.values())
+
+
 @dataclass
 class Board:
     emails: list[Email] = field(default_factory=list)
@@ -76,6 +104,7 @@ class Board:
     nudges: int = 0
     unsure: list[Email] = field(default_factory=list)
     day_start: str = ""
+    job_search: JobSearch = field(default_factory=JobSearch)
 
 
 def start_of_day(now: datetime, zone: ZoneInfo) -> datetime:
@@ -83,10 +112,50 @@ def start_of_day(now: datetime, zone: ZoneInfo) -> datetime:
     return datetime.combine(local.date(), time(0, 0), tzinfo=zone).astimezone(UTC)
 
 
-def board(brain: Brain, *, zone: ZoneInfo, now: datetime) -> Board:
+def job_search(brain: Brain, *, zone: ZoneInfo, now: datetime, quiet_days: int) -> JobSearch:
+    """The pipeline by stage, next steps, and quiet applications, from the jobs tables."""
+    result = JobSearch(
+        by_stage={stage: [] for stage in STAGES if stage in OPEN_STAGES}, quiet_days=quiet_days
+    )
+    counts = {
+        row["application_id"]: row["n"]
+        for row in brain.conn.execute(
+            "SELECT application_id, count(*) AS n FROM application_emails GROUP BY application_id"
+        )
+    }
+    today = now.astimezone(zone).date()
+    for app in applications(brain):
+        if not app.open:
+            result.closed[app.stage] = result.closed.get(app.stage, 0) + 1
+            continue
+        last = parse_iso(app.last_activity).astimezone(zone).date()
+        due = date.fromisoformat(app.next_step_due) if app.next_step_due else None
+        card = JobCard(
+            id=app.id,
+            company=app.company,
+            role=app.role,
+            stage=app.stage,
+            last_activity=app.last_activity,
+            next_step_due=app.next_step_due,
+            emails=counts.get(app.id, 0),
+            days_quiet=(today - last).days,
+            days_to_next=None if due is None else (due - today).days,
+        )
+        result.by_stage[app.stage].append(card)
+        if due is not None:
+            result.upcoming.append(card)
+        if card.days_quiet >= quiet_days:
+            result.quiet.append(card)
+    result.upcoming.sort(key=lambda c: (c.next_step_due or "", c.id))
+    result.quiet.sort(key=lambda c: (-c.days_quiet, c.id))
+    return result
+
+
+def board(brain: Brain, *, zone: ZoneInfo, now: datetime, quiet_days: int = 14) -> Board:
     conn = brain.conn
     today = iso(start_of_day(now, zone))
     result = Board(day_start=today)
+    result.job_search = job_search(brain, zone=zone, now=now, quiet_days=quiet_days)
     for row in conn.execute(
         "SELECT sender, subject, folder, sent_at, label, status FROM messages "
         "WHERE account = ? AND status IN ('needs_owner', 'model_error') AND moved_to IS NULL "
@@ -135,7 +204,7 @@ def board(brain: Brain, *, zone: ZoneInfo, now: datetime) -> Board:
         "(SELECT l.data FROM raw_log l WHERE l.run_id = r.id AND l.kind = 'run_finished' "
         "ORDER BY l.id DESC LIMIT 1) AS data FROM runs r "
         "WHERE r.started_at >= ? AND r.skill IN ('yahoo-triage', 'approved-actions', "
-        "'discord-reactions') ORDER BY r.started_at DESC LIMIT 20",
+        "'discord-reactions', 'jobs-followup') ORDER BY r.started_at DESC LIMIT 20",
         (today,),
     ):
         result.runs.append(
