@@ -255,10 +255,14 @@ a.area:hover { border-color: var(--line2); background: var(--hover); }
 .block { background: var(--card); border: 1px solid var(--line); border-radius: 12px;
   padding: 16px; min-width: 0; }
 .block h3 { margin: 0 0 12px; }
-.block .tiles { margin-bottom: 0; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); }
+.block .tiles { margin-bottom: 0; grid-template-columns: repeat(12, minmax(0, 1fr)); }
+/* Columns follow the tile count, so every row is full: 5 is 3 over 2, 6 is 3 over 3. */
+.block .tiles > .tile { grid-column: span 4; }
+.block .tiles.n1 > .tile { grid-column: span 12; }
+.block .tiles.n2 > .tile, .block .tiles.n5 > .tile:nth-child(n+4) { grid-column: span 6; }
+.block .tiles.n4 > .tile { grid-column: span 3; }
 .block .tile .figure { font-size: 20px; overflow-wrap: anywhere; }
 .block .tile { background: var(--deep); }
-.block .tiles.compare { grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); }
 .block .table { margin: 0; }
 .block .box.list { background: var(--deep); }
 .block .bar { margin: 4px 0 12px; }
@@ -345,16 +349,6 @@ tbody tr:hover { background: var(--hover); }
 /* --- Money ------------------------------------------------------------------------------- */
 h3 { font-size: 13px; line-height: 16px; font-weight: 500; color: var(--t2); margin: 20px 0 8px; }
 h3.sub-h { margin: 24px 0 8px; }
-.chart { display: block; width: 100%; height: auto; margin-top: 12px; overflow: visible; }
-.chart .grid { stroke: var(--line); stroke-width: 1; }
-.chart .axis { fill: var(--t3); font: 11px var(--mono); }
-.chart .v-line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round;
-  stroke-linecap: round; vector-effect: non-scaling-stroke; }
-.chart .c-line { fill: none; stroke: var(--t3); stroke-width: 1.5; stroke-dasharray: 4 4;
-  vector-effect: non-scaling-stroke; }
-.chart .v-dot { fill: var(--accent); stroke: var(--card); stroke-width: 2; }
-.chart .hit { fill: transparent; }
-.chart .hit:hover { fill: var(--line); }
 .figure.good { color: var(--good); }
 .figure.bad { color: var(--bad); }
 .shares { display: flex; flex-direction: column; gap: 6px; }
@@ -385,7 +379,8 @@ h3.sub-h { margin: 24px 0 8px; }
 .news:last-child { border-bottom: 0; }
 .news a:hover { color: var(--accent); }
 .news .stamp { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
-th.num, td.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+th.num { text-align: right; }
+td.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .mforms { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 24px; }
 .mforms.one { grid-template-columns: minmax(0, 360px); }
 .mform { display: flex; flex-direction: column; gap: 10px; }
@@ -526,6 +521,10 @@ table.lots td.mono { font-family: var(--mono); }
   .mail .hdr { padding-right: 0; }
   .mforms { grid-template-columns: minmax(0, 1fr); }
   .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .block .tiles { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+  .block .tiles > .tile, .block .tiles.n5 > .tile:nth-child(n+4) { grid-column: span 6; }
+  .block .tiles.n1 > .tile, .block .tiles.n3 > .tile:last-child,
+  .block .tiles.n5 > .tile:last-child { grid-column: span 12; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }

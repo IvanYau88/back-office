@@ -6,7 +6,7 @@ no font, image, or anything else from another origin. Icons are inline SVG symbo
 """
 
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import date, datetime
 from html import escape
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
@@ -209,7 +209,14 @@ def _count(n: int, *, hot: bool = False) -> str:
 
 
 def shell(
-    title: str, active: str, data: Hub, ctx: Context, main: str, *, refresh: int | None = None
+    title: str,
+    active: str,
+    data: Hub,
+    ctx: Context,
+    main: str,
+    *,
+    refresh: int | None = None,
+    status: str = "",
 ) -> str:
     nav = (
         '<nav aria-label="The Hub">'
@@ -243,19 +250,22 @@ def shell(
     )
     return document(
         title,
-        f'<div class="app">{nav}<main id="main">{_top(data, ctx)}{_flash(ctx)}{main}</main></div>',
+        f'<div class="app">{nav}<main id="main">{_top(data, ctx, status)}{_flash(ctx)}{main}'
+        "</main></div>",
         page=active,
         refresh=refresh,
     )
 
 
-def _top(data: Hub, ctx: Context) -> str:
+def _top(data: Hub, ctx: Context, status: str = "") -> str:
+    """The top bar: a page's own status (escaped by the caller), the worker, and sign out."""
     mode = "moves on approval" if ctx.allow_moves else "dry run"
     nxt = f" · next {_e(soon(data.next_triage, ctx))}" if data.next_triage else ""
     worker = "worker running" if data.worker_alive else "worker stopped"
     return (
         '<div class="top">'
-        f'<div class="local" title="{worker}">'
+        + (f'<div class="local"><span class="mono">{status}</span></div>' if status else "")
+        + f'<div class="local" title="{worker}">'
         f'<span class="dot{" on" if data.worker_alive else ""}">'
         f'</span><span class="mono">{mode}{nxt}</span></div>'
         '<form method="post" action="/logout">'
@@ -922,7 +932,22 @@ def jobs_page(data: Hub, ctx: Context) -> str:
 def money_page(data: Hub, ctx: Context, *, account: str | None = None) -> str:
     today = ctx.now.astimezone(ctx.zone).date().isoformat()
     main = money.main(data.money, csrf=ctx.csrf, today=today, account=account)
-    return shell("Money - The Hub", "money", data, ctx, main)
+    return shell("Money - The Hub", "money", data, ctx, main, status=_prices_status(data, ctx))
+
+
+def _prices_status(data: Hub, ctx: Context) -> str:
+    """The Money page's top bar: the newest close the prices are from, and the daily job's
+    next run, both from code."""
+    parts = []
+    if data.money.prices_day:
+        when = date.fromisoformat(data.money.prices_day[:10])
+        same_year = when.year == ctx.now.astimezone(ctx.zone).year
+        parts.append(
+            f"prices at the {when.strftime('%b %-d' if same_year else '%b %-d, %Y')} close"
+        )
+    if data.next_money:
+        parts.append(f"next update {soon(data.next_money, ctx)}")
+    return _e(" · ".join(parts))
 
 
 # --- Settings ---------------------------------------------------------------------------------

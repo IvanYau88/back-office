@@ -18,7 +18,7 @@ from hugo.jobsearch.store import STAGES, applications
 from hugo.money.view import MoneyPage
 from hugo.money.view import money as money_view
 from hugo.runtime.clock import iso, parse_iso
-from hugo.runtime.scheduler import NIGHTLY_TIMER
+from hugo.runtime.scheduler import MONEY_DAILY_TIMER, NIGHTLY_TIMER
 from hugo.runtime.store import lease, lease_is_dead, timer
 
 TRIAGE_SKILL = "yahoo-triage"
@@ -175,6 +175,7 @@ class Hub:
     next_triage: str | None
     unseen: int  # notifications the owner has not acknowledged
     money: MoneyPage = field(default_factory=MoneyPage)
+    next_money: str | None = None  # the money-daily timer's next run, when it is active
 
     @property
     def needs_you(self) -> int:
@@ -214,6 +215,7 @@ def hub(
     running = conn.execute("SELECT count(*) FROM events WHERE status = 'running'").fetchone()[0]
     current = lease(brain)
     nightly = timer(brain, NIGHTLY_TIMER)
+    prices = timer(brain, MONEY_DAILY_TIMER)
     unseen = conn.execute(
         "SELECT count(*) FROM outbox WHERE acked_at IS NULL AND status = 'pending'"
     ).fetchone()[0]
@@ -229,6 +231,7 @@ def hub(
         else None,
         unseen=int(unseen),
         money=money_view(brain, zone=zone, now=now, settings=money_settings),
+        next_money=prices.next_due if prices is not None and prices.status == "active" else None,
     )
 
 

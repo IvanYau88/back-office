@@ -9,7 +9,7 @@ This module never imports the model.
 from collections.abc import Sequence
 from html import escape
 
-from hugo.board.money import CHART_H, CHART_W, PAD_B, PAD_L, PAD_R, PAD_T
+from hugo.board.money import value_chart
 from hugo.screens.catalog import CAN_ANSWER
 from hugo.screens.store import INVALID_PLAN, Block, Question
 from hugo.screens.tools import Count, Data, Item, Stat
@@ -17,7 +17,7 @@ from hugo.screens.tools import Count, Data, Item, Stat
 MAX_TILES = 6
 MAX_COMPARE = 4
 MAX_BARS = 10
-MAX_POINTS = 400
+SCREEN_H = 232  # the line chart's height, on the Money tab's width
 # The label colours of the sort's stacked bar, reused in order for any stacked bar.
 STACK_COLOURS = (
     "c-important",
@@ -51,11 +51,28 @@ def answer_html(question: Question) -> str:
         return ""
     layout = "grid" if answer.layout == "grid" and len(answer.blocks) > 1 else "stack"
     wide = _wide(answer.blocks) if layout == "grid" else [False] * len(answer.blocks)
+    summaries = [question.summary if b.block == "summary" else None for b in answer.blocks]
+    titles = _titles(answer.blocks, summaries)
     blocks = "".join(
-        _block(b, question.summary if b.block == "summary" else None, wide=w)
-        for b, w in zip(answer.blocks, wide, strict=True)
+        _block(b, said, title, wide=w)
+        for b, said, title, w in zip(answer.blocks, summaries, titles, wide, strict=True)
     )
     return f'<div class="screen {layout}">{blocks}</div>'
+
+
+def _titles(blocks: Sequence[Block], summaries: Sequence[str | None]) -> list[str | None]:
+    """Each block's card title, never one already shown above it. A summary the model wrote is
+    marked as Hugo's and needs no title; its tool's title stays for the block of figures."""
+    seen: set[str] = set()
+    out: list[str | None] = []
+    for block, said in zip(blocks, summaries, strict=True):
+        title: str | None = block.data.title
+        if said or title in seen:
+            title = None
+        if title:
+            seen.add(title)
+        out.append(title)
+    return out
 
 
 def refusal_html(refusal: str) -> str:
@@ -86,11 +103,12 @@ def _wide(blocks: Sequence[Block]) -> list[bool]:
     return wide
 
 
-def _block(block: Block, summary: str | None, *, wide: bool) -> str:
+def _block(block: Block, summary: str | None, title: str | None, *, wide: bool) -> str:
     data = block.data
     body = BLOCK_DRAW[block.block](data, summary)
     span = " wide" if wide else ""
-    return f'<section class="block{span}"><h3>{_e(data.title)}</h3>{body or _empty(data)}</section>'
+    head = f"<h3>{_e(title)}</h3>" if title else ""
+    return f'<section class="block{span}">{head}{body or _empty(data)}</section>'
 
 
 def _empty(data: Data) -> str:
@@ -117,7 +135,8 @@ def _tiles(stats: Sequence[Stat], *, compare: bool = False) -> str:
         + "</div>"
         for s in stats
     )
-    return f'<div class="tiles{" compare" if compare else ""}">{tiles}</div>'
+    # The count picks the columns (board.css), so a short last row never sits half empty.
+    return f'<div class="tiles n{len(stats)}{" compare" if compare else ""}">{tiles}</div>'
 
 
 def _q(text: str) -> str:
@@ -225,48 +244,17 @@ def _item_list(data: Data, summary: str | None) -> str:
     return f'<div class="box list">{"".join(_item(i) for i in data.items)}</div>'
 
 
-def _thin(points: Sequence[tuple[str, float]]) -> list[tuple[str, float]]:
-    if len(points) <= MAX_POINTS:
-        return list(points)
-    step = (len(points) - 1) / (MAX_POINTS - 1)
-    return [points[round(i * step)] for i in range(MAX_POINTS)]
-
-
 def _line_chart(data: Data, summary: str | None) -> str:
+    """The Money tab's chart (`board.money.value_chart`): a dollar scale on a muted grid, a
+    soft fill, and a dot at the newest point. Only `value_history` fills a series."""
     if len(data.series) < 2:
         return ""
-    points = _thin(data.series)
     texts = dict(zip((d for d, _ in data.series), data.series_text, strict=False))
-    low, high = min(v for _, v in points), max(v for _, v in points)
-    low, high = (low * 0.98, high * 1.02) if high > low else (low - 1, high + 1)
-    plot_w, plot_h = CHART_W - PAD_L - PAD_R, CHART_H - PAD_T - PAD_B
-
-    def x(i: int) -> float:
-        return PAD_L + plot_w * i / (len(points) - 1)
-
-    def y(value: float) -> float:
-        return PAD_T + plot_h * (1 - (value - low) / (high - low))
-
-    line = " ".join(f"{x(i):.1f},{y(v):.1f}" for i, (_, v) in enumerate(points))
-    grid = "".join(
-        f'<line class="grid" x1="{PAD_L}" x2="{CHART_W - PAD_R}" y1="{y(v):.1f}" y2="{y(v):.1f}"/>'
-        for v in (low + (high - low) * k / 3 for k in range(4))
+    first, last = data.series[0][0], data.series[-1][0]
+    chart = value_chart(
+        [(d, v, v) for d, v in data.series], cost_line=False, legend=False, height=SCREEN_H
     )
-    first, last = points[0][0], points[-1][0]
-    ends = (
-        f'<text class="axis" x="{PAD_L}" y="{CHART_H - 6}">'
-        f"{_e(texts.get(first, first).split(':')[0])}</text>"
-        f'<text class="axis" x="{CHART_W - PAD_R}" y="{CHART_H - 6}" text-anchor="end">'
-        f"{_e(texts.get(last, last).split(':')[0])}</text>"
-    )
-    end = f'<circle class="v-dot" cx="{x(len(points) - 1):.1f}" cy="{y(points[-1][1]):.1f}" r="4"/>'
-    label = texts.get(last, "")
-    return (
-        f'<svg class="chart" viewBox="0 0 {CHART_W} {CHART_H}" role="img" '
-        f'aria-label="{_e(data.title)}, {_e(label)}">{grid}{ends}'
-        f'<polyline class="v-line" points="{line}"/>{end}</svg>'
-        f'<p class="stamp">{_e(texts.get(first, ""))} · {_e(label)}</p>'
-    )
+    return f'{chart}<p class="stamp">{_e(texts.get(first, ""))} · {_e(texts.get(last, ""))}</p>'
 
 
 BLOCK_DRAW = {

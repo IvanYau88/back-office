@@ -28,11 +28,20 @@ from hugo.board.server import (
 )
 from hugo.brain.store import Brain
 from hugo.cli import main
-from hugo.config import AppConfig, BoardConfig, ConfigError, RuntimeConfig, parse_config
+from hugo.config import (
+    AppConfig,
+    BoardConfig,
+    ConfigError,
+    MoneyConfig,
+    RuntimeConfig,
+    parse_config,
+)
 from hugo.model.client import ModelClient
+from hugo.runtime.scheduler import ensure_timers
 from hugo.secret import Secret
 from hugo.secrets_env import read_env
 from tests.board_world import seed
+from tests.money_world import seed_money
 from tests.test_cli import CONFIG
 
 TOKEN = "t0ken-for-tests-only-0123456789abcdefghij"
@@ -723,3 +732,28 @@ def test_a_money_entry_returns_to_the_account_it_was_sent_from(board: Board) -> 
     for bad in ("1?x=2", "../x", "<b>"):
         status, headers, _ = board.post("/money/account", name="Other", kind="cash", view=bad)
         assert headers["Location"] == "/money"
+
+
+def test_only_the_money_top_bar_says_when_prices_are_from_and_next_update(board: Board) -> None:
+    config = replace(
+        board.config,
+        money=MoneyConfig(dir=Path(__file__).resolve().parents[1] / "money"),
+        paths=replace(
+            board.config.paths, skills_dir=Path(__file__).resolve().parents[1] / "skills"
+        ),
+    )
+    brain = Brain.open(board.db)
+    try:
+        seed_money(brain, config, now=NOW)
+        ensure_timers(brain, config, now=NOW)
+    finally:
+        brain.close()
+    board.sign_in()
+    _, _, page = board.request("GET", "/money")
+    top = page.split('<div class="top">')[1].split("</form>")[0]
+    assert re.search(r"prices at the Jun \d+ close · next update 17:00</span>", top)
+    lead = page.split('<p class="lead">')[1].split("</p>")[0]
+    assert "close" not in lead  # said once, in the top bar
+    for path in ("/", "/ask", "/settings"):
+        _, _, other = board.request("GET", path)
+        assert "next update" not in other, path

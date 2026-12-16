@@ -522,11 +522,11 @@ def _risk_tiles(named: Mapping[str, float]) -> list[RiskTile]:
     tiles = [
         RiskTile(
             "swing",
-            "Swing",
+            "Yearly swing",
             percent(vol, places=0),
             swing_words(vol),
             "common guidance",
-            "volatility, yearly",
+            "volatility",
         )
     ]
     drop = named.get("mix_max_drawdown")

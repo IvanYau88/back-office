@@ -3,6 +3,7 @@ against a fake Ollama, the worker's job, and Ask Hugo on the board. Offline, on 
 
 import ast
 import json
+import re
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -532,3 +533,49 @@ def test_a_number_only_the_question_holds_is_not_a_fact() -> None:
     text = "Your portfolio gained 40% this year."
     problems = summary_problems(text, facts, "Portfolio value, last 365 days")
     assert any("40" in p for p in problems)
+
+
+def _answered(blocks: list[Block], summary: str | None = None) -> Question:
+    return Question(
+        1, "q", "answered", None, Answer("stack", blocks), summary, "2026-12-16", None, None
+    )
+
+
+def test_no_card_title_repeats_and_a_written_summary_has_none() -> None:
+    metrics = Data(tool="metrics", title="Portfolio metrics of Dec 16")
+    metrics.stats = [Stat("Value", "$1.00")]
+    history = Data(tool="value_history", title="Portfolio value, last 365 days")
+    history.series = [("2025-12-16", 100.0), ("2026-12-16", 120.0)]
+    history.series_text = ["Dec 16, 2025: $100.00", "Dec 16: $120.00"]
+    blocks = [Block("summary", metrics), Block("line_chart", history), Block("stat_tiles", metrics)]
+    html = answer_html(_answered(blocks, "The value is $1.00."))
+    assert re.findall(r"<h3>([^<]*)</h3>", html) == [
+        "Portfolio value, last 365 days",
+        "Portfolio metrics of Dec 16",
+    ]
+    html = answer_html(_answered([Block("stat_tiles", metrics), Block("comparison", metrics)]))
+    assert html.count("<h3>Portfolio metrics of Dec 16</h3>") == 1
+
+
+def test_a_line_chart_is_the_money_tabs_chart_with_a_dollar_scale() -> None:
+    history = Data(tool="value_history", title="Portfolio value")
+    history.series = [("2025-12-16", 28604.01), ("2026-06-16", 29500.0), ("2026-12-16", 30627.02)]
+    history.series_text = ["Dec 16, 2025: $28,604.01", "Jun 16: $29,500.00", "Dec 16: $30,627.02"]
+    html = answer_html(_answered([Block("line_chart", history)]))
+    assert 'class="hero-chart"' in html
+    assert 'class="v-area"' in html
+    assert 'class="v-dot"' in html
+    assert re.search(r'<text class="axis"[^>]*>\$\d+(\.\d)?k</text>', html)  # round dollars
+    assert ">Dec 16, 2025</text>" in html
+    assert ">Dec 16, 2026</text>" in html
+    assert "v-key" not in html  # one line needs no legend
+
+
+@pytest.mark.parametrize("count", [1, 2, 3, 4, 5, 6])
+def test_metric_tiles_carry_their_count_so_rows_lay_out_evenly(count: int) -> None:
+    metrics = Data(tool="metrics", title="m")
+    metrics.stats = [Stat(f"s{i}", str(i)) for i in range(count)]
+    html = answer_html(_answered([Block("stat_tiles", metrics)]))
+    assert f'class="tiles n{count}"' in html
+    css = (Path(__file__).resolve().parents[1] / "src/hugo/board/static/board.css").read_text()
+    assert ".block .tiles { margin-bottom: 0; grid-template-columns: repeat(12," in css

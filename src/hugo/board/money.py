@@ -28,8 +28,6 @@ from hugo.money.view import (
     whole,
 )
 
-CHART_W, CHART_H = 720, 220  # the screen plans' charts (`hugo.screens.render`)
-PAD_L, PAD_R, PAD_T, PAD_B = 64, 16, 12, 24
 MAX_POINTS = 1500
 HOVER_POINTS = 60
 MODEL_STAMP = "written by the local model, checked against the figures"  # as on Ask Hugo
@@ -91,11 +89,24 @@ def _tick(value: float, step: float) -> str:
     return f"${value:.0f}"
 
 
+def _ends(first: str, last: str) -> tuple[str, str]:
+    """The chart's end dates, with the year when the range crosses one."""
+    if first[:4] != last[:4]:
+        return _day(first), _day(last)
+    return _short(first), _short(last)
+
+
 def value_chart(
-    series: Sequence[tuple[str, float, float]], *, cost_line: bool, cost_name: str = "cost"
+    series: Sequence[tuple[str, float, float]],
+    *,
+    cost_line: bool,
+    cost_name: str = "cost",
+    legend: bool = True,
+    height: int = HERO_H,
 ) -> str:
-    """Value over about three months, a line with a soft fill, against what was paid in as a
-    dashed line labelled at its end. Ticks are round dollars on a muted grid."""
+    """Dollar value over time, a line with a soft fill and a dot at the newest close, against
+    what was paid in as a dashed line labelled at its end. Ticks are round dollars on a muted
+    grid. The Money tab's hero and Ask Hugo's line charts both draw with this."""
     if len(series) < 2:
         return '<p class="empty">The chart starts after two closes.</p>'
     points = _thin(series, MAX_POINTS)
@@ -103,7 +114,8 @@ def value_chart(
     low, high = min(seen), max(seen)
     pad = (high - low) * 0.08 or max(high * 0.02, 1.0)
     low, high = max(low - pad, 0.0), high + pad
-    plot_w, plot_h = HERO_W - HERO_L - HERO_R, HERO_H - HERO_T - HERO_B
+    bottom_pad = HERO_B if legend else 28
+    plot_w, plot_h = HERO_W - HERO_L - HERO_R, height - HERO_T - bottom_pad
     bottom = HERO_T + plot_h
 
     def x(i: int) -> float:
@@ -140,30 +152,33 @@ def value_chart(
         for p in _thin(points, HOVER_POINTS)
     )
     mid = HERO_L + plot_w / 2
-    key_y = HERO_H - 6
-    legend = (
-        f'<line class="v-key" x1="{mid - 72}" x2="{mid - 56}" y1="{key_y - 4}" '
-        f'y2="{key_y - 4}"/><text class="axis" x="{mid - 48}" y="{key_y}">value</text>'
-    )
-    if cost_line:
-        legend += (
+    key_y = height - 6
+    key = ""
+    if legend:
+        key = (
+            f'<line class="v-key" x1="{mid - 72}" x2="{mid - 56}" y1="{key_y - 4}" '
+            f'y2="{key_y - 4}"/><text class="axis" x="{mid - 48}" y="{key_y}">value</text>'
+        )
+    if legend and cost_line:
+        key += (
             f'<line class="c-key" x1="{mid + 4}" x2="{mid + 20}" y1="{key_y - 4}" '
             f'y2="{key_y - 4}"/><text class="axis" x="{mid + 28}" y="{key_y}">'
             f"{_e(cost_name)}</text>"
         )
+    start, end = _ends(points[0][0], last[0])
     said = f"Value {dollars(last[1])} on {_day(last[0])}" + (
         f", against {cost_name} {dollars(last[2])}" if cost_line else ""
     )
     return (
-        f'<svg class="hero-chart" viewBox="0 0 {HERO_W} {HERO_H}" role="img" '
+        f'<svg class="hero-chart" viewBox="0 0 {HERO_W} {height}" role="img" '
         f'aria-label="{_e(said)}"><defs><linearGradient id="v-fill" x1="0" x2="0" y1="0" '
         'y2="1"><stop class="v-fill-top" offset="0"/><stop class="v-fill-end" offset="1"/>'
         f'</linearGradient></defs>{grid}<polygon class="v-area" points="{area}"/>{cost}'
         f'<polyline class="v-line" points="{line}"/>'
         f'<circle class="v-dot" cx="{x(len(points) - 1):.1f}" cy="{y(last[1]):.1f}" r="4"/>'
-        f'<text class="axis" x="0" y="{key_y}">{_e(_short(points[0][0]))}</text>'
+        f'<text class="axis" x="0" y="{key_y}">{_e(start)}</text>'
         f'<text class="axis" x="{HERO_W - HERO_R}" y="{key_y}" text-anchor="end">'
-        f"{_e(_short(last[0]))}</text>{legend}{hover}</svg>"
+        f"{_e(end)}</text>{key}{hover}</svg>"
     )
 
 
@@ -434,9 +449,9 @@ def _shares(n: float) -> str:
 
 def holdings_table(scope: Scope) -> str:
     rows = "".join(
-        f'<tr><td class="mono">{_e(r.ticker)}</td><td class="sub mono">{_e(_shares(r.shares))}</td>'
-        f'<td class="sub mono">{r.lots}</td>'
-        f'<td class="sub mono">{_e(dollars(r.cost / r.shares))}</td>'
+        f'<tr><td class="mono">{_e(r.ticker)}</td><td class="num sub">{_e(_shares(r.shares))}</td>'
+        f'<td class="num sub">{r.lots}</td>'
+        f'<td class="num sub">{_e(dollars(r.cost / r.shares))}</td>'
         f'<td class="num">{_e(whole(r.value) if r.value is not None else "no price")}</td>'
         f'<td class="num chg {_tone(r.gain_pct)}">'
         f"{_e(percent(r.gain_pct, sign=True) if r.gain_pct is not None else '-')}</td></tr>"
@@ -446,9 +461,11 @@ def holdings_table(scope: Scope) -> str:
     return (
         '<section class="panel" aria-labelledby="hold-h"><h2 class="sec" id="hold-h">Holdings'
         f'<span class="stamp">entered by you · {lots} lot{"s" if lots != 1 else ""}</span></h2>'
-        '<div class="table"><table class="lots"><thead><tr><th>Holding</th><th>Shares</th>'
-        '<th>Lots</th><th>Avg cost</th><th class="num">Value</th><th class="num">Gain</th>'
-        f"</tr></thead><tbody>{rows}</tbody></table></div></section>"
+        '<div class="table"><table class="lots"><thead><tr><th>Holding</th>'
+        + "".join(
+            f'<th class="num">{h}</th>' for h in ("Shares", "Lots", "Avg cost", "Value", "Gain")
+        )
+        + f"</tr></thead><tbody>{rows}</tbody></table></div></section>"
     )
 
 
@@ -534,9 +551,7 @@ def main(page: MoneyPage, *, csrf: str, today: str, account: str | None = None) 
         )
     scope = page.scope(account)
     assert scope is not None  # an account gives the page an All accounts scope
-    lead = scope.lead
-    if page.prices_day:
-        lead += f" · prices at the {_day(page.prices_day)} close"
+    lead = scope.lead  # the prices' close and next update are in the top bar
     if page.missing:
         lead += f" · no close yet for {', '.join(page.missing)}"
     panels = (
