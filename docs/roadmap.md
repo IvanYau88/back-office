@@ -172,6 +172,18 @@ The owner chose a hands-free call on The Hub (2026-12-16), not a Discord voice c
 - Interrupting Hugo while it speaks.
 - A local wake word ("Hugo"), switched on or off in Settings.
 
+## Weekly improvement check
+
+Planned to come after voice; the owner asked for it on 2026-12-16.
+Hugo improves its skills and lessons only through an eval gate and the owner's tap, never on its own: agent-written skills alone tend to make scores worse, and the eval is the ceiling of what can improve.
+- Once a week, Hugo gathers the week's corrections: mail the owner moved out of a `Hugo/` folder, job stage corrections, and Ask Hugo answers the owner flagged with a "not what I asked" button.
+- Code drafts candidate fixes from them: a new lesson, or a new example in a skill.
+- Each candidate runs on the dev set and is kept only if dev improves and nothing that was right before breaks.
+- Survivors become a Decisions card with the change and its numbers (for example "dev 89% to 92%, 0 new misses"), and the owner keeps or drops it with one tap.
+- The test set is never used to tune; it is checked only now and then and reported, as the eval rules require.
+- Corrected emails become candidates for the dev set, which the owner labels, with no suggested label.
+- Hugo never changes its own code or its model; finance stays code-only, because a stock idea cannot be scored cheaply.
+
 ## PC actions
 
 Hugo can do a fixed set of things on the owner's Windows PC, never free clicking.
