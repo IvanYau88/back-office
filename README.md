@@ -451,7 +451,7 @@ The model designs the screen, and code fills in every fact.
   A question that asks Hugo to do something (send, delete, buy) or needs data Hugo does not keep is refused, and a refused plan runs no tool.
 - The tools read `state.db` with the connection set to `query_only`, reuse the pages' own views, and open no network connection.
   The answer stores the fetched data, and the page draws it with The Hub's own CSS and inline SVG, escaping every value.
-- A plan with a summary block makes a second call with the question and that block's figures; code keeps the summary only if every number, date, and name in it is in those figures or the question, and otherwise the block shows the figures.
+- A plan with a summary block makes a second call with the question and that block's figures; code keeps the summary only if every number, date, and name in it is in those figures, never only in the question, and otherwise the block shows the figures.
   Neither call's answer is copied into `raw_log`, only its keys.
 
 Measure the planner on the written question sets in `evals/screen-questions/` (dev to tune on, test held out) against a throwaway made-up world:

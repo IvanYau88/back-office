@@ -5,7 +5,7 @@
    the exact problems, and after that the question is refused, never guessed.
 2. The summary, only when the plan has a summary block: the model sees the question and the
    figures that block's tool fetched, as data, and writes one or two sentences. Code keeps it
-   only if every number, date, and name in it is in those figures or the question
+   only if every number, date, and name in it is in those figures
    (`summary_problems`); else it is dropped and the blocks show alone.
 """
 
@@ -29,7 +29,52 @@ _NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 _WORD = re.compile(r"[A-Za-z][A-Za-z'&.-]*")
 _SENTENCE_END = re.compile(r"[.!?](?:\s|$)")
 # Capitalised words that are neither a name nor a date: they may start any sentence.
-_PLAIN = frozenset({"i", "hugo", "the", "a", "an", "your", "you", "there", "no", "none"})
+_PLAIN = frozenset(
+    {
+        "i",
+        "hugo",
+        "the",
+        "a",
+        "an",
+        "your",
+        "you",
+        "there",
+        "no",
+        "none",
+        "it",
+        "its",
+        "this",
+        "that",
+        "these",
+        "those",
+        "they",
+        "all",
+        "both",
+        "most",
+        "some",
+        "each",
+        "every",
+        "only",
+        "one",
+        "nothing",
+        "in",
+        "on",
+        "of",
+        "and",
+        "but",
+        "so",
+        "over",
+        "since",
+        "across",
+        "from",
+        "with",
+        "after",
+        "before",
+        "today",
+        "last",
+        "yes",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -71,11 +116,12 @@ def summary_input(question: str, data: Data) -> dict[str, Any]:
     return {"question": question, "about": data.title, "facts": data.facts()}
 
 
-def summary_problems(text: str, facts: Mapping[str, str], question: str) -> list[str]:
-    """Why a summary may not be shown: a number, date, or name not in the facts or question,
-    or its length."""
+def summary_problems(text: str, facts: Mapping[str, str], title: str) -> list[str]:
+    """Why a summary may not be shown: a number, date, or name that is not in the figures code
+    fetched (their labels, values, and the title code wrote), or its length. The question is
+    not a source: a number the owner typed is not a fact."""
     problems = []
-    known = " ".join([question, *(f"{k} {v}" for k, v in facts.items())])
+    known = " ".join([title, *(f"{k} {v}" for k, v in facts.items())])
     allowed = set(_NUMBER.findall(known))
     stray = [n for n in _NUMBER.findall(text) if n not in allowed]
     if stray:
@@ -128,7 +174,7 @@ def summarise(
         run,
         skill,
         summary_input(question, data),
-        checks=[lambda output: summary_problems(str(output.get("summary", "")), facts, question)],
+        checks=[lambda output: summary_problems(str(output.get("summary", "")), facts, data.title)],
         item_ref=item_ref,
         think=think,
         log_output=False,  # a plan may quote the question, and a summary its figures
@@ -136,7 +182,7 @@ def summarise(
     if decision.status is DecisionStatus.MODEL_ERROR:
         return Summary(None, asked=True, dropped=False, decision=decision)
     text = str((decision.output or {}).get("summary", "")).strip()
-    if decision.status is not DecisionStatus.OK or summary_problems(text, facts, question):
+    if decision.status is not DecisionStatus.OK or summary_problems(text, facts, data.title):
         return Summary(None, asked=True, dropped=True, decision=decision)
     return Summary(text, asked=True, dropped=False, decision=decision)
 

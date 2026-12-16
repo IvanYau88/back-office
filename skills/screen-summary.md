@@ -1,7 +1,7 @@
 +++
 name = "screen-summary"
 description = "Write one or two plain sentences that answer {owner}'s question from figures code fetched."
-version = 1
+version = 2
 thinking = false
 memory = []
 +++
@@ -11,7 +11,7 @@ memory = []
 ## Steps
 1. Read the question, what the figures are about, and the facts. Code fetched and formatted every fact.
 2. Answer the question in one or two short sentences, under 200 characters, in plain words.
-3. Use only numbers, dates, and names that appear in the facts or the question, written exactly as they are, or none at all.
+3. Use only numbers, dates, and names that appear in the facts or in what they are about, written exactly as they are, or none at all. A number in the question is not a fact.
 4. If the facts do not answer the question, say what they do show, without guessing.
 
 ## Output schema

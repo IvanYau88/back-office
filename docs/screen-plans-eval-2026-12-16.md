@@ -16,6 +16,7 @@ The test set was run once, after tuning on dev, and nothing was changed because 
 | Seconds per question | 3.0 | 51.0 | 3.1 | 43.1 |
 
 Notes:
+- These numbers are for `screen-summary` v1. After them, v2 tightened the summary check: a number, date, or name that appears only in the question no longer counts as a fact, and tool labels say "you" instead of "the owner". Dev with thinking off was rerun on v2 and came out the same (summaries 7/7 first try, 0 dropped); the test set was not rerun.
 - The one tuning step on dev was a fix: the skill loader keeps only numbered lines of a Steps section, so the first draft's catalog never reached the model, and it refused 6 of 23 answerable questions. With the catalog as numbered steps, dev went from 16/23 to 23/23 correct tools.
 - Every retry with thinking off was a block that a tool cannot fill (such as a summary of headlines); the retry's exact error fixed it.
 - With thinking on, the model often thinks about 18,000 characters and then returns no answer, which fails as invalid JSON; it is slower and worse, so thinking stays off for this skill.

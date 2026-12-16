@@ -525,3 +525,10 @@ def test_a_half_block_without_a_partner_spans_the_grid() -> None:
     data = Data(tool="metrics", title="x")
     kinds = ["summary", "stat_tiles", "comparison", "stat_tiles", "line_chart"]
     assert _wide([Block(k, data) for k in kinds]) == [True, False, False, True, True]
+
+
+def test_a_number_only_the_question_holds_is_not_a_fact() -> None:
+    facts = {"Change in percent": "+11.8%"}
+    text = "Your portfolio gained 40% this year."
+    problems = summary_problems(text, facts, "Portfolio value, last 365 days")
+    assert any("40" in p for p in problems)
