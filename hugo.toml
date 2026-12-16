@@ -59,7 +59,7 @@ reaction_poll_minutes = 3    # how often the bot checks its own messages for rea
 # Tailscale address (100.x.y.z); any other address is refused.
 listen = "127.0.0.1"
 port = 8765
-tailscale = false
+tailscale = true
 
 [jobs]
 # Job tracking (`hugo jobs`), built from important mail and the owner's own entries.

@@ -126,7 +126,48 @@ If signing in on the phone says "cross-site request refused", the board is not s
 
 Tailscale connects the phone and the PC directly with encryption, so neither the page nor your voice passes through anyone else's server.
 With `tailscale = true` the board accepts only names ending in `.ts.net`, besides 127.0.0.1, and still listens only on 127.0.0.1.
-It can instead listen on this PC's Tailscale address (100.64.0.0/10) when Tailscale runs inside WSL, but a phone then gets plain `http`, which has no microphone.
+It can instead listen on this PC's Tailscale address (100.64.0.0/10) when Tailscale runs inside WSL, but a phone then gets plain `http`, which has no microphone, so use `tailscale serve` as below instead.
+
+#### Without Windows admin: Tailscale inside WSL, as a user service
+
+If the Windows installer is not an option, Tailscale can run inside WSL with no `sudo` and no admin prompt.
+It uses userspace networking, so it adds no network device, and `tailscale serve` still gives the phone HTTPS.
+This replaces step 1 and step 4 above; the other steps stay the same.
+
+1. From https://pkgs.tailscale.com/stable/#static, download the latest `tailscale_<version>_amd64.tgz` and its `.sha256` file, and check them: `echo "$(cat tailscale_<version>_amd64.tgz.sha256)  tailscale_<version>_amd64.tgz" | sha256sum -c -`.
+2. Unpack it and copy the two programs into your home folder:
+
+   ```bash
+   tar xzf tailscale_<version>_amd64.tgz
+   mkdir -p ~/.local/opt/tailscale ~/.local/state/tailscale
+   install -m755 tailscale_<version>_amd64/tailscale tailscale_<version>_amd64/tailscaled ~/.local/opt/tailscale/
+   chmod 700 ~/.local/state/tailscale
+   ```
+
+3. Save this as `~/.config/systemd/user/tailscaled.service`:
+
+   ```ini
+   [Unit]
+   Description=Tailscale node agent (userspace networking)
+   After=network-online.target
+
+   [Service]
+   ExecStart=%h/.local/opt/tailscale/tailscaled --tun=userspace-networking --state=%h/.local/state/tailscale/tailscaled.state --socket=%h/.local/state/tailscale/tailscaled.sock --statedir=%h/.local/state/tailscale
+   Restart=on-failure
+   RestartSec=5
+
+   [Install]
+   WantedBy=default.target
+   ```
+
+   Then `systemctl --user daemon-reload` and `systemctl --user enable --now tailscaled.service`.
+   It keeps running after you sign out because lingering is on (see the top of this file).
+4. Sign this PC in: `~/.local/opt/tailscale/tailscale --socket=$HOME/.local/state/tailscale/tailscaled.sock up --hostname=<pc-name>`, and open the link it prints.
+5. Serve the board to your tailnet only: `~/.local/opt/tailscale/tailscale --socket=$HOME/.local/state/tailscale/tailscaled.sock serve --bg 8765`.
+   It prints the `https://<pc-name>.<tailnet-name>.ts.net/` address; `serve status` shows it, and `serve --https=443 off` stops it.
+   Never use `funnel`, which would put the board on the public internet.
+
+Because of userspace networking, programs on this PC cannot open the `.ts.net` address directly; check it from the phone, or with `tailscale nc <pc-name>.<tailnet-name>.ts.net 443`.
 
 ## The settings
 
