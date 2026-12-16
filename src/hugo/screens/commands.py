@@ -1,6 +1,8 @@
 """`hugo screens`: measure the screen planner on a written question set."""
 
 import argparse
+import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -18,6 +20,8 @@ from hugo.screens.evals import (
 from hugo.screens.planner import PLAN_SKILL, SUMMARY_SKILL
 from hugo.screens.tools import Where
 from hugo.skills.loader import load_skill
+from hugo.voice.files import voice_files
+from hugo.voice.speech import load_speech
 from hugo.wiring import model_client
 
 QUESTIONS = Path(__file__).resolve().parents[3] / "evals" / "screen-questions"
@@ -38,6 +42,11 @@ def add_screens_commands(groups: Any) -> None:
         help="a throwaway copy of a made-up state.db: the tools run on it and it gets the runs",
     )
     run.add_argument("--only", nargs="*", help="question ids to run, for a quick look")
+    run.add_argument(
+        "--spoken",
+        action="store_true",
+        help="Piper reads each question aloud and Whisper transcribes it first, as on a call",
+    )
     run.set_defaults(handler=_eval)
 
 
@@ -55,13 +64,17 @@ def _eval(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
         plan_skill = load_skill(config.paths.skills_dir, PLAN_SKILL)
         summary_skill = load_skill(config.paths.skills_dir, SUMMARY_SKILL)
         where = Where(config.runtime.zone, system_clock(), config.jobs.quiet_days)
+        hear = _hearing(config) if args.spoken else None
         thinks = {"off": [False], "on": [True], "both": [False, True]}[args.think]
         for think in thinks:
-            print(f"{args.set}, thinking {'on' if think else 'off'}:", file=out, flush=True)
+            spoken = ", spoken" if args.spoken else ""
+            print(f"{args.set}{spoken}, thinking {'on' if think else 'off'}:", file=out, flush=True)
 
             def tell(r: Result) -> None:
                 mark = "ok " if (r.tools_ok or r.refusal_ok) else "BAD"
                 drop = " summary dropped" if r.summary_dropped else ""
+                if r.heard is not None:
+                    drop += f" heard {r.speech_seconds:.2f}s: {r.heard}"
                 print(
                     f"  {mark} {r.id} {r.seconds:5.1f}s tries {r.attempts} "
                     f"{'refused:' + str(r.refusal) if r.refused else ','.join(r.blocks)}{drop}",
@@ -79,6 +92,7 @@ def _eval(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
                 think=think,
                 where=where,
                 on_result=tell,
+                hear=hear,
             )
             path = write_report(report, config.paths.data_dir / "eval" / "screens")
             for line in totals_lines(report.totals()):
@@ -87,6 +101,18 @@ def _eval(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
     finally:
         brain.close()
     return 0
+
+
+def _hearing(config: AppConfig) -> Callable[[str], tuple[str, float]]:
+    """Piper reads a question into a WAV in memory, and Whisper transcribes it back."""
+    speech = load_speech(voice_files(config.paths.data_dir))
+
+    def hear(text: str) -> tuple[str, float]:
+        started = time.perf_counter()
+        heard = speech.transcriber.transcribe(speech.speaker.speak(text))
+        return heard, round(time.perf_counter() - started, 2)
+
+    return hear
 
 
 __all__ = ["ScreenEvalError", "add_screens_commands"]

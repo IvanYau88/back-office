@@ -301,7 +301,8 @@ def test_the_owner_name_is_escaped_in_settings(board: Board) -> None:
 
 CSP = (
     "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; "
-    "font-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+    "font-src 'self'; connect-src 'self'; media-src 'self'; form-action 'self'; "
+    "base-uri 'none'; frame-ancestors 'none'"
 )
 FONT_FILES = (
     "Geist-Regular.woff2",
@@ -366,8 +367,12 @@ def test_responses_allow_only_the_boards_own_script_and_style(board: Board) -> N
         assert page.count("<script") == 1, path
         assert '<script src="/board.js">' in page, path
     _, _, script = board.request("GET", "/board.js")
-    for word in ("fetch(", "XMLHttpRequest", "WebSocket", "sendBeacon", "http", "eval("):
+    for word in ("XMLHttpRequest", "WebSocket", "sendBeacon", "http", "eval(", "createObjectURL"):
         assert word not in script
+    # A call fetches from this board only: every fetch names a path on it.
+    fetches = re.findall(r"fetch\(\s*(.)(.)", script)
+    assert fetches
+    assert all(quote in "`\"'" and first == "/" for quote, first in fetches), fetches
 
 
 def test_the_session_cookie_is_http_only_and_same_site(board: Board) -> None:
@@ -568,6 +573,20 @@ def test_the_board_listens_only_on_loopback_or_tailscale() -> None:
         parse_config(raw, base_dir=Path("/x"))
 
 
+def test_tailscale_serve_names_are_allowed_only_when_tailscale_is_on(
+    config: AppConfig, tmp_path: Path
+) -> None:
+    on = replace(config, board=BoardConfig(port=8765, tailscale=True))
+    app = BoardApp(db_path=tmp_path / "s.db", config=on, token=Secret(TOKEN), clock=lambda: NOW)
+    assert app.host_ok("pc.tail1234.ts.net")  # `tailscale serve`: HTTPS on 443, no port
+    assert app.host_ok("pc.tail1234.ts.net:8765")
+    assert app.host_ok("127.0.0.1:8765")
+    for host in ("pc.tail1234.ts.net:443", "pc.ts.net", "evil.example", "pc.tail1234.ts.net.evil"):
+        assert not app.host_ok(host), host
+    off = replace(app, config=config)
+    assert not off.host_ok("pc.tail1234.ts.net")
+
+
 def test_a_new_token_goes_to_env_keeping_everything_else(config: AppConfig) -> None:
     env = config.paths.env_file
     env.write_text("YAHOO_ADDRESS=a@b.example\nHUGO_BOARD_TOKEN=old\n# note\n")
@@ -656,7 +675,7 @@ def test_the_fixed_questions_never_call_the_model(
 
 
 def test_the_board_never_imports_the_model() -> None:
-    for name in ("server.py", "views.py", "page.py", "commands.py"):
+    for name in ("server.py", "views.py", "page.py", "commands.py", "voice.py"):
         tree = ast.parse((Path(__file__).parents[1] / "src/hugo/board" / name).read_text())
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom) and node.module:

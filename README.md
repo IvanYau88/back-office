@@ -422,6 +422,8 @@ To run both as services, and keep WSL awake for them, follow `deploy/README.md`.
 - **Ask Hugo:** the sphere, with one filled mark per job the worker is running and one ring per thing waiting on you; it turns only while something runs, and never when the browser asks for reduced motion.
   It answers three fixed questions (What needs me today, Show last night's sort, Anything overdue) from the database, with no model call.
   A free question goes to the worker, which plans a screen for it (see "Ask Hugo's screen plans" below); the page shows the sphere turning and looks again every 2 seconds until the answer is stored.
+- **A call:** the phone button on Ask Hugo starts a hands-free call (hold it instead to ask one question): say a question, pause, and Hugo answers on screen and aloud, then listens again.
+  It needs the voice service, `uv run hugo voice serve`, and only asks; [`docs/voice.md`](docs/voice.md) has the setup and measurements.
 - **Email** and **Jobs:** the last triage run as a table with label filters, and open applications with stage, next step, overdue and quiet ones.
 - **Settings:** your name, the mailbox, the time zone, and the appearance (Dark, Light, or Match system), which this browser keeps; nothing new goes in `state.db`.
 
@@ -599,6 +601,7 @@ src/hugo/
   money/net.py              the only code that fetches prices and market news
   money/                    holdings, prices, QuantStats metrics, the screen, news, and the daily job
   screens/                  Ask Hugo's screen plans: catalog, tools, planner, render, and the worker's job
+  voice/                    a call on The Hub: the voice service, speech, the board's client, spoken replies
   wiring.py                 build the model, mail, and Discord clients from the config
   triage/export.py          hugo mail export
   triage/export_add.py      hugo mail export --add

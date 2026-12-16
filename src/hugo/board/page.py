@@ -96,6 +96,8 @@ ICONS = {
     "1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 "
     '1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
     "up": '<path d="M12 19V5M6 11l6-6 6 6"/>',
+    "phone": '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 '
+    '3 6a2 2 0 0 1 2-2"/>',
     "out": '<path d="M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M10 16l4-4-4-4M14 12H4"/>',
 }
 
@@ -695,11 +697,28 @@ def ask_page(data: Hub, ctx: Context, *, question: str | None, asked: Question |
         '<input name="text" placeholder="Ask Hugo" aria-label="Ask Hugo" '
         f'maxlength="{MAX_QUESTION}" '
         'autocomplete="off" required>'
+        '<button class="call" type="button" id="call" aria-label="Call Hugo" '
+        f'title="Call Hugo: tap to start, or hold to talk">{_icon("phone")}</button>'
         f'<button class="send" type="submit" aria-label="Send">{_icon("up")}</button>'
-        "</form></div>"
+        f"</form>{CALL_BAR}</div>"
     )
     main = f'<div class="chat"><div class="convo">{convo}{composer}</div></div>'
     return shell("Ask Hugo - The Hub", "ask", data, ctx, main, refresh=refresh)
+
+
+# A call's controls, shown by board.js in place of the input while a call is on. Its words
+# are fixed; board.js only switches `data-state` and the level meter's class.
+CALL_BAR = (
+    '<div class="callbar" id="callbar" data-state="idle" hidden>'
+    '<span class="cdot" aria-hidden="true"></span>'
+    '<span class="cword" id="call-word" aria-live="polite">Listening</span>'
+    '<span class="level" id="call-level" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i>'
+    "</span>"
+    '<span class="chint" id="call-hint">Ask a question, then pause</span>'
+    '<button type="button" class="hangup" id="hangup">'
+    f"{_icon('phone')}<span>Hang up</span></button>"
+    "</div>"
+)
 
 
 def _asked(asked: Question, data: Hub, ctx: Context) -> tuple[str, int | None]:

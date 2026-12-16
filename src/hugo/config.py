@@ -187,6 +187,18 @@ class BoardConfig:
 TAILSCALE_NETWORK = ipaddress.ip_network("100.64.0.0/10")
 
 
+@dataclass(frozen=True)
+class VoiceConfig:
+    """The voice service (`hugo voice serve`): speech to text and text to speech for a call on
+    The Hub. It always listens on 127.0.0.1, and only the board talks to it."""
+
+    port: int = 8766
+
+    def __post_init__(self) -> None:
+        if not 1024 <= self.port <= 65_535:
+            raise ConfigError("[voice] port must be 1024 to 65535")
+
+
 def check_board_address(text: str, *, tailscale: bool) -> str:
     """`text`, if the board may listen there: IPv4 loopback, or a Tailscale address when the
     owner turned Tailscale on. Never a wildcard or a LAN address."""
@@ -318,6 +330,7 @@ class AppConfig:
     board: BoardConfig = field(default_factory=BoardConfig)
     jobs: JobsConfig = field(default_factory=JobsConfig)
     money: MoneyConfig = field(default_factory=lambda: MoneyConfig(dir=Path("money")))
+    voice: VoiceConfig = field(default_factory=VoiceConfig)
 
 
 _KNOWN_KEYS: dict[str, frozenset[str]] = {
@@ -351,6 +364,7 @@ _KNOWN_KEYS: dict[str, frozenset[str]] = {
         }
     ),
     "board": frozenset({"listen", "port", "tailscale"}),
+    "voice": frozenset({"port"}),
     "jobs": frozenset({"after_triage", "quiet_days"}),
     "money": frozenset(
         {
@@ -391,6 +405,7 @@ def parse_config(raw: dict[str, Any], *, base_dir: Path) -> AppConfig:
     board = _section(raw, "board") if "board" in raw else {}
     jobs = _section(raw, "jobs") if "jobs" in raw else {}
     money = _section(raw, "money") if "money" in raw else {}
+    voice = _section(raw, "voice") if "voice" in raw else {}
     return AppConfig(
         model=ModelConfig(
             backend=_backend(model),
@@ -433,6 +448,9 @@ def parse_config(raw: dict[str, Any], *, base_dir: Path) -> AppConfig:
             brief_at=_str(money, "brief_at", "money") if "brief_at" in money else "07:30",
             **_money_settings(money),
         ),
+        voice=VoiceConfig(port=_pos_int(voice, "port", "voice"))
+        if "port" in voice
+        else VoiceConfig(),
     )
 
 

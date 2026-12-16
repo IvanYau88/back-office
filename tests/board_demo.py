@@ -1,7 +1,7 @@
 """Serve The Hub on the made-up world from `tests/board_world.py`, for screenshots and for
 looking at it in a browser. Never real mail: the database is a fresh one in a temp folder.
 
-    uv run python -m tests.board_demo [PORT] [--running N]
+    uv run python -m tests.board_demo [PORT] [--running N] [--worker] [--voice]
 
 Sign in with `tests.board_demo.TOKEN`.
 """
@@ -15,7 +15,14 @@ from pathlib import Path
 
 from hugo.board.server import BoardApp, serve
 from hugo.brain.store import Brain
-from hugo.config import AppConfig, BoardConfig, MoneyConfig, RuntimeConfig, load_config
+from hugo.config import (
+    AppConfig,
+    BoardConfig,
+    MoneyConfig,
+    RuntimeConfig,
+    VoiceConfig,
+    load_config,
+)
 from hugo.runtime.clock import iso
 from hugo.runtime.scheduler import ensure_timers
 from hugo.runtime.store import EventKind
@@ -39,6 +46,7 @@ def make_world(folder: Path, *, port: int, now: datetime) -> AppConfig:
         config,
         model=replace(config.model, name="gemma4:12b"),
         board=BoardConfig(port=port),
+        voice=VoiceConfig(port=port + 1),
         runtime=RuntimeConfig(time_zone=ZONE.key),
         money=MoneyConfig(dir=REPO / "money"),
         paths=replace(config.paths, skills_dir=REPO / "skills"),
@@ -69,6 +77,17 @@ def _answer_questions(config: AppConfig) -> None:
     worker.run_forever()
 
 
+def _serve_voice(config: AppConfig) -> None:
+    """The real voice service, with the speech files from this repo's `data/voice/`, opened by
+    the demo's token. It hears only what the browser records; nothing is stored."""
+    from hugo.voice.files import voice_files  # noqa: PLC0415 - loads the speech engines
+    from hugo.voice.service import serve as serve_voice  # noqa: PLC0415
+    from hugo.voice.speech import load_speech  # noqa: PLC0415
+
+    speech = load_speech(voice_files(REPO / "data"))
+    serve_voice(speech, Secret(TOKEN), port=config.voice.port).serve_forever()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("port", type=int, nargs="?", default=8799)
@@ -77,6 +96,11 @@ def main() -> None:
         "--worker",
         action="store_true",
         help="also run a worker that answers free questions with the local model in hugo.toml",
+    )
+    parser.add_argument(
+        "--voice",
+        action="store_true",
+        help="also run the voice service on PORT + 1, with the speech files in data/voice/",
     )
     parser.add_argument(
         "--world", type=Path, help="only write the made-up state.db into this folder, and exit"
@@ -100,6 +124,8 @@ def main() -> None:
     brain.close()
     if args.worker:
         threading.Thread(target=_answer_questions, args=(config,), daemon=True).start()
+    if args.voice:
+        threading.Thread(target=_serve_voice, args=(config,), daemon=True).start()
     app = BoardApp(db_path=db, config=config, token=Secret(TOKEN), clock=lambda: datetime.now(UTC))
     server = serve(app)
     print(f"The Hub on http://127.0.0.1:{args.port}/ (made-up data in {folder})", flush=True)

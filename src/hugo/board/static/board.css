@@ -298,6 +298,49 @@ a.area:hover { border-color: var(--line2); background: var(--hover); }
 .input input::placeholder { color: var(--t3); }
 .send { width: 32px; height: 32px; display: grid; place-items: center; border: 0;
   border-radius: 8px; background: var(--primary); color: var(--primary-t); flex: none; }
+/* A call: the phone button starts it (or, held, records one question), and the call bar
+   takes the input's place while it is on. board.js sets data-state and the level class. */
+.call { width: 32px; height: 32px; display: grid; place-items: center; border: 0; flex: none;
+  border-radius: 8px; background: none; color: var(--t2); cursor: pointer;
+  transition: background-color 150ms var(--ease), color 150ms var(--ease); }
+.call:hover { background: var(--raised); color: var(--t1); }
+.call.held { background: var(--accent); color: var(--primary-t); }
+.composer.in-call .chips, .composer.in-call .input { display: none; }
+.callbar { height: 44px; display: flex; align-items: center; gap: 12px; padding: 0 6px 0 16px;
+  background: var(--deep); border: 1px solid var(--accent); border-radius: 12px; }
+.callbar[hidden] { display: none; }
+.cdot { width: 8px; height: 8px; border-radius: 4px; background: var(--accent); flex: none; }
+.cword { font-weight: 500; flex: none; min-width: 72px; }
+.level { display: inline-flex; align-items: center; gap: 3px; height: 20px; flex: none; }
+.level i { width: 3px; height: 6px; border-radius: 2px; background: var(--line2);
+  transition: background-color 80ms linear; }
+.level i:nth-child(2), .level i:nth-child(4) { height: 12px; }
+.level i:nth-child(3) { height: 18px; }
+.level.lv1 i:nth-child(-n+1), .level.lv2 i:nth-child(-n+2), .level.lv3 i:nth-child(-n+3),
+.level.lv4 i:nth-child(-n+4), .level.lv5 i { background: var(--accent); }
+.chint { flex: 1; min-width: 0; color: var(--t3); font-size: 13px; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; }
+.hangup { height: 32px; display: inline-flex; align-items: center; gap: 6px; padding: 0 12px;
+  border: 0; border-radius: 8px; background: var(--bad); color: #fff; font: 500 13px/1 var(--sans);
+  cursor: pointer; flex: none; }
+.hangup svg.i { transform: rotate(135deg); }
+.callbar[data-state="hearing"] .cdot { background: var(--good); }
+.callbar[data-state="thinking"] { border-color: var(--line2); }
+.callbar[data-state="thinking"] .cdot { background: var(--t3); animation: breathe 1.2s ease-in-out infinite; }
+.callbar[data-state="thinking"] .level i { animation: wait 1.2s ease-in-out infinite; }
+.callbar[data-state="thinking"] .level i:nth-child(2) { animation-delay: .15s; }
+.callbar[data-state="thinking"] .level i:nth-child(3) { animation-delay: .3s; }
+.callbar[data-state="thinking"] .level i:nth-child(4) { animation-delay: .45s; }
+.callbar[data-state="thinking"] .level i:nth-child(5) { animation-delay: .6s; }
+.callbar[data-state="speaking"] .level i { background: var(--accent);
+  animation: talk .9s ease-in-out infinite alternate; transform-origin: center; }
+.callbar[data-state="speaking"] .level i:nth-child(2) { animation-delay: -.3s; }
+.callbar[data-state="speaking"] .level i:nth-child(3) { animation-delay: -.6s; }
+.callbar[data-state="speaking"] .level i:nth-child(4) { animation-delay: -.15s; }
+.callbar[data-state="speaking"] .level i:nth-child(5) { animation-delay: -.45s; }
+@keyframes breathe { 50% { opacity: .35; } }
+@keyframes wait { 0%, 60%, 100% { background: var(--line2); } 30% { background: var(--t3); } }
+@keyframes talk { from { transform: scaleY(.45); } to { transform: scaleY(1); } }
 
 /* --- Email and Jobs ---------------------------------------------------------------------- */
 .filters { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 16px; }
@@ -522,6 +565,8 @@ table.lots td.mono { font-family: var(--mono); }
   .area { padding: 16px; }
   .actions .stamp { width: 100%; }
   .ask { max-width: 85%; }
+  .chint { display: none; }
+  .cword { flex: 1; }
   .mail { padding: 16px 20px; }
   .mail .where { position: static; display: block; margin-bottom: 8px; }
   .mail .hdr { padding-right: 0; }

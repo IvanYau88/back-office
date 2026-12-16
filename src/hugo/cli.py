@@ -54,6 +54,8 @@ from hugo.triage.pipeline import (
     ReadingFolder,
     run_triage,
 )
+from hugo.voice.commands import add_voice_commands
+from hugo.voice.files import VoiceFilesError
 from hugo.wiring import mail_client, model_client
 
 DEFAULT_CONFIG = Path("hugo.toml")
@@ -115,6 +117,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_jobs_commands(groups)
     add_money_commands(groups)
     add_screens_commands(groups)
+    add_voice_commands(groups)
 
     memory = groups.add_parser("memory", help="the memory mirror and recall").add_subparsers(
         dest="action", required=True
@@ -227,6 +230,7 @@ def main(argv: Sequence[str] | None = None, out: TextIO | None = None) -> int:
         HoldingsError,
         RulesError,
         ScreenEvalError,
+        VoiceFilesError,
     ) as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 1

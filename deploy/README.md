@@ -83,38 +83,47 @@ systemctl --user enable --now hugo-board.service
 
 WSL forwards `localhost` to Windows, so a Windows browser on this PC reaches the board at `http://localhost:8765/`.
 
+### A call with Hugo: the voice service
+
+The call button on Ask Hugo needs a fourth, optional user service, `hugo-voice.service`, on `127.0.0.1:8766`.
+It needs the speech files first, downloaded once as [`docs/voice.md`](../docs/voice.md) shows.
+
+```bash
+cd ~/back-office
+uv run hugo voice say "What needs me today?" --out /tmp/hello.wav   # both engines work
+cp deploy/systemd/hugo-voice.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now hugo-voice.service
+```
+
 ### From your phone, over Tailscale
 
 The board never listens on the home network.
-To reach it from a phone, both devices join your Tailscale network, and the board listens on this PC's Tailscale address only.
-None of this is installed or changed by Hugo: each step is the owner's to decide and run.
+A phone lets a page use the microphone only over HTTPS, so the phone reaches The Hub through `tailscale serve` on Windows, which gives this PC a free HTTPS certificate and forwards to the board on 127.0.0.1.
+This works because `C:\Users\<you>\.wslconfig` has `networkingMode=mirrored`, so Windows reaches the board in WSL on 127.0.0.1.
+Each step is the owner's to run, because it needs your Tailscale sign-in or your phone.
 
-1. Install Tailscale inside WSL (it needs sudo), start it, and sign in:
-
-   ```bash
-   curl -fsSL https://tailscale.com/install.sh | sh
-   sudo systemctl enable --now tailscaled
-   sudo tailscale up
-   tailscale ip -4     # this PC's Tailscale address, 100.x.y.z
-   ```
-
-   Inside WSL is the supported way.
-   WSL 2's default networking gives WSL its own private address, so Tailscale running only on Windows has no interface in WSL for the board to listen on.
-2. Install the Tailscale app on the phone and sign in to the same account.
-3. In `hugo.toml`, turn it on and name the address:
+1. On the PC, run the Tailscale installer (`tailscale-setup-<version>-amd64.msi`, from https://tailscale.com/download/windows), accept the Windows prompt, and sign in when Tailscale opens.
+2. In the Tailscale admin console, on the DNS page, turn on MagicDNS and HTTPS Certificates.
+3. In `hugo.toml`, keep the board on 127.0.0.1 and let it answer to this PC's Tailscale name:
 
    ```toml
    [board]
-   listen = "100.x.y.z"   # from tailscale ip -4
+   listen = "127.0.0.1"
    port = 8765
    tailscale = true
    ```
 
-   Any address outside Tailscale's range (100.64.0.0/10), and any wildcard, is refused.
-4. Restart the board (`systemctl --user restart hugo-board.service`) and open `http://100.x.y.z:8765/` on the phone, or the PC's MagicDNS name, such as `http://pc-name.tailnet-name.ts.net:8765/`.
+   Then restart the board: `systemctl --user restart hugo-board.service`.
+4. In Windows PowerShell, run `tailscale serve --bg 8765`.
+   It prints this PC's address, `https://<pc-name>.<tailnet-name>.ts.net/`, and keeps serving after a restart.
+   `tailscale serve status` shows it, and `tailscale serve --https=443 off` stops it.
+5. On the phone, install the Tailscale app and sign in to the same account.
+6. On the phone, open that `https://` address, sign in with the board token, open Ask Hugo, and tap the phone button; allow the microphone when the browser asks.
 
-Tailscale encrypts the traffic between your devices, so plain `http` here never crosses the internet unencrypted.
-With `tailscale = true` the board listens only on the Tailscale address, so open it on the PC itself through that address too.
+Tailscale connects the phone and the PC directly with encryption, so neither the page nor your voice passes through anyone else's server.
+With `tailscale = true` the board accepts only names ending in `.ts.net`, besides 127.0.0.1, and still listens only on 127.0.0.1.
+It can instead listen on this PC's Tailscale address (100.64.0.0/10) when Tailscale runs inside WSL, but a phone then gets plain `http`, which has no microphone.
 
 ## The settings
 

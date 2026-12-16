@@ -1,6 +1,6 @@
-// The Hub's only script, served from this PC. It reads nothing from the network and sends
-// nothing anywhere: it applies the appearance kept in this browser, remembers the Money tab's
-// account in this browser, and draws Hugo.
+// The Hub's only script, served from this PC. It talks only to this board: it applies the
+// appearance kept in this browser, remembers the Money tab's account in this browser, draws
+// Hugo, and runs a call on Ask Hugo, which sends each recorded question to this board alone.
 "use strict";
 
 (() => {
@@ -159,6 +159,7 @@
     const reduced = matchMedia("(prefers-reduced-motion: reduce)");
     let frame = 0;
     const tick = () => {
+      if (!canvas.isConnected) return; // a call swapped this conversation out
       ang += 0.004;
       draw();
       frame = requestAnimationFrame(tick);
@@ -179,6 +180,325 @@
     start();
   };
 
+  // A call with Hugo on Ask Hugo. One question at a time: the microphone is recorded until a
+  // pause, and the recording goes to this board, which turns it into an ordinary question.
+  // Hugo's reply plays from this board, then the call listens again; it never listens while
+  // Hugo speaks. Holding the phone button instead records one question until it is let go.
+  // Nothing is kept in this browser, and a call can only ask.
+  const WORDS = {
+    listening: ["Listening", "Ask a question, then pause"],
+    hearing: ["Hearing you", "Pause when you are done"],
+    thinking: ["Thinking", "Hugo is working on your question"],
+    speaking: ["Speaking", "Hugo listens again when it is done"],
+    ended: ["Call ended", ""],
+  };
+  const TYPES = ["audio/webm;codecs=opus", "audio/mp4", "audio/ogg;codecs=opus", "audio/webm"];
+  const TICK = 50, SILENCE = 900, MIN_SPEECH = 250, MAX_TURN = 20000, MAX_QUIET = 10000;
+  const HOLD = 350, POLL = 700, GIVE_UP = 180000;
+  const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+
+  const wireCall = (button) => {
+    const composer = button.closest(".composer");
+    const bar = document.getElementById("callbar");
+    const word = document.getElementById("call-word");
+    const hint = document.getElementById("call-hint");
+    const level = document.getElementById("call-level");
+    const hangup = document.getElementById("hangup");
+    const hangupWord = hangup.querySelector("span");
+    const input = composer.querySelector('input[name="text"]');
+    const csrf = composer.querySelector('input[name="csrf"]').value;
+    const player = new Audio();
+    let mode = null; // "call", "hold", or null
+    let turn = 0; // bumped on every start and hang-up, so a stale step stops itself
+    let stream = null, audio = null, meter = null, recorder = null, chunks = [];
+    let timer = 0, holdTimer = 0, skipClick = false, released = false;
+    let started = 0, firstLoud = 0, lastLoud = 0, loudMs = 0, floor = 0.01;
+
+    const show = (state, text) => {
+      bar.dataset.state = state;
+      word.textContent = WORDS[state][0];
+      hint.textContent = text ?? WORDS[state][1];
+      if (state !== "listening" && state !== "hearing") level.className = "level";
+    };
+    const openBar = () => {
+      bar.hidden = false;
+      composer.classList.add("in-call");
+      hangupWord.textContent = "Hang up";
+    };
+    const closeBar = () => {
+      bar.hidden = true;
+      composer.classList.remove("in-call");
+      button.classList.remove("held");
+      input.placeholder = "Ask Hugo";
+    };
+
+    const release = () => {
+      clearInterval(timer);
+      timer = 0;
+      if (recorder && recorder.state !== "inactive") {
+        recorder.onstop = null;
+        recorder.stop();
+      }
+      recorder = null;
+      chunks = [];
+      if (stream) stream.getTracks().forEach((track) => track.stop());
+      stream = null;
+      if (audio) audio.close().catch(() => {});
+      audio = meter = null;
+    };
+    const end = (why) => {
+      turn += 1;
+      mode = null;
+      release();
+      player.pause();
+      player.removeAttribute("src");
+      if (why) {
+        openBar();
+        show("ended", why);
+        hangupWord.textContent = "Close";
+      } else {
+        closeBar();
+      }
+    };
+
+    const openMic = async () => {
+      if (!navigator.mediaDevices || !window.MediaRecorder) {
+        throw new Error("This browser cannot record here: open The Hub on this PC, or over HTTPS.");
+      }
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        });
+      } catch {
+        throw new Error("Allow the microphone for The Hub to call Hugo.");
+      }
+      audio = new AudioContext();
+      meter = audio.createAnalyser();
+      meter.fftSize = 1024;
+      audio.createMediaStreamSource(stream).connect(meter);
+    };
+    const record = () => {
+      const type = TYPES.find((t) => MediaRecorder.isTypeSupported(t));
+      recorder = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+      chunks = [];
+      recorder.ondataavailable = (e) => {
+        if (e.data.size) chunks.push(e.data);
+      };
+      recorder.start();
+      started = performance.now();
+      firstLoud = lastLoud = loudMs = 0;
+    };
+    const stopRecording = () =>
+      new Promise((done) => {
+        const r = recorder;
+        r.onstop = () => done(new Blob(chunks, { type: r.mimeType || "audio/webm" }));
+        r.stop();
+      });
+
+    // How loud the microphone is, against a floor that follows the room's own noise.
+    const loudness = () => {
+      const samples = new Float32Array(meter.fftSize);
+      meter.getFloatTimeDomainData(samples);
+      let sum = 0;
+      for (const x of samples) sum += x * x;
+      return Math.sqrt(sum / samples.length);
+    };
+    const tick = () => {
+      if (!meter || !recorder) return;
+      const now = performance.now();
+      const rms = loudness();
+      const gate = Math.max(0.012, floor * 3);
+      const loud = rms > gate;
+      if (!loud) floor = floor * 0.95 + rms * 0.05;
+      level.className = `level lv${Math.min(5, Math.floor((rms / gate) * 2))}`;
+      if (mode !== "call") {
+        if (now - started > MAX_TURN) letGo();
+        return;
+      }
+      if (loud) {
+        if (!firstLoud) firstLoud = now;
+        lastLoud = now;
+        loudMs += TICK;
+        if (loudMs >= MIN_SPEECH && bar.dataset.state === "listening") show("hearing");
+      }
+      if (firstLoud && now - lastLoud > SILENCE) {
+        if (loudMs >= MIN_SPEECH) {
+          send();
+          return;
+        }
+        firstLoud = loudMs = 0; // a click or a cough, not a question
+        show("listening");
+      }
+      if (firstLoud && now - started > MAX_TURN) send();
+      else if (!firstLoud && now - started > MAX_QUIET) {
+        recorder.onstop = null; // nothing was said: drop the quiet and start over
+        recorder.stop();
+        record();
+      }
+    };
+    const listen = () => {
+      show("listening");
+      record();
+      timer = setInterval(tick, TICK);
+    };
+
+    const play = (url, mine) =>
+      new Promise((done) => {
+        const finish = () => {
+          player.onended = player.onerror = player.onplaying = null;
+          done();
+        };
+        player.onplaying = () => {
+          if (mine === turn) show("speaking");
+        };
+        player.onended = player.onerror = finish;
+        player.src = url;
+        player.play().catch(finish);
+      });
+    // The conversation as the board draws it at /ask?id=N, put in place of this one.
+    const swap = async (id, mine) => {
+      const page = await fetch(`/ask?id=${id}`, { credentials: "same-origin" });
+      if (!page.ok || mine !== turn) return;
+      const fresh = new DOMParser().parseFromString(await page.text(), "text/html");
+      const convo = document.querySelector(".convo");
+      const parts = [...(fresh.querySelector(".convo")?.children ?? [])].filter(
+        (part) => !part.classList.contains("composer"),
+      );
+      [...convo.children].forEach((part) => {
+        if (!part.classList.contains("composer")) part.remove();
+      });
+      parts.forEach((part) => convo.insertBefore(document.adoptNode(part), composer));
+      history.replaceState(null, "", `/ask?id=${id}`);
+      const canvas = document.getElementById("hugo");
+      if (canvas) drawHugo(canvas);
+      // The question at the top, so the answer reads from its start.
+      const msgs = convo.querySelector(".msgs");
+      const asked = msgs?.querySelector(".ask");
+      if (msgs && asked) msgs.scrollTop = asked.offsetTop - msgs.offsetTop - 16;
+    };
+    const answered = async (id, mine) => {
+      const until = performance.now() + GIVE_UP;
+      while (mine === turn && performance.now() < until) {
+        const r = await fetch(`/ask/voice/status?id=${id}`, { credentials: "same-origin" });
+        if (r.ok && (await r.json()).status !== "pending") return;
+        await pause(POLL);
+      }
+    };
+    const next = (mine) => {
+      if (mine !== turn) return;
+      if (mode === "call") listen();
+      else end();
+    };
+    const send = async () => {
+      const mine = turn;
+      clearInterval(timer);
+      timer = 0;
+      openBar();
+      show("thinking", "Hugo is turning that into words");
+      const clip = await stopRecording();
+      recorder = null;
+      if (mode === "hold") {
+        release(); // one question: the microphone is let go at once
+      }
+      try {
+        const r = await fetch("/ask/voice", {
+          method: "POST",
+          body: clip,
+          credentials: "same-origin",
+          headers: { "Content-Type": clip.type, "X-Hugo-CSRF": csrf },
+        });
+        const said = await r.json();
+        if (mine !== turn) return;
+        if (!r.ok) {
+          end(said.error || "The board could not take that recording.");
+          return;
+        }
+        if (said.say) {
+          show("thinking", said.error);
+          await play(`/ask/voice/reply?say=${said.say}`, mine);
+        } else {
+          show("thinking");
+          await swap(said.id, mine);
+          await answered(said.id, mine);
+          if (mine !== turn) return;
+          await swap(said.id, mine);
+          await play(`/ask/voice/reply?id=${said.id}`, mine);
+        }
+      } catch {
+        if (mine === turn) end("The board did not answer. Check that it is running.");
+        return;
+      }
+      next(mine);
+    };
+
+    const begin = async (how) => {
+      end();
+      mode = how;
+      const mine = turn;
+      if (how === "hold") {
+        button.classList.add("held");
+        input.placeholder = "Listening: let go to ask";
+      }
+      // Played inside the tap, so a phone lets the replies play later in the call.
+      player.src = "/ask/voice/hush";
+      player.play().catch(() => {});
+      try {
+        await openMic();
+      } catch (err) {
+        if (mine === turn) end(err.message);
+        return;
+      }
+      if (mine !== turn) {
+        release();
+        return;
+      }
+      if (how === "call") {
+        openBar();
+        listen();
+      } else {
+        record();
+        timer = setInterval(tick, TICK);
+        if (released) send();
+      }
+    };
+
+    button.addEventListener("pointerdown", () => {
+      if (mode) return;
+      released = false;
+      holdTimer = setTimeout(() => {
+        holdTimer = 0;
+        skipClick = true;
+        begin("hold");
+      }, HOLD);
+    });
+    const letGo = () => {
+      if (holdTimer) {
+        clearTimeout(holdTimer);
+        holdTimer = 0;
+        return;
+      }
+      if (mode !== "hold" || released) return;
+      released = true;
+      button.classList.remove("held");
+      input.placeholder = "Ask Hugo";
+      if (recorder) send();
+    };
+    button.addEventListener("pointerup", letGo);
+    button.addEventListener("pointercancel", letGo);
+    button.addEventListener("contextmenu", (e) => e.preventDefault());
+    button.addEventListener("click", () => {
+      if (skipClick) {
+        skipClick = false;
+        return;
+      }
+      if (!mode) begin("call");
+    });
+    hangup.addEventListener("click", () => end());
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !bar.hidden) end();
+    });
+  };
+
   document.addEventListener("DOMContentLoaded", () => {
     setTheme(stored(), false);
     document.querySelectorAll("button[data-theme]").forEach((option) => {
@@ -187,5 +507,7 @@
     document.querySelectorAll('select[data-pick="money"]').forEach(wirePicker);
     const canvas = document.getElementById("hugo");
     if (canvas) drawHugo(canvas);
+    const call = document.getElementById("call");
+    if (call) wireCall(call);
   });
 })();

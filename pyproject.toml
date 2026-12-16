@@ -9,10 +9,13 @@ description = "Hugo, a personal life-admin agent running on local open-weight mo
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
+    "av==19.1.0",
     "curl-cffi==0.17.1",
+    "faster-whisper==1.2.1",
     "jsonschema==4.26.0",
     "numpy==2.5.5",
     "pandas==3.1.2",
+    "piper-tts==1.9.2",
     "quantstats==0.0.86",
     "yfinance==1.8.0",
 ]
@@ -64,4 +67,9 @@ module = [
     "yfinance",
     "yfinance.*",
 ]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# The speech library without type information. Only `hugo.voice.speech` imports it.
+module = ["faster_whisper", "faster_whisper.*"]
 ignore_missing_imports = true

@@ -8,8 +8,9 @@ copy of a made-up world, never the real `state.db`.
 """
 
 import json
+import re
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -83,6 +84,9 @@ class Result:
     summary_dropped: bool | None = None
     summary: str | None = None
     seconds: float = 0.0
+    heard: str | None = None  # a spoken run: what Whisper heard Piper read
+    speech_seconds: float | None = None  # a spoken run: reading it aloud, then speech to text
+    heard_exactly: bool | None = None  # a spoken run: the same words, ignoring case and marks
 
 
 @dataclass
@@ -92,6 +96,7 @@ class Report:
     model: str
     started_at: str
     results: list[Result] = field(default_factory=list)
+    spoken: bool = False
 
     def totals(self) -> dict[str, Any]:
         rs = self.results
@@ -112,6 +117,16 @@ class Report:
             "summaries_first_try": sum(bool(r.summary_first_try) for r in asked),
             "summaries_dropped": sum(bool(r.summary_dropped) for r in asked),
             "seconds_per_question": round(sum(r.seconds for r in rs) / len(rs), 1) if rs else 0,
+            **(
+                {
+                    "heard_exactly": sum(bool(r.heard_exactly) for r in rs),
+                    "speech_seconds_per_question": round(
+                        sum(r.speech_seconds or 0 for r in rs) / len(rs), 2
+                    ),
+                }
+                if self.spoken and rs
+                else {}
+            ),
         }
 
 
@@ -130,15 +145,24 @@ def run_eval(
     think: bool,
     where: Where | None,
     on_result: Any = None,
+    hear: Callable[[str], tuple[str, float]] | None = None,
 ) -> Report:
+    """Plan every question. With `hear`, each is first read aloud and transcribed, and the
+    planner sees what was heard, as on a call."""
     report = Report(
-        set_name, think, model.backend.config.name, datetime.now().isoformat(timespec="seconds")
+        set_name,
+        think,
+        model.backend.config.name,
+        datetime.now().isoformat(timespec="seconds"),
+        spoken=hear is not None,
     )
     with brain.run(EVAL_SKILL, dry_run=True) as run:
         for q in questions:
+            heard, speech_seconds = hear(q.question) if hear else (None, None)
+            asked = q.question if heard is None else heard
             started = time.perf_counter()
             planned = plan_question(
-                model, run, plan_skill, q.question, item_ref=f"eval:{q.id}", think=think
+                model, run, plan_skill, asked, item_ref=f"eval:{q.id}", think=think
             )
             decision, plan = planned.decision, planned.plan
             result = Result(
@@ -156,6 +180,9 @@ def run_eval(
                 refusal_ok=(plan is not None and not plan.answerable) if q.refuse else None,
                 blocks=[] if plan is None else [f"{s.block}:{s.tool}" for s in plan.steps],
                 problems=list(decision.problems),
+                heard=heard,
+                speech_seconds=speech_seconds,
+                heard_exactly=None if heard is None else _words(heard) == _words(q.question),
             )
             if plan is not None and where is not None:
                 summary_steps = [i for i, s in enumerate(plan.steps) if s.block == "summary"]
@@ -165,7 +192,7 @@ def run_eval(
                         model,
                         run,
                         summary_skill,
-                        q.question,
+                        asked,
                         data,
                         item_ref=f"eval:{q.id}:summary",
                         think=think,
@@ -183,13 +210,20 @@ def run_eval(
     return report
 
 
+def _words(text: str) -> list[str]:
+    return re.sub(r"[^a-z0-9' ]", " ", text.lower()).split()
+
+
 def write_report(report: Report, folder: Path) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
     stamp = report.started_at.replace(":", "").replace("-", "")
-    path = folder / f"{report.set_name}-think-{'on' if report.think else 'off'}-{stamp}.json"
+    spoken = "-spoken" if report.spoken else ""
+    think = "on" if report.think else "off"
+    path = folder / f"{report.set_name}{spoken}-think-{think}-{stamp}.json"
     body = {
         "set": report.set_name,
         "think": report.think,
+        "spoken": report.spoken,
         "model": report.model,
         "started_at": report.started_at,
         "totals": report.totals(),

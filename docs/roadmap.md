@@ -158,9 +158,15 @@ The owner chose a hands-free call on The Hub (2026-12-16), not a Discord voice c
 - On the PC itself, the board on 127.0.0.1 already counts as secure, so no setup is needed there.
 
 ### Owner decisions before building
+The owner approved all three on 2026-12-16 ("Approve all three").
 - The board's CSP gains `connect-src 'self'` (to send recorded audio) and `media-src 'self'` (to play the reply), and nothing else.
 - Installing the speech tools and downloading their model files once (a Whisper model and one Piper voice), with their sources and licences noted.
 - Setting up Tailscale and `tailscale serve` on the PC and phone.
+
+### Built (2026-12-16)
+- The call, the voice service (`hugo voice serve`), and the spoken eval are built; the tools, files, checksums, licences, and measurements are in [`voice.md`](voice.md).
+- Speech to text is faster-whisper small.en on the CPU: whisper.cpp on the GPU could not be measured without Windows build tools that were not approved.
+- Phone access is set up by the owner, following [`deploy/README.md`](../deploy/README.md).
 
 ### Measuring it
 - Each turn's time is measured end to end: speech to text, planning, and speech out, with gemma4 sharing the GPU.

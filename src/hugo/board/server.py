@@ -16,6 +16,7 @@
 """
 
 import hmac
+import json
 import re
 import secrets
 import sys
@@ -47,6 +48,15 @@ from hugo.board.page import (
     settings_page,
 )
 from hugo.board.views import Hub, hub, mail_row
+from hugo.board.voice import (
+    HUSH,
+    MAX_RECORDING,
+    ask_by_voice,
+    call_status,
+    recording_type,
+    reply_text,
+    speak,
+)
 from hugo.brain.db import BrainError
 from hugo.brain.store import Brain
 from hugo.config import AppConfig, check_board_address
@@ -58,6 +68,7 @@ from hugo.runtime.actions import action, approve, reject
 from hugo.runtime.store import RUNTIME_SKILL, mark_shown, outbox
 from hugo.screens.store import ASK_SKILL, Question, add_question, question
 from hugo.secret import Secret
+from hugo.voice.client import VoiceClient
 
 MIN_TOKEN = 32
 COOKIE = "hugo_board"
@@ -72,6 +83,8 @@ CONTENT_SECURITY_POLICY = "; ".join(
         "script-src 'self'",
         "img-src 'self'",
         "font-src 'self'",
+        "connect-src 'self'",
+        "media-src 'self'",
         "form-action 'self'",
         "base-uri 'none'",
         "frame-ancestors 'none'",
@@ -89,6 +102,8 @@ SECURITY_HEADERS = {
 _DECISION = re.compile(r"/decisions/(?P<kind>[ame])(?P<id>[1-9]\d{0,9})")
 PAGES = ("/", "/decisions", "/ask", "/email", "/jobs", "/money", "/settings")
 MONEY_FORMS = ("/money/account", "/money/buy", "/money/sell", "/money/cash")
+VOICE = "/ask/voice"  # POST one utterance; GET .../status, .../reply, .../hush
+CSRF_HEADER = "X-Hugo-CSRF"
 # The vendored Geist faces, the only weights board.css uses (static/fonts/README.md).
 FONTS = (
     "Geist-Regular.woff2",
@@ -145,6 +160,10 @@ class BoardApp:
     failures: list[float] = field(default_factory=list)
     lock: threading.Lock = field(default_factory=threading.Lock)
 
+    def voice(self) -> VoiceClient:
+        """The voice service on 127.0.0.1, which the board's token opens."""
+        return VoiceClient(self.config.voice.port, self.token)
+
     @contextmanager
     def brain(self) -> Iterator[Brain]:
         brain = Brain.open(self.db_path, after_run=self.after_run)
@@ -166,12 +185,14 @@ class BoardApp:
         host = host.strip().lower()
         if host in self.allowed_hosts():
             return True
-        name, _, port = host.rpartition(":")
-        return (
-            self.config.board.tailscale
-            and port == str(self.config.board.port)
-            and _TS_NAME.fullmatch(name) is not None
-        )
+        if not self.config.board.tailscale:
+            return False
+        # This machine's Tailscale name: on the board's port when it listens on its Tailscale
+        # address, or with no port when `tailscale serve` forwards HTTPS to 127.0.0.1.
+        name, colon, port = host.rpartition(":")
+        if not colon:
+            name, port = host, ""
+        return _TS_NAME.fullmatch(name) is not None and port in (str(self.config.board.port), "")
 
     def session(self, sid: str | None) -> Session | None:
         if not sid:
@@ -252,6 +273,9 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
         def _plain(self, status: HTTPStatus, text: str) -> None:
             self._send(status, text.encode("utf-8"), "text/plain; charset=utf-8")
 
+        def _json(self, status: HTTPStatus, value: dict[str, Any]) -> None:
+            self._send(status, json.dumps(value).encode(), "application/json")
+
         def _redirect(self, where: str, headers: dict[str, str] | None = None) -> None:
             self._send(
                 HTTPStatus.SEE_OTHER, b"", "text/plain", {"Location": where, **(headers or {})}
@@ -317,6 +341,9 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
             if path == "/login":
                 self._html(HTTPStatus.OK, login_page(error=None))
                 return
+            if path.startswith(f"{VOICE}/"):
+                self._voice_get(path, query)
+                return
             if path not in PAGES:
                 self._plain(HTTPStatus.NOT_FOUND, "not found\n")
                 return
@@ -375,6 +402,9 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
             self._send(HTTPStatus.OK, body, content_type)
 
         def do_POST(self) -> None:
+            if self.path.split("?")[0] == VOICE:
+                self._voice_post()
+                return
             refused = self._refuse_post()
             if refused is not None:
                 self._plain(*refused)
@@ -460,6 +490,60 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                     return add_question(brain, run, form.get("text", ""), now=app.clock()), None
             except ValueError as exc:
                 return None, ("bad", str(exc).capitalize() + ".")
+
+        # --- a call: voice only asks -----------------------------------------------------
+
+        def _voice_post(self) -> None:
+            """One utterance from board.js: the raw recording, with the CSRF token in a
+            header. Held in memory for this request only, and never logged."""
+            session = app.session(self._sid())
+            csrf = self.headers.get(CSRF_HEADER, "")
+            kind = recording_type(self.headers.get("Content-Type"))
+            try:
+                length = int(self.headers.get("Content-Length", ""))
+            except ValueError:
+                length = -1
+            if not app.host_ok(self.headers.get("Host")):
+                self._plain(HTTPStatus.MISDIRECTED_REQUEST, "unknown host\n")
+            elif not self._same_origin():
+                self._plain(HTTPStatus.FORBIDDEN, "cross-site request refused\n")
+            elif session is None:
+                self._json(HTTPStatus.UNAUTHORIZED, {"error": "Sign in again."})
+            elif not hmac.compare_digest(csrf.encode(), session.csrf.encode()):
+                self._json(HTTPStatus.FORBIDDEN, {"error": "The page expired: reload it."})
+            elif kind is None:
+                self._json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": "Not a recording."})
+            elif not 0 < length <= MAX_RECORDING:
+                self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "Too long."})
+            else:
+                audio = self.rfile.read(length)
+                with app.brain() as brain:
+                    status, value = ask_by_voice(brain, app.voice(), audio, kind, now=app.clock())
+                del audio
+                self._json(status, value)
+
+        def _voice_get(self, path: str, query: str) -> None:
+            if app.session(self._sid()) is None:
+                self._json(HTTPStatus.UNAUTHORIZED, {"error": "Sign in again."})
+                return
+            args = {k: v[0] for k, v in parse_qs(query, max_num_fields=2).items()}
+            raw = args.get("id", "")
+            question_id = int(raw) if raw.isascii() and raw.isdigit() and len(raw) <= 10 else None
+            if path == f"{VOICE}/hush":
+                self._send(HTTPStatus.OK, HUSH, "audio/wav")
+            elif path == f"{VOICE}/status" and question_id is not None:
+                with app.brain() as brain:
+                    self._json(HTTPStatus.OK, call_status(brain, question_id))
+            elif path == f"{VOICE}/reply":
+                with app.brain() as brain:
+                    text = reply_text(brain, question_id=question_id, say=args.get("say"))
+                if text is None:
+                    self._plain(HTTPStatus.NOT_FOUND, "nothing to say\n")
+                else:
+                    said = speak(app.voice(), text)
+                    self._send(said.status, said.body, said.content_type)
+            else:
+                self._plain(HTTPStatus.NOT_FOUND, "not found\n")
 
         def _seen(self) -> tuple[str, str]:
             with app.brain() as brain:
