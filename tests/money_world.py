@@ -4,6 +4,7 @@
 `tests/board_world.py` for The Hub's screenshots and the screen-plan eval. Never real data.
 """
 
+import json
 import random
 import zlib
 from collections.abc import Sequence
@@ -176,3 +177,17 @@ def seed_money(brain: Brain, config: AppConfig, *, now: datetime) -> None:
     brain.conn.execute(
         "UPDATE money_headlines SET about = 'market', matters = 0 WHERE about IS NULL"
     )
+    # What the reason skill would have written for the screen's matches, from their facts.
+    for row in brain.conn.execute(
+        "SELECT rule, ticker, facts FROM money_matches WHERE rule = 'concentration'"
+    ).fetchall():
+        facts = json.loads(row["facts"])
+        brain.conn.execute(
+            "UPDATE money_matches SET reason = ? WHERE rule = ? AND ticker = ?",
+            (
+                f"{row['ticker']} is {facts['share of invested value']} of invested value, "
+                f"above the {facts['single-stock max']} single-stock max in your settings.",
+                row["rule"],
+                row["ticker"],
+            ),
+        )

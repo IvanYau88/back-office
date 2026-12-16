@@ -528,28 +528,38 @@ def test_the_default_rules_load_and_a_typo_is_refused(tmp_path: Path) -> None:
     assert universe.funds["VTI"] == universe.funds["VOO"]  # they overlap heavily
 
 
-def test_concentration_and_overlap_are_computed_by_code() -> None:
+def _concentration(held: dict[str, float], *, most: float = 10) -> list[screen.Match]:
     universe = screen.load_universe(REPO / "money" / "universe.toml")
     rules = screen.load_rules(Path("/nonexistent"), REPO / "money" / "rules.example.toml")
-    found = screen.screen(
+    return screen.screen(
         screen.ScreenInput(
             universe=universe,
             rules=rules,
-            held=["VOO", "VTI"],
-            weights={"VTI": 0.7, "VOO": 0.3},
+            held=sorted(held),
+            weights=held,
             closes={},
             quotes={},
             portfolio=None,
             benchmark="VTI",
             today=TODAY,
+            single_stock_max=most,
         )
     )
-    assert [(m.rule, m.ticker) for m in found] == [
-        ("concentration", "VTI"),
-        ("concentration", "VOO"),
-        ("overlap", "VOO+VTI"),
-    ]
-    assert found[0].facts == {"share of the portfolio": "70.0%", "limit": "25%"}
+
+
+def test_core_funds_are_never_flagged_for_size_but_overlap_is() -> None:
+    found = _concentration({"VTI": 0.7, "VOO": 0.3})
+    assert [(m.rule, m.ticker) for m in found] == [("overlap", "VOO+VTI")]
+
+
+def test_a_single_stock_over_the_owners_max_of_invested_value_is_flagged() -> None:
+    # A quarter of the portfolio is cash: XOM is 9% of everything but 12% of invested value,
+    # the base the targets use. VTI, a core fund, is far above 10% and never flagged.
+    found = _concentration({"VTI": 0.57, "BND": 0.09, "XOM": 0.09})
+    assert [(m.rule, m.ticker) for m in found] == [("concentration", "XOM")]
+    assert found[0].facts == {"share of invested value": "12.0%", "single-stock max": "10%"}
+    assert screen.RULE_TITLES["concentration"] == "A single stock above your single-stock max"
+    assert _concentration({"VTI": 0.57, "BND": 0.09, "XOM": 0.09}, most=15) == []
 
 
 @pytest.mark.parametrize(

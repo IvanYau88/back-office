@@ -443,3 +443,27 @@ def test_board_js_remembers_the_account_without_inline_script() -> None:
     assert 'select[data-pick="money"]' in script
     assert "localStorage" in script
     assert "location.replace" in script
+
+
+def test_an_idea_shows_the_models_reason_only_when_it_passed_its_checks(
+    brain: Brain, money_config: AppConfig
+) -> None:
+    portfolio(brain)
+    daily(brain, money_config)
+    found = page(brain).matches
+    xom = next(m for m in found if (m.rule, m.ticker) == ("concentration", "XOM"))
+    assert not any(m.rule == "concentration" and m.ticker == "VTI" for m in found)  # a core fund
+    assert xom.reason is None
+    html = tab.ideas_panel(found)
+    assert tab.MODEL_STAMP not in html  # no reason yet: nothing extra
+    share = xom.facts["share of invested value"]
+    said = f"XOM is {share} of invested value, above the 10% <single-stock> max."
+    for line, shown in ((said, True), ("XOM is 99.9% of invested value.", False)):
+        brain.conn.execute(
+            "UPDATE money_matches SET reason = ? WHERE rule = 'concentration' AND ticker = 'XOM'",
+            (line,),
+        )
+        html = tab.ideas_panel(page(brain).matches)
+        assert (tab.MODEL_STAMP in html) is shown
+        assert ("&lt;single-stock&gt;" in html) is shown  # escaped like every stored value
+        assert "99.9%" not in html  # a number the facts do not hold is never shown

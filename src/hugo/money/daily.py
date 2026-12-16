@@ -153,6 +153,7 @@ def run_daily(
                 portfolio=results.returns,
                 benchmark=BENCHMARK,
                 today=day,
+                single_stock_max=config.money.single_stock_max,
             )
         )
         store_matches(brain, run, day, found)

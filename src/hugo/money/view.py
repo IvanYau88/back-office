@@ -16,7 +16,7 @@ from hugo.brain.store import Brain
 from hugo.config import MoneyConfig
 from hugo.money import holdings
 from hugo.money.holdings import KIND_NAMES, AccountKind
-from hugo.money.screen import RULE_TITLES, RulesError, load_universe
+from hugo.money.screen import RULE_TITLES, Match, RulesError, load_universe, reason_problems
 
 HEADLINES_SHOWN = 12
 BRIEF_HEADLINES = 3
@@ -727,18 +727,30 @@ def matches(brain: Brain) -> list[MatchRow]:
         "WHERE m.day = ? ORDER BY m.rule, m.ticker",
         (days[0],),
     ).fetchall()
-    return [
-        MatchRow(
-            rule=row["rule"],
-            title=RULE_TITLES.get(row["rule"], row["rule"]),
-            ticker=row["ticker"],
-            name=row["name"],
-            facts=json.loads(row["facts"]),
-            reason=row["reason"],
-            new=len(days) > 1 and (row["rule"], row["ticker"]) not in before,
+    out = []
+    for row in rows:
+        facts = json.loads(row["facts"])
+        out.append(
+            MatchRow(
+                rule=row["rule"],
+                title=RULE_TITLES.get(row["rule"], row["rule"]),
+                ticker=row["ticker"],
+                name=row["name"],
+                facts=facts,
+                reason=_checked_reason(row["rule"], row["ticker"], facts, row["reason"]),
+                new=len(days) > 1 and (row["rule"], row["ticker"]) not in before,
+            )
         )
-        for row in rows
-    ]
+    return out
+
+
+def _checked_reason(
+    rule: str, ticker: str, facts: dict[str, str], reason: str | None
+) -> str | None:
+    """The model's stored line, only if it still passes the checks it was stored under."""
+    if not reason or rule not in RULE_TITLES:
+        return None
+    return None if reason_problems(Match(rule, ticker, facts), reason) else reason
 
 
 def headlines(brain: Brain, *, limit: int) -> list[HeadlineRow]:

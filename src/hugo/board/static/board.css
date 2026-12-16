@@ -457,6 +457,8 @@ h2.sec { margin: 0 0 16px; display: flex; justify-content: space-between; align-
 .idea .t { display: flex; gap: 10px; align-items: baseline; }
 .idea .t .tag { margin-left: auto; }
 .idea .why { color: var(--t2); font-size: 13px; margin-top: 4px; }
+.idea .said { margin-top: 8px; }
+.idea .stamp { display: block; margin-top: 6px; font-size: 11px; }
 .hl { display: flex; flex-direction: column; gap: 4px; padding: 12px 0;
   border-bottom: 1px solid var(--line); }
 .hl:last-child { border-bottom: 0; }

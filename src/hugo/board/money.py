@@ -32,6 +32,7 @@ CHART_W, CHART_H = 720, 220  # the screen plans' charts (`hugo.screens.render`)
 PAD_L, PAD_R, PAD_T, PAD_B = 64, 16, 12, 24
 MAX_POINTS = 1500
 HOVER_POINTS = 60
+MODEL_STAMP = "written by the local model, checked against the figures"  # as on Ask Hugo
 
 
 def _e(value: object) -> str:
@@ -387,7 +388,13 @@ def ideas_panel(found: Sequence[MatchRow]) -> str:
             + ('<span class="tag key">new</span>' if m.new else "")
             + '</div><div class="why">'
             + " · ".join(f"{_e(k)} {_e(v)}" for k, v in m.facts.items())
-            + "</div></div>"
+            + "</div>"
+            + (
+                f'<p class="said">{_e(m.reason)}</p><span class="stamp">{MODEL_STAMP}</span>'
+                if m.reason
+                else ""
+            )
+            + "</div>"
             for m in found
         )
     return (
