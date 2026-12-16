@@ -2,6 +2,8 @@
 the headlines, the daily and brief jobs, and the Money tab. Everything here is offline: the
 fetch transport, the market, and the model are fakes."""
 
+import argparse
+import io
 import json
 import os
 import socket
@@ -21,6 +23,7 @@ from hugo.config import AppConfig, MoneyConfig, RuntimeConfig
 from hugo.model.backends import make_backend
 from hugo.model.client import ModelClient
 from hugo.model.trace import TraceWriter
+from hugo.money import commands as money_commands
 from hugo.money import holdings, net, news, quant, screen, view
 from hugo.money.daily import (
     MoneyBriefJob,
@@ -920,3 +923,84 @@ def test_with_no_holdings_the_daily_job_writes_no_brief(
     )
     assert brain.conn.execute("SELECT count(*) FROM money_briefs").fetchone()[0] == 0
     assert brief_pointer(brain) is None
+
+
+# --- removing a lot entered by mistake ---------------------------------------------------------
+
+
+@dataclass
+class TypedAnswers:
+    answers: list[str]
+    interactive: bool = True
+    asked: list[str] = field(default_factory=list)
+
+    def ask(self, prompt: str) -> str:
+        self.asked.append(prompt)
+        return self.answers.pop(0)
+
+    def ask_secret(self, prompt: str) -> str:
+        raise AssertionError("remove-lot never asks for a secret")
+
+
+def remove_lot(
+    money_config: AppConfig, monkeypatch: pytest.MonkeyPatch, terminal: TypedAnswers, lot: int
+) -> str:
+    monkeypatch.setattr(money_commands, "_terminal", lambda: terminal)
+    out = io.StringIO()
+    money_commands._remove_lot(argparse.Namespace(lot=lot), money_config, out)
+    return out.getvalue()
+
+
+def test_remove_lot_deletes_only_after_the_typed_confirmation(
+    money_config: AppConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    brain = Brain.open(money_config.paths.state_db)
+    hold(brain)
+    run = owner_run(brain)
+    broker = holdings.account_named(brain, "Brokerage")
+    holdings.sell(
+        brain, run, broker, ticker="VTI", shares="2", price="300", sold_on="2026-06-01", today=TODAY
+    )
+    brain.finish_run(run, RunStatus.DONE)
+    vti = next(lot for lot in holdings.lots(brain) if lot.ticker == "VTI")
+    count = len(holdings.lots(brain))
+    brain.close()
+
+    said = remove_lot(money_config, monkeypatch, TypedAnswers(["yes"]), vti.id)
+    assert "kept: nothing was deleted" in said
+    assert "sale(s) recorded from it are deleted too" in said
+
+    terminal = TypedAnswers([f"remove {vti.id}"])
+    said = remove_lot(money_config, monkeypatch, terminal, vti.id)
+    assert f"removed lot {vti.id}" in said
+    assert terminal.asked == [f'This deletes it for good. Type "remove {vti.id}" to confirm: ']
+
+    brain = Brain.open(money_config.paths.state_db)
+    try:
+        assert len(holdings.lots(brain)) == count - 1
+        assert all(lot.id != vti.id for lot in holdings.lots(brain))
+        sales = brain.conn.execute("SELECT count(*) FROM money_sales").fetchone()[0]
+        assert sales == 0
+        row = brain.conn.execute(
+            "SELECT actor, data FROM raw_log WHERE item_ref = 'money:lot_removed'"
+        ).fetchone()
+        assert row["actor"] == "owner"
+        logged = json.loads(row["data"])
+        assert logged["lot"] == vti.id
+        assert logged["sales"] == 1
+        assert "300" not in row["data"]
+        assert "210" not in row["data"]
+    finally:
+        brain.close()
+
+
+def test_remove_lot_refuses_without_a_terminal_or_a_real_lot(
+    money_config: AppConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    brain = Brain.open(money_config.paths.state_db)
+    hold(brain)
+    brain.close()
+    with pytest.raises(money_commands.MoneyError, match="terminal"):
+        remove_lot(money_config, monkeypatch, TypedAnswers([], interactive=False), 1)
+    with pytest.raises(money_commands.MoneyError, match="no lot 999"):
+        remove_lot(money_config, monkeypatch, TypedAnswers([]), 999)

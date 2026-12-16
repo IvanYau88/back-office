@@ -316,6 +316,33 @@ def set_cash(
         _log(brain, run, "cash_set", account=account.id)
 
 
+def lot_numbered(brain: Brain, lot_id: int) -> Lot:
+    for lot in lots(brain):
+        if lot.id == lot_id:
+            return lot
+    raise HoldingsError(f"there is no lot {lot_id}: 'hugo money list' shows the lot numbers")
+
+
+def remove_lot(brain: Brain, run: Run, lot_id: int) -> Lot:
+    """Delete one lot entered by mistake, with the sales recorded against it.
+
+    Only the owner calls this, after confirming; the next daily job recomputes every value."""
+    lot = lot_numbered(brain, lot_id)
+    with brain.transaction():
+        brain.conn.execute("DELETE FROM money_sales WHERE lot_id = ?", (lot.id,))
+        brain.conn.execute("DELETE FROM money_lots WHERE id = ?", (lot.id,))
+        _log(
+            brain,
+            run,
+            "lot_removed",
+            account=lot.account_id,
+            lot=lot.id,
+            ticker=lot.ticker,
+            sales=len(lot.sold),
+        )
+    return lot
+
+
 def _log(brain: Brain, run: Run, change: str, **data: object) -> None:
     brain.log(
         run,
@@ -339,7 +366,9 @@ __all__ = [
     "buy",
     "cash_history",
     "held_tickers",
+    "lot_numbered",
     "lots",
+    "remove_lot",
     "sell",
     "set_cash",
 ]

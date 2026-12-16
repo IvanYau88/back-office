@@ -19,6 +19,7 @@ from hugo.money.market import YahooMarket
 from hugo.money.screen import RULE_TITLES, RulesError
 from hugo.runtime.base import JobFailedError
 from hugo.runtime.clock import system_clock
+from hugo.setup import ConsoleTerminal, Terminal
 from hugo.wiring import model_client
 
 
@@ -53,6 +54,12 @@ def add_money_commands(groups: Any) -> None:
     sell.add_argument("--price", required=True, help="the sale price per share, in dollars")
     sell.add_argument("--date", required=True, help="the day you sold, YYYY-MM-DD")
     sell.set_defaults(handler=_sell)
+
+    remove = sub.add_parser(
+        "remove-lot", help="delete a lot entered by mistake, after you confirm it"
+    )
+    remove.add_argument("lot", type=int, help="the lot's number, from 'hugo money list'")
+    remove.set_defaults(handler=_remove_lot)
 
     cash = sub.add_parser("cash", help="cash balances").add_subparsers(
         dest="cash_action", required=True
@@ -142,6 +149,42 @@ def _sell(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
         return f"recorded the sale from lot(s) {', '.join(map(str, used))} in {account.name}"
 
     return _change(config, out, work)
+
+
+def _terminal() -> Terminal:
+    return ConsoleTerminal()
+
+
+def _remove_lot(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
+    terminal = _terminal()
+    if not terminal.interactive:
+        raise MoneyError("remove-lot asks you to confirm, so run it in a terminal")
+    brain = _open(config)
+    try:
+        try:
+            lot = holdings.lot_numbered(brain, args.lot)
+        except HoldingsError as exc:
+            raise MoneyError(str(exc)) from exc
+        names = {a.id: a.name for a in holdings.accounts(brain)}
+        print(
+            f"lot {lot.id}: {lot.ticker}, {lot.shares:,.4f} shares at "
+            f"{view.dollars(lot.cost_per_share)} on {lot.bought_on}, "
+            f"in {names.get(lot.account_id, '?')}",
+            file=out,
+        )
+        if lot.sold:
+            print(f"the {len(lot.sold)} sale(s) recorded from it are deleted too", file=out)
+        expected = f"remove {lot.id}"
+        answer = terminal.ask(f'This deletes it for good. Type "{expected}" to confirm: ')
+        if answer.strip() != expected:
+            print("kept: nothing was deleted", file=out)
+            return 0
+        with brain.run(MONEY_SKILL, dry_run=False) as run:
+            holdings.remove_lot(brain, run, lot.id)
+    finally:
+        brain.close()
+    print(f"removed lot {lot.id}; 'hugo money update' recomputes the values", file=out)
+    return 0
 
 
 def _cash_set(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:

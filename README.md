@@ -448,6 +448,7 @@ uv run hugo money account add "Brokerage" --kind brokerage     # kinds: brokerag
 uv run hugo money buy Brokerage VTI 10 --cost 250.00 --date 2025-03-04
 uv run hugo money sell Brokerage VTI 2 --price 300.00 --date 2026-06-01   # oldest lots first
 uv run hugo money cash set "Cash Plus" 8500 --date 2026-12-01
+uv run hugo money remove-lot 7                                  # a lot entered by mistake; asks you to type "remove 7"
 uv run hugo money list                                          # accounts, lots, and cash
 uv run hugo money update                                        # the daily job, now
 uv run hugo money report                                        # the stored metrics and matches
@@ -455,6 +456,7 @@ uv run hugo money report                                        # the stored met
 
 The Hub's Money tab has the same four forms.
 Every change writes a `raw_log` entry, without amounts.
+`remove-lot` deletes a lot and the sales recorded from it, only after you type the confirmation in a terminal; the board has no remove button.
 
 - **Prices:** the `money-daily` timer (`[money] daily_at`, 17:00 by default) fetches daily closes for the held tickers, VTI, and the screening universe.
   Only `src/hugo/money/net.py` fetches them, from an allow-list of Yahoo Finance hosts, sending only ticker symbols.
