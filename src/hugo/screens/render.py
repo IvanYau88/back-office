@@ -17,7 +17,7 @@ from hugo.screens.tools import Count, Data, Item, Stat
 MAX_TILES = 6
 MAX_COMPARE = 4
 MAX_BARS = 10
-SCREEN_H = 232  # the line chart's height, on the Money tab's width
+SCREEN_W, SCREEN_H = 800, 248  # about the answer block's size at 1440 wide, so text draws near 12px
 # The label colours of the sort's stacked bar, reused in order for any stacked bar.
 STACK_COLOURS = (
     "c-important",
@@ -252,7 +252,11 @@ def _line_chart(data: Data, summary: str | None) -> str:
     texts = dict(zip((d for d, _ in data.series), data.series_text, strict=False))
     first, last = data.series[0][0], data.series[-1][0]
     chart = value_chart(
-        [(d, v, v) for d, v in data.series], cost_line=False, legend=False, height=SCREEN_H
+        [(d, v, v) for d, v in data.series],
+        cost_line=False,
+        legend=False,
+        width=SCREEN_W,
+        height=SCREEN_H,
     )
     return f'{chart}<p class="stamp">{_e(texts.get(first, ""))} · {_e(texts.get(last, ""))}</p>'
 

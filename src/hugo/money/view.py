@@ -28,14 +28,18 @@ MARKET_SWING = (0.15, 0.20)
 
 def dollars(value: float, *, sign: bool = False) -> str:
     text = f"${abs(value):,.2f}"
-    if value < 0:
+    if round(value, 2) < 0:
         return f"-{text}"
-    return f"+{text}" if sign else text
+    return f"+{text}" if sign and round(value, 2) > 0 else text
 
 
 def percent(value: float, *, places: int = 1, sign: bool = False) -> str:
-    text = f"{value * 100:.{places}f}%"
-    return f"+{text}" if sign and value > 0 else text
+    """A share as a percent. A value that rounds to zero is shown as zero, never "-0.0%"."""
+    shown = round(value * 100, places)
+    text = f"{abs(shown):.{places}f}%"
+    if shown < 0:
+        return f"-{text}"
+    return f"+{text}" if sign and shown > 0 else text
 
 
 def rate(value: float) -> str:

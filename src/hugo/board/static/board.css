@@ -522,9 +522,9 @@ table.lots td.mono { font-family: var(--mono); }
   .mforms { grid-template-columns: minmax(0, 1fr); }
   .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
   .block .tiles { grid-template-columns: repeat(12, minmax(0, 1fr)); }
-  .block .tiles > .tile, .block .tiles.n5 > .tile:nth-child(n+4) { grid-column: span 6; }
-  .block .tiles.n1 > .tile, .block .tiles.n3 > .tile:last-child,
-  .block .tiles.n5 > .tile:last-child { grid-column: span 12; }
+  .block .tiles.n2 > .tile, .block .tiles.n3 > .tile, .block .tiles.n4 > .tile,
+  .block .tiles.n5 > .tile, .block .tiles.n6 > .tile { grid-column: span 6; }
+  .block .tiles.n3 > .tile:last-child, .block .tiles.n5 > .tile:last-child { grid-column: span 12; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }

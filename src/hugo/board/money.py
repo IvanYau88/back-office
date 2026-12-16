@@ -102,6 +102,7 @@ def value_chart(
     cost_line: bool,
     cost_name: str = "cost",
     legend: bool = True,
+    width: int = HERO_W,
     height: int = HERO_H,
 ) -> str:
     """Dollar value over time, a line with a soft fill and a dot at the newest close, against
@@ -115,7 +116,7 @@ def value_chart(
     pad = (high - low) * 0.08 or max(high * 0.02, 1.0)
     low, high = max(low - pad, 0.0), high + pad
     bottom_pad = HERO_B if legend else 28
-    plot_w, plot_h = HERO_W - HERO_L - HERO_R, height - HERO_T - bottom_pad
+    plot_w, plot_h = width - HERO_L - HERO_R, height - HERO_T - bottom_pad
     bottom = HERO_T + plot_h
 
     def x(i: int) -> float:
@@ -128,7 +129,7 @@ def value_chart(
     first = math.ceil(low / step) * step
     ticks = [first + step * k for k in range(int((high - first) // step) + 1)]
     grid = "".join(
-        f'<line class="grid" x1="{HERO_L}" x2="{HERO_W - HERO_R}" y1="{y(v):.1f}" '
+        f'<line class="grid" x1="{HERO_L}" x2="{width - HERO_R}" y1="{y(v):.1f}" '
         f'y2="{y(v):.1f}"/><text class="axis" x="0" y="{y(v) + 4:.1f}">{_e(_tick(v, step))}</text>'
         for v in ticks
     )
@@ -141,7 +142,7 @@ def value_chart(
         label_y = y(last[2]) - 8 if y(last[2]) - 8 > 12 else y(last[2]) + 16
         cost = (
             f'<polyline class="c-line" points="{cost_points}"/>'
-            f'<text class="axis" x="{HERO_W - HERO_R}" y="{label_y:.1f}" text-anchor="end">'
+            f'<text class="axis" x="{width - HERO_R}" y="{label_y:.1f}" text-anchor="end">'
             f"{_e(cost_name)} {_e(whole(last[2]))}</text>"
         )
     hover = "".join(
@@ -170,14 +171,14 @@ def value_chart(
         f", against {cost_name} {dollars(last[2])}" if cost_line else ""
     )
     return (
-        f'<svg class="hero-chart" viewBox="0 0 {HERO_W} {height}" role="img" '
+        f'<svg class="hero-chart" viewBox="0 0 {width} {height}" role="img" '
         f'aria-label="{_e(said)}"><defs><linearGradient id="v-fill" x1="0" x2="0" y1="0" '
         'y2="1"><stop class="v-fill-top" offset="0"/><stop class="v-fill-end" offset="1"/>'
         f'</linearGradient></defs>{grid}<polygon class="v-area" points="{area}"/>{cost}'
         f'<polyline class="v-line" points="{line}"/>'
         f'<circle class="v-dot" cx="{x(len(points) - 1):.1f}" cy="{y(last[1]):.1f}" r="4"/>'
         f'<text class="axis" x="0" y="{key_y}">{_e(start)}</text>'
-        f'<text class="axis" x="{HERO_W - HERO_R}" y="{key_y}" text-anchor="end">'
+        f'<text class="axis" x="{width - HERO_R}" y="{key_y}" text-anchor="end">'
         f"{_e(end)}</text>{key}{hover}</svg>"
     )
 

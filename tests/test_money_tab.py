@@ -467,3 +467,13 @@ def test_an_idea_shows_the_models_reason_only_when_it_passed_its_checks(
         assert (tab.MODEL_STAMP in html) is shown
         assert ("&lt;single-stock&gt;" in html) is shown  # escaped like every stored value
         assert "99.9%" not in html  # a number the facts do not hold is never shown
+
+
+def test_a_figure_that_rounds_to_zero_never_shows_a_minus_sign() -> None:
+    assert view.percent(-0.00004, sign=True) == "0.0%"
+    assert view.percent(0.00004, sign=True) == "0.0%"
+    assert view.percent(-0.0123) == "-1.2%"
+    assert view.percent(0.0123, sign=True) == "+1.2%"
+    assert view.dollars(-0.001, sign=True) == "$0.00"
+    assert view.dollars(-1.5) == "-$1.50"
+    assert view.dollars(2.0, sign=True) == "+$2.00"
