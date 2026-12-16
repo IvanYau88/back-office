@@ -250,9 +250,7 @@ def score(
     return result, rows
 
 
-def _match_right(
-    label: Label, got: Tracked, *, first: bool, owner_of_app: dict[int, str]
-) -> bool:
+def _match_right(label: Label, got: Tracked, *, first: bool, owner_of_app: dict[int, str]) -> bool:
     if label.application == NOT_JOB:
         return got.outcome == "not_job_related"
     if got.application_id is None:
