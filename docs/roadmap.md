@@ -120,11 +120,10 @@ The design: the model designs the screen, and code fills in the facts.
 OpenUI (github.com/thesysdev/openui) was considered: its idea of a component catalog fits, but there the model writes the whole interface, content included, in its own markup.
 Its renderer could be reused only if it runs offline with its telemetry off, driven by Hugo's JSON plans instead of its markup.
 
-### Proposed hard-rule change (not yet approved)
+### Hard-rule change (approved 2026-12-16)
 
-Screen plans are a larger decision than the current rule allows ("every model call makes one narrow decision").
-The proposed wording, for the owner to approve before any screen-plan work starts: "Every model call returns schema-checked JSON. Facts and numbers always come from code or the owner, never from the model."
-Until the owner approves it, the current rule in `AGENTS.md` stands.
+Screen plans are a larger decision than the old rule allowed ("every model call makes one narrow decision").
+The owner approved the new wording, now in `AGENTS.md`: every model call returns schema-checked JSON, and facts and numbers always come from code or the owner, never from the model.
 
 ## Browsing
 

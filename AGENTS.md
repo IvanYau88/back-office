@@ -17,8 +17,9 @@ This file is the project's committed home for project-intrinsic agent knowledge:
   - Never log credentials or full email bodies.
   - Mail triage may only move mail into `Hugo/` folders.
     It never deletes, sends, replies, or unsubscribes, and an allow-list of commands enforces that.
-  - Every model call uses JSON-schema constrained output and makes one narrow decision.
-    Code does everything else.
+  - Every model call returns schema-checked JSON (JSON-schema constrained output, then checked by code).
+    Facts and numbers always come from code or the owner, never from the model: a model may choose, label, or plan, but every number, date, name, or amount shown or stored is fetched or computed by code.
+    Keep each call as narrow as the job allows; triage and job tracking stay one decision per call.
   - Work counts only after its checks pass.
     A failed check is retried with its exact error at most `max_retries` times (2), and then the item is marked "needs owner" (`needs_owner`).
 - The brain (`src/hugo/brain/`) is `data/state.db`.
