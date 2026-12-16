@@ -103,6 +103,7 @@ A phone lets a page use the microphone only over HTTPS, so the phone reaches The
 This works because `C:\Users\<you>\.wslconfig` has `networkingMode=mirrored`, so Windows reaches the board in WSL on 127.0.0.1.
 Each step is the owner's to run, because it needs your Tailscale sign-in or your phone.
 
+0. The board and the voice service must be running: section 4 above, and "A call with Hugo" (`systemctl --user status hugo-board.service hugo-voice.service`).
 1. On the PC, run the Tailscale installer (`tailscale-setup-<version>-amd64.msi`, from https://tailscale.com/download/windows), accept the Windows prompt, and sign in when Tailscale opens.
 2. In the Tailscale admin console, on the DNS page, turn on MagicDNS and HTTPS Certificates.
 3. In `hugo.toml`, keep the board on 127.0.0.1 and let it answer to this PC's Tailscale name:
@@ -120,6 +121,8 @@ Each step is the owner's to run, because it needs your Tailscale sign-in or your
    `tailscale serve status` shows it, and `tailscale serve --https=443 off` stops it.
 5. On the phone, install the Tailscale app and sign in to the same account.
 6. On the phone, open that `https://` address, sign in with the board token, open Ask Hugo, and tap the phone button; allow the microphone when the browser asks.
+
+If signing in on the phone says "cross-site request refused", the board is not seeing the `.ts.net` name: check `tailscale = true` and restart the board.
 
 Tailscale connects the phone and the PC directly with encryption, so neither the page nor your voice passes through anyone else's server.
 With `tailscale = true` the board accepts only names ending in `.ts.net`, besides 127.0.0.1, and still listens only on 127.0.0.1.

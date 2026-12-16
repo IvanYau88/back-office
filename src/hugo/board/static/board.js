@@ -439,9 +439,6 @@
         button.classList.add("held");
         input.placeholder = "Listening: let go to ask";
       }
-      // Played inside the tap, so a phone lets the replies play later in the call.
-      player.src = "/ask/voice/hush";
-      player.play().catch(() => {});
       try {
         await openMic();
       } catch (err) {
@@ -462,8 +459,14 @@
       }
     };
 
+    // Played inside the press itself, so a phone lets the replies play later in the call.
+    const prime = () => {
+      player.src = "/ask/voice/hush";
+      player.play().catch(() => {});
+    };
     button.addEventListener("pointerdown", () => {
       if (mode) return;
+      prime();
       released = false;
       holdTimer = setTimeout(() => {
         holdTimer = 0;
@@ -491,7 +494,9 @@
         skipClick = false;
         return;
       }
-      if (!mode) begin("call");
+      if (mode) return;
+      if (player.paused) prime(); // a keyboard press has no pointerdown
+      begin("call");
     });
     hangup.addEventListener("click", () => end());
     document.addEventListener("keydown", (e) => {

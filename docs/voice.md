@@ -64,8 +64,9 @@ uv run hugo voice say "What needs me today?" --out /tmp/hello.wav   # checks the
 The plan was to measure faster-whisper on the CPU against whisper.cpp on the GPU (RX 7800 XT) and keep the faster one that is accurate enough.
 
 - The GPU is reachable only from Windows: gemma4 runs in the Windows Ollama, and WSL has no ROCm device (`/dev/kfd`) and no Vulkan driver for the card.
-- whisper.cpp publishes no Windows build with Vulkan or ROCm (its releases are CPU, BLAS, and CUDA only), and building one needs the Visual Studio C++ tools, CMake, and the Vulkan SDK on Windows, which were not approved installs.
+- whisper.cpp publishes no Windows build with Vulkan or ROCm (as of v1.8.4, its releases are CPU, BLAS, and CUDA only), and building one needs the Visual Studio C++ tools, CMake, and the Vulkan SDK on Windows, which were not approved installs.
 - So the GPU leg was not measured, and faster-whisper on the CPU runs; `Transcriber` is the one place a GPU backend would plug in.
+- Speech to text is under 1 s of a turn of about 10 s (below), so a GPU could save at most about half a second; the worker's 5-second look for events is the bigger lever.
 
 faster-whisper, int8 on the 16-thread CPU, on the 27 dev questions read by Piper (word error rate ignores case and punctuation; "3" heard as "three" counts as an error):
 
@@ -97,14 +98,14 @@ Every dev mishearing still planned the right screen ("Breakdown last night's sor
 
 Measured in Chrome with a recorded question as the microphone, on the made-up world, with the real worker, gemma4, Whisper, and Piper: from the end of the question to the reply starting to play took 9.8 s.
 
-| Step | Time |
-| --- | --- |
-| The pause that ends the question | 0.9 s |
-| Upload and speech to text | about 0.8 s |
-| The worker noticing the question | up to 5 s (it looks for events every 5 seconds) |
-| Planning, fetching, and a summary | 2.3 to 4.3 s |
-| The page noticing the answer | up to 0.7 s |
-| Piper reading the reply | about 0.2 s |
+| Step | Time | How it was measured |
+| --- | --- | --- |
+| The pause that ends the question | 0.9 s | fixed in `board.js` |
+| Upload and speech to text | about 0.8 s | the spoken eval's per-question times |
+| The worker noticing the question | 3 s in this turn, up to 5 s | `questions.created_at` to the run's `started_at` |
+| Planning, fetching, and a summary | 3 s in this turn, 2.3 to 4.3 s on the dev set | the run's duration, and the eval |
+| The page noticing the answer | up to 0.7 s | `board.js` looks every 0.7 s |
+| Piper reading the reply | about 0.2 s | `hugo voice say` |
 
 The worker's 5-second look is the largest part that is not the model; a shorter look for Ask Hugo questions is the clearest next speed-up.
 
