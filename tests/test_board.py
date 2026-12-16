@@ -36,6 +36,10 @@ from tests.board_world import seed
 from tests.test_cli import CONFIG
 
 TOKEN = "t0ken-for-tests-only-0123456789abcdefghij"
+# The board's clock in tests: 11:00 in Chicago, a fixed day in the past, so the logbook times
+# and day counts never depend on when the tests run, and anything stamped with the real clock
+# (a correction) comes after everything the made-up world holds.
+NOW = datetime(2026, 6, 10, 16, 0, tzinfo=UTC)
 
 
 def free_port() -> int:
@@ -102,7 +106,7 @@ class Board:
 
 def start(config: AppConfig, db: Path) -> Iterator[None]:
     """Serve the board in a thread, as the command does."""
-    app = BoardApp(db_path=db, config=config, token=Secret(TOKEN), clock=lambda: datetime.now(UTC))
+    app = BoardApp(db_path=db, config=config, token=Secret(TOKEN), clock=lambda: NOW)
     server = serve(app)
     thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
     thread.start()
@@ -122,7 +126,7 @@ def make_board(config: AppConfig, tmp_path: Path, *, allow_moves: bool) -> Itera
     )
     db = tmp_path / "state.db"
     brain = Brain.open(db)
-    ids = seed(brain, now=datetime.now(UTC))
+    ids = seed(brain, now=NOW)
     brain.close()
     for _ in start(config, db):
         yield Board(config, db, ids, port)
