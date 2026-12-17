@@ -308,6 +308,7 @@
         throw new Error("Allow the microphone for The Hub to call Hugo.");
       }
       audio = new AudioContext();
+      audio.resume().catch(() => {});
       meter = audio.createAnalyser();
       meter.fftSize = 1024;
       audio.createMediaStreamSource(stream).connect(meter);
@@ -426,10 +427,24 @@
         await pause(POLL);
       }
     };
-    const next = (mine) => {
+    // The microphone is open again only to listen: see send.
+    const next = async (mine) => {
       if (mine !== turn) return;
-      if (mode === "call") listen();
-      else end();
+      if (mode !== "call") {
+        end();
+        return;
+      }
+      try {
+        await openMic();
+      } catch (err) {
+        if (mine === turn) end(err.message);
+        return;
+      }
+      if (mine !== turn) {
+        release();
+        return;
+      }
+      listen();
     };
     const send = async () => {
       const mine = turn;
@@ -439,9 +454,10 @@
       show("thinking", "Turning that into words");
       const clip = await stopRecording();
       recorder = null;
-      if (mode === "hold") {
-        release(); // one question: the microphone is let go at once
-      }
+      // The microphone is let go before Hugo speaks: while a page records, a phone plays
+      // everything through its call audio (echo cancelling, narrow band, quieter), which
+      // muffles the reply. A call opens it again to listen (next).
+      release();
       try {
         // The question joins the conversation on screen.
         const here = composer.querySelector("form.input")?.dataset.conversation ?? "";

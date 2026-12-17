@@ -9,8 +9,8 @@ The plan and its rules are the "Voice" section of [`roadmap.md`](roadmap.md); th
 2. It posts the recording to the board (`POST /ask/voice`, CSRF token in a header), which relays it to the voice service on 127.0.0.1 (`hugo voice serve`).
 3. The voice service decodes it in memory with PyAV and transcribes it with faster-whisper; the recording is never written to disk or logged.
 4. The board stores the text as an ordinary Ask Hugo question, and the worker's `AskJob` answers it exactly like a typed one.
-5. `board.js` waits for the answer, draws it, and plays the reply from the board (`GET /ask/voice/reply`), which Piper reads in the voice picked in Settings: the same first-person reply the screen leads with (code's fixed text for small talk and refusals, or the model's checked reply), or "Here's what I found" and a sentence code builds from the figures (`hugo.voice.reply`).
-6. The call listens again; it never listens while Hugo speaks.
+5. `board.js` lets go of the microphone, waits for the answer, draws it, and plays the reply from the board (`GET /ask/voice/reply`), which Piper or Kokoro reads in the voice picked in Settings: the same first-person reply the screen leads with (code's fixed text for small talk and refusals, or the model's checked reply), or "Here's what I found" and a sentence code builds from the figures (`hugo.voice.reply`).
+6. The call opens the microphone again and listens; it never listens while Hugo speaks.
 
 ## Tools
 
@@ -20,11 +20,13 @@ The plan and its rules are the "Voice" section of [`roadmap.md`](roadmap.md); th
 | CTranslate2 | 4.9.3 | MIT | runs Whisper on the CPU (int8) |
 | PyAV | 19.1.0 | BSD-3-Clause (FFmpeg: LGPL) | decodes the browser's recording in memory |
 | piper-tts | 1.9.2 | GPL-3.0-or-later | text to speech; bundles espeak-ng (GPL-3.0) |
-| onnxruntime | 1.32.0 | MIT | runs the Piper voice |
+| onnxruntime | 1.32.0 | MIT | runs the Piper voices and Kokoro |
 
 They are Python packages, pinned in `pyproject.toml` and `uv.lock`; nothing was installed on the system.
 piper-tts is GPL-3.0: fine for this private, undistributed install, but note it before Hugo's code is ever shared.
 Only `src/hugo/voice/speech.py` imports the speech libraries, and only the voice service runs it.
+Kokoro adds no package: the `kokoro` package needs Python below 3.13 (with torch) and `kokoro-onnx` 0.6.1 below 3.14, and Hugo runs 3.14.
+So `speech.KokoroVoice` runs the ONNX model with onnxruntime, phonemizes with the espeak-ng that piper-tts bundles (under Piper's `ESPEAK_LOCK`), and maps espeak's IPA to Kokoro's symbols with misaki 0.9.4's espeak fallback table (Apache-2.0).
 
 ## Model files
 
@@ -64,7 +66,7 @@ uv run hugo voice say "What needs me today?" --out /tmp/hello.wav   # checks the
 Settings lists every installed voice with a sample of the same two first-person sentences, and saves the pick in `state.db` (`owner.voice`); the board names it on each `/speak`, and the voice service loads it from its pinned files the first time.
 The default stays LJ until the owner picks another.
 `hugo.voice.files.VOICES` holds each voice's pins; only voices whose model card gives a licence that allows this use are listed.
-All are single-speaker, from `rhasspy/piper-voices` at revision `614fc090ceb399b07c52e6c9e4c8cc6523a44b9f`, in `data/voice/candidates/<voice>/` with their `MODEL_CARD`.
+The Piper voices are single-speaker, from `rhasspy/piper-voices` at revision `614fc090ceb399b07c52e6c9e4c8cc6523a44b9f`, in `data/voice/candidates/<voice>/` with their `MODEL_CARD`.
 
 | Voice | Key | Licence (model card) | Size |
 | --- | --- | --- | --- |
@@ -87,6 +89,75 @@ for v in en_US/kristin/medium en_US/joe/medium en_US/norman/medium en_GB/cori/hi
 done
 uv run hugo voice samples   # checks the pins and writes data/voice/samples/<key>.wav
 ```
+
+### Kokoro voices
+
+Kokoro-82M v1.0 from `hexgrad/Kokoro-82M` at revision `f3ff3571791e39611d31c381e3a41a3af07b4987`: its model card gives Apache-2.0 for the weights, and the voices are in the same Apache-2.0 repository, trained only on permissive or non-copyrighted audio.
+The ONNX export and the voice files (raw float32 style tables) come from `onnx-community/Kokoro-82M-v1.0-ONNX` at revision `1939ad2a8e416c0acfeecc08a694d14ef25f2231` (Apache-2.0, based on `hexgrad/Kokoro-82M`), into `data/voice/kokoro/`.
+The model is fp32 (326 MB), for clarity over speed; every Kokoro voice shares it.
+Voices were picked by the grades in hexgrad's `VOICES.md`: the best two of each of US female, US male, UK female, and UK male.
+
+| File | SHA-256 |
+| --- | --- |
+| model.onnx | 8fbea51ea711f2af382e88c833d9e288c6dc82ce5e98421ea61c058ce21a34cb |
+| config.json (hexgrad's, for the vocabulary) | 5abb01e2403b072bf03d04fde160443e209d7a0dad49a423be15196b9b43c17f |
+| voices/af_heart.bin | d583ccff3cdca2f7fae535cb998ac07e9fcb90f09737b9a41fa2734ec44a8f0b |
+| voices/af_bella.bin | f69d836209b78eb8c66e75e3cda491e26ea838a3674257e9d4e5703cbaf55c8b |
+| voices/am_michael.bin | 1d1f21dd8da39c30705cd4c75d039d265e9bc4a2a93ed09bc9e1b1225eb95ba1 |
+| voices/am_fenrir.bin | c27989f741f7ee34d273a39d8a595cc0837d35f5ced9a29b7cc162614616df43 |
+| voices/bf_emma.bin | 669fe0647f9dd04fcab92f1439a40eeb4c8b4ab1f82e4996fe3d918ce4a63b73 |
+| voices/bf_isabella.bin | 3754352c4aaa46d17f27654ab7518d65b62ad6163a0f55a5f4330c2da2c4e94f |
+| voices/bm_george.bin | c4b235a4c1f2cd3b939fed08b899ce9385638b763f7b73a59616c4fc9bd6c9bc |
+| voices/bm_fable.bin | f889083196807b4adb15e9204252165f503b8d33d3982e681c52443c49d798f1 |
+
+```bash
+cd ~/back-office
+K=https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/1939ad2a8e416c0acfeecc08a694d14ef25f2231
+H=https://huggingface.co/hexgrad/Kokoro-82M/resolve/f3ff3571791e39611d31c381e3a41a3af07b4987
+mkdir -p data/voice/kokoro/voices
+curl -fL -o data/voice/kokoro/model.onnx $K/onnx/model.onnx
+curl -fL -o data/voice/kokoro/MODEL_CARD $K/README.md
+curl -fL -o data/voice/kokoro/config.json $H/config.json
+curl -fL -o data/voice/kokoro/UPSTREAM_MODEL_CARD $H/README.md
+curl -fL -o data/voice/kokoro/VOICES.md $H/VOICES.md
+for v in af_heart af_bella am_michael am_fenrir bf_emma bf_isabella bm_george bm_fable; do curl -fL -o data/voice/kokoro/voices/$v.bin $K/voices/$v.bin; done
+uv run hugo voice samples
+```
+
+### Time to first audio and clarity (2026-12-16)
+
+Replies are not streamed, so time to first audio is the whole synthesis of the reply, measured in the voice service's code on this PC's CPU with gemma4 loaded: one typical sentence ("You have three emails that need you today, and the nightly sort moved forty two."), median of 10 warm runs, and the first run after the service starts.
+Word error rate is Whisper small.en hearing the voice read the 27 dev questions, a check that the words come out clearly.
+
+| Voice | Key | Engine | Accent | Licence | Time to first audio (warm) | First use after start | Whisper word error rate |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| LJ (default) | ljspeech | Piper | US, female | Public domain | 0.23 s | 0.26 s | 3.4% |
+| Kristin | kristin | Piper | US, female | Public domain | 0.06 s | 0.29 s | 2.6% |
+| Joe | joe | Piper | US, male | CC0 | 0.05 s | 0.26 s | 3.0% |
+| Norman | norman | Piper | US, male | Public domain | 0.06 s | 0.28 s | 4.7% |
+| Cori | cori | Piper | UK, female | Public domain | 0.20 s | 0.60 s | 8.1% |
+| Jenny (Dioco) | jenny | Piper | UK, female | Any use, credited | 0.05 s | 0.23 s | 2.6% |
+| Northern English | northern_english_male | Piper | Northern English, male | CC BY-SA 4.0 | 0.05 s | 0.21 s | 4.7% |
+| Heart | kokoro_heart | Kokoro | US, female | Apache-2.0 | 0.46 s | 1.08 s (loads the model) | 3.8% |
+| Bella | kokoro_bella | Kokoro | US, female | Apache-2.0 | 0.53 s | 0.78 s | 1.7% |
+| Michael | kokoro_michael | Kokoro | US, male | Apache-2.0 | 0.52 s | 0.66 s | 3.4% |
+| Fenrir | kokoro_fenrir | Kokoro | US, male | Apache-2.0 | 0.51 s | 0.61 s | 3.8% |
+| Emma | kokoro_emma | Kokoro | UK, female | Apache-2.0 | 0.47 s | 0.59 s | 3.8% |
+| Isabella | kokoro_isabella | Kokoro | UK, female | Apache-2.0 | 0.53 s | 0.69 s | 6.0% |
+| George | kokoro_george | Kokoro | UK, male | Apache-2.0 | 0.56 s | 0.73 s | 3.8% |
+| Fable | kokoro_fable | Kokoro | UK, male | Apache-2.0 | 0.51 s | 0.67 s | 3.4% |
+
+Kokoro adds about 0.3 to 0.45 s to a call turn over a medium Piper voice, under 1 s; the first Kokoro reply after the service starts adds about 1 s more, to check and load the model.
+
+## The audio path (2026-12-16)
+
+From the engine to the phone, nothing resamples or encodes the reply: it is a 16-bit mono PCM WAV at the voice's own rate (22,050 Hz for Piper, 24,000 Hz for Kokoro), served as `audio/wav` by the voice service and relayed unchanged by the board, and Settings plays the same files.
+Two things did lower quality, and both are fixed:
+
+- Piper scales every reply so its highest sample is full scale, so every sample hit 0 dBFS and the peaks between samples reached +0.05 to +0.56 dBFS, which clip when a phone resamples to 48 kHz. Levels also ranged from -12.6 to -20.7 dBFS RMS between voices. Now `speech.level` scales every reply, from either engine, towards -16 dBFS RMS with its true peak at most -1 dBFS: after, true peaks are -0.9 to -3.4 dBFS, and the voices sit between -16 and -23 dBFS RMS (the quietest have the sharpest peaks, and nothing compresses them). The spectrum is unchanged: it is gain only.
+- During a call, the microphone stayed open while the reply played. A phone then plays through its call audio (echo cancelling, narrower band, quieter), which muffles the reply. `board.js` now lets go of the microphone before the reply plays and opens it again to listen; a two-turn call in Chrome with a recorded question showed no live microphone while Hugo spoke.
+
+What remains is the voices themselves: the medium Piper voices put 1 to 6% of their energy above 4 kHz, which is why they sound dull, and Kokoro is the real fix.
 
 ## Speech to text: CPU or GPU (2026-12-16)
 

@@ -1,8 +1,9 @@
 """Fakes of the speech libraries' own objects, below Hugo's voice code.
 
-`FakeWhisper` stands in for faster-whisper's `WhisperModel` and `FakePiper` for Piper's
-`PiperVoice`, so every line of `hugo.voice` runs in tests, including the real in-memory audio
-decoding, and no model file is needed.
+`FakeWhisper` stands in for faster-whisper's `WhisperModel`, `FakePiper` for Piper's
+`PiperVoice`, and `FakeKokoroModel` and `FakeEspeak` for Kokoro's onnxruntime session and the
+espeak-ng phonemizer, so every line of `hugo.voice` runs in tests, including the real in-memory
+audio decoding, and no model file is needed.
 """
 
 import io
@@ -68,6 +69,34 @@ class FakePiper:
         wav_file.setsampwidth(2)
         wav_file.setframerate(22_050)
         wav_file.writeframes(b"\x01\x00" * 2205)
+
+
+# A slice of Kokoro's phoneme vocabulary (its config.json), enough for the tests' sentences.
+VOCAB = {ch: i for i, ch in enumerate(" .,ˈˌhIAOQʤTdgɡʊnʌəɹstuːmlz", start=1)}  # noqa: RUF001
+
+
+@dataclass
+class FakeKokoroModel:
+    """Kokoro's onnxruntime session: 100 samples of a tone per phoneme id, inputs kept."""
+
+    calls: list[dict[str, Any]] = field(default_factory=list)
+
+    def run(self, output_names: None, input_feed: dict[str, Any]) -> list[Any]:
+        self.calls.append(input_feed)
+        n = input_feed["input_ids"].size * 100
+        return [0.3 * np.sin(np.arange(n, dtype=np.float32) / 5).reshape(1, n)]
+
+
+@dataclass
+class FakeEspeak:
+    """espeak-ng through Piper: the scripted IPA sentences, whatever the text; asks kept."""
+
+    sentences: list[str]
+    asked: list[tuple[str, str]] = field(default_factory=list)
+
+    def __call__(self, voice: str, text: str) -> list[str]:
+        self.asked.append((voice, text))
+        return list(self.sentences)
 
 
 @dataclass

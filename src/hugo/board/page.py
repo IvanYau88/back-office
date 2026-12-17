@@ -1083,8 +1083,8 @@ def settings_page(
 
 
 def _voice_panel(ctx: Context, voices: Sequence[tuple[Voice, bool]], chosen: str) -> str:
-    """The voice Hugo speaks in on a call: each installed voice, its licence, and a sample of
-    the same two sentences, served by fixed name (`/settings/voice/sample?v=`)."""
+    """The voice Hugo speaks in on a call: each installed voice, its engine and licence, and a
+    sample of the same two sentences, served by fixed name (`/settings/voice/sample?v=`)."""
     if not voices:
         return (
             '<section class="panel" aria-labelledby="voice-h"><h2 id="voice-h">Voice</h2>'
@@ -1095,7 +1095,8 @@ def _voice_panel(ctx: Context, voices: Sequence[tuple[Voice, bool]], chosen: str
         f'<label><input type="radio" name="voice" value="{_e(v.key)}"'
         f"{' checked' if v.key == chosen else ''}>"
         f'<span class="t">{_e(v.name)}</span>'
-        f'<span class="s">{_e(v.licence)} · {v.size_mb} MB</span></label>'
+        f'<span class="s">{_e(v.engine.capitalize())} · {_e(v.licence)} · {v.size_mb} MB</span>'
+        "</label>"
         + (
             f'<audio controls preload="none" src="/settings/voice/sample?v={_e(v.key)}" '
             f'aria-label="Sample of {_e(v.name)}"></audio>'

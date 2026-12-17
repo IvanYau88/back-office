@@ -14,6 +14,7 @@ dependencies = [
     "faster-whisper==1.2.1",
     "jsonschema==4.26.0",
     "numpy==2.5.5",
+    "onnxruntime==1.32.0",
     "pandas==3.1.2",
     "piper-tts==1.9.2",
     "quantstats==0.0.86",
@@ -70,6 +71,6 @@ module = [
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
-# The speech library without type information. Only `hugo.voice.speech` imports it.
-module = ["faster_whisper", "faster_whisper.*"]
+# The speech libraries without type information. Only `hugo.voice.speech` imports them.
+module = ["faster_whisper", "faster_whisper.*", "onnxruntime", "onnxruntime.*"]
 ignore_missing_imports = true

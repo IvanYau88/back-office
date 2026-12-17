@@ -1,15 +1,19 @@
+# ruff: noqa: RUF001 - the Kokoro tests spell phonemes in IPA
 """Voice: a call on Ask Hugo. The speech libraries are faked below Hugo's code
 (`tests/voice_fakes.py`); the voice service, its client, and the board run for real on
 loopback ports."""
 
 import ast
 import http.client
+import io
 import json
 import re
+import wave
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from hugo.board.server import CSRF_HEADER
@@ -38,10 +42,27 @@ from hugo.voice.files import (
     voice_files,
 )
 from hugo.voice.reply import PHRASES, spoken_reply
-from hugo.voice.speech import MAX_SPOKEN, PROMPT, SAMPLE_RATE, SpeechError
+from hugo.voice.speech import (
+    CEILING_DB,
+    KOKORO_RATE,
+    KOKORO_TOKENS,
+    LOUDNESS_DB,
+    MAX_SPOKEN,
+    PROMPT,
+    SAMPLE_RATE,
+    KokoroVoice,
+    SpeechError,
+    kokoro_phonemes,
+    level,
+    pcm_wav,
+    true_peak,
+)
 from tests.test_board import NOW, TOKEN, Board, free_port, make_board
 from tests.test_cli import CONFIG
 from tests.voice_fakes import (
+    VOCAB,
+    FakeEspeak,
+    FakeKokoroModel,
     FakePiper,
     FakeSegment,
     FakeVoice,
@@ -97,6 +118,104 @@ def test_piper_reads_one_line_into_a_wav() -> None:
     assert piper.said == ["Two emails need you.", "x" * MAX_SPOKEN]
     with pytest.raises(SpeechError):
         speaker.speak("   ")
+
+
+def _wav(data: bytes) -> tuple[int, np.ndarray]:
+    with wave.open(io.BytesIO(data), "rb") as wav:
+        assert (wav.getnchannels(), wav.getsampwidth()) == (1, 2)
+        samples = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2") / 32768.0
+        return wav.getframerate(), samples
+
+
+def test_every_reply_leaves_at_one_level_with_headroom_at_its_own_rate() -> None:
+    t = np.arange(22_050) / 22_050
+    loud = pcm_wav(np.sin(2 * np.pi * 3_000 * t + 0.4), 22_050)  # full scale, overs between
+    quiet = pcm_wav(0.01 * np.sin(2 * np.pi * 200 * t), 22_050)
+    for source in (loud, quiet):
+        rate, samples = _wav(level(source))
+        assert rate == 22_050  # never resampled
+        assert 20 * np.log10(true_peak(samples)) <= CEILING_DB + 0.05
+    _, quieter = _wav(level(quiet))
+    assert 20 * np.log10(np.sqrt(np.mean(quieter**2))) == pytest.approx(LOUDNESS_DB, abs=0.1)
+    silent = pcm_wav(np.zeros(100), 24_000)
+    assert _wav(level(silent))[1].tolist() == [0.0] * 100
+    assert true_peak(np.array([0.5, -0.5] * 8)) > 0.5  # the peak between samples counts
+
+
+# --- Kokoro, its model and espeak-ng faked ------------------------------------------------------
+
+
+def test_espeak_ipa_becomes_the_symbols_kokoro_was_trained_on() -> None:
+    us = kokoro_phonemes("hˈaɪ, aɪm hjˈuːɡoʊ. ˈiːmeɪlz", british=False)
+    assert us == "hˈI, Im hjˈuɡO. ˈimAlz"
+    uk = kokoro_phonemes("hˈaɪ, aɪm hjˈuːɡəʊ. tədˈeɪ", british=True)
+    assert uk == "hˈI, Im hjˈuːɡQ. tədˈA"
+    assert kokoro_phonemes("bˈʌɾɚ dʒˈʌst", british=False) == "bˈʌTəɹ ʤˈʌst"
+
+
+def _read(voice: KokoroVoice, text: str) -> bytes:
+    out = io.BytesIO()
+    with wave.open(out, "wb") as wav:
+        voice.synthesize_wav(text, wav)
+    return out.getvalue()
+
+
+def test_a_kokoro_voice_reads_each_sentence_with_its_own_style_row() -> None:
+    model, espeak = FakeKokoroModel(), FakeEspeak(["hˈaɪ.", "ɡˈʊd nˈaɪt."])
+    style = np.arange(KOKORO_TOKENS * 256, dtype=np.float32)
+    voice = KokoroVoice(model, style, VOCAB, espeak, british=False)
+    rate, samples = _wav(_read(voice, "Hi. Good night."))
+    assert rate == KOKORO_RATE
+    assert espeak.asked == [("en-us", "Hi. Good night.")]
+    first, second = model.calls
+    assert first["input_ids"].tolist() == [[0, VOCAB["h"], VOCAB["ˈ"], VOCAB["I"], VOCAB["."], 0]]
+    assert first["style"].tolist() == style.reshape(-1, 1, 256)[3].tolist()  # 4 ids: row 3
+    assert len(second["input_ids"][0]) == 2 + len("ɡˈʊd nˈIt.")
+    assert samples.size == sum(c["input_ids"].size * 100 for c in model.calls)
+    assert np.max(np.abs(samples)) == pytest.approx(1.0, abs=1e-3)
+    _read(KokoroVoice(model, style, VOCAB, espeak, british=True), "Hi.")
+    assert espeak.asked[-1][0] == "en"  # British voices read British phonemes
+
+
+def test_a_long_kokoro_sentence_is_cut_at_a_space_under_the_model_limit() -> None:
+    model = FakeKokoroModel()
+    long = " ".join(["hˈaɪ"] * 200) + "."
+    voice = KokoroVoice(
+        model, np.zeros(KOKORO_TOKENS * 256), VOCAB, FakeEspeak([long]), british=False
+    )
+    _read(voice, "x")
+    assert len(model.calls) == 2
+    assert all(c["input_ids"].shape[1] <= KOKORO_TOKENS for c in model.calls)
+    assert model.calls[0]["input_ids"][0][-2] == VOCAB["I"]  # cut between words
+
+
+def test_kokoro_voices_share_the_pinned_model_and_are_apache_licensed() -> None:
+    kokoro = [v for v in VOICES.values() if v.engine == "kokoro"]
+    assert len(kokoro) == 8
+    assert {v.accent for v in kokoro} == {
+        "US English, female",
+        "US English, male",
+        "UK English, female",
+        "UK English, male",
+    }
+    for voice in kokoro:
+        assert voice.licence == "Apache-2.0"
+        assert {"model.onnx", "config.json", voice.file} == set(voice.pins)
+        assert re.fullmatch(r"voices/[ab][fm]_[a-z]+\.bin", voice.file)
+    assert DEFAULT_VOICE == "ljspeech"
+    assert VOICES[DEFAULT_VOICE].engine == "piper"
+
+
+def test_a_kokoro_voice_is_installed_only_with_the_shared_model(tmp_path: Path) -> None:
+    emma = VOICES["kokoro_emma"]
+    (tmp_path / emma.folder / "voices").mkdir(parents=True)
+    (tmp_path / emma.folder / emma.file).write_bytes(b"x")
+    assert installed_voices(tmp_path) == []
+    for name in emma.pins:
+        (tmp_path / emma.folder / name).write_bytes(b"x")
+    assert [v.key for v in installed_voices(tmp_path)] == ["kokoro_emma"]
+    with pytest.raises(VoiceFilesError, match="not the pinned file"):
+        voice_file(tmp_path, "kokoro_emma")
 
 
 def test_model_files_are_checked_against_their_pins(
@@ -362,12 +481,15 @@ def test_voice_can_only_ask() -> None:
             assert not module.startswith(FORBIDDEN), (path.name, module)
 
 
+SPEECH_LIBRARIES = ("faster_whisper", "piper", "av", "ctranslate2", "onnxruntime")
+
+
 def test_only_the_voice_service_loads_the_speech_libraries() -> None:
     for path in SRC.rglob("*.py"):
         if path == SRC / "voice" / "speech.py":
             continue
         for module in _imports(path):
-            assert not module.startswith(("faster_whisper", "piper", "av", "ctranslate2")), (
+            assert not module.startswith(SPEECH_LIBRARIES), (
                 path,
                 module,
             )
@@ -438,8 +560,8 @@ def test_the_service_refuses_a_voice_not_listed() -> None:
 
 def _install(data_dir: Path, key: str, *, sample: bytes | None = b"RIFF sample") -> None:
     voice = VOICES[key]
-    (data_dir / voice.folder).mkdir(parents=True, exist_ok=True)
     for name in voice.pins:
+        (data_dir / voice.folder / name).parent.mkdir(parents=True, exist_ok=True)
         (data_dir / voice.folder / name).write_bytes(b"x")
     if sample is not None:
         voice.sample(data_dir).parent.mkdir(parents=True, exist_ok=True)
