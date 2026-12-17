@@ -246,7 +246,7 @@ def shell(
 ) -> str:
     nav = (
         '<nav aria-label="The Hub">'
-        '<a class="word" href="/"><b aria-hidden="true"></b>The Hub</a>'
+        f'<a class="word" href="/">{MARK}The Hub</a>'
         '<div class="nav">'
         + _nav_link("/", "home", "Home", on=active == "home")
         + _nav_link(
@@ -290,10 +290,10 @@ def _top(data: Hub, ctx: Context, status: str = "") -> str:
     worker = "worker running" if data.worker_alive else "worker stopped"
     return (
         '<div class="top">'
-        + (f'<div class="local"><span class="mono">{status}</span></div>' if status else "")
+        + (f'<div class="local"><span>{status}</span></div>' if status else "")
         + f'<div class="local" title="{worker}">'
         f'<span class="dot{" on" if data.worker_alive else ""}">'
-        f'</span><span class="mono">{mode}{nxt}</span></div>'
+        f"</span><span>{worker} · {mode}{nxt}</span></div>"
         '<form method="post" action="/logout">'
         f'<input type="hidden" name="csrf" value="{_e(ctx.csrf)}">'
         f'<button type="submit" class="btn quiet small">{_icon("out")}Sign out</button></form>'
@@ -313,7 +313,7 @@ def login_page(*, error: str | None) -> str:
     problem = f'<p class="flash bad" role="alert">{_e(error)}</p>' if error else ""
     body = (
         '<main class="login"><div class="panel">'
-        '<div class="word"><b aria-hidden="true"></b>The Hub</div>'
+        f'<div class="word">{MARK}The Hub</div>'
         "<h1>Sign in</h1>"
         '<p class="lead">Enter the board token. It is <code>HUGO_BOARD_TOKEN</code> in '
         "Hugo's <code>.env</code> file.</p>"
