@@ -46,15 +46,17 @@ def _e(value: object) -> str:
     return escape(str(value), quote=True)
 
 
-def answer_html(question: Question) -> str:
-    """The answer bubble's contents: a refusal, or the reply and the cards that back it."""
+def answer_html(question: Question, *, first: bool = True) -> str:
+    """The answer bubble's contents: a refusal, or the reply and the cards that back it.
+    Small talk lists what to ask only when it starts the conversation (`first`); a later
+    greeting gets the short reply alone, so the thread never repeats the list."""
     if question.status == "refused":
         return refusal_html(question.refusal or INVALID_PLAN)
     answer = question.answer
     if answer is None:
         return ""
-    if answer.chat:  # small talk: code's fixed reply, and what to ask
-        return f'<p class="reply">{_e(question.summary or "")}</p>{_can_ask()}'
+    if answer.chat:  # small talk: code's fixed reply, and what to ask when it opens a thread
+        return f'<p class="reply">{_e(question.summary or "")}</p>{_can_ask() if first else ""}'
     reply = (
         f'<p class="reply">{_e(question.summary)}</p>'
         '<span class="stamp">written by the local model, checked against the figures below</span>'

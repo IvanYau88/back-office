@@ -566,16 +566,13 @@
   };
 
   // The newest question at the top of the view, so its answer reads from its start, with
-  // the earlier turns above it: the thread scrolls on a wide screen, the page on a phone.
+  // the earlier turns above it. The page scrolls, only ever up and down.
   const toNewest = (convo) => {
-    const msgs = convo?.querySelector(".msgs");
-    const asked = [...(msgs?.querySelectorAll(".ask") ?? [])].pop();
-    if (!msgs || !asked) return;
-    if (msgs.scrollHeight > msgs.clientHeight) {
-      msgs.scrollTop = asked.offsetTop - msgs.offsetTop - 16;
-    } else if (msgs.querySelectorAll(".ask").length > 1) {
-      asked.scrollIntoView({ block: "start" });
-    }
+    const asks = convo?.querySelectorAll(".msgs .ask") ?? [];
+    if (asks.length < 2) return;
+    const asked = asks[asks.length - 1];
+    const margin = parseFloat(getComputedStyle(asked).scrollMarginTop) || 0;
+    window.scrollTo({ top: window.scrollY + asked.getBoundingClientRect().top - margin });
   };
 
   document.addEventListener("DOMContentLoaded", () => {
@@ -584,9 +581,14 @@
       option.addEventListener("click", () => setTheme(option.dataset.theme, true));
     });
     document.querySelectorAll('select[data-pick="money"]').forEach(wirePicker);
-    // On the narrowest phones the top bar scrolls: start with this page's link in view.
-    document.querySelector('nav[aria-label="The Hub"] a.on')
-      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    // On the narrowest phones the top bar scrolls sideways: start with this page's link in
+    // view. Only the bar itself scrolls, never the page, so the sidebar is never shifted.
+    const bar = document.querySelector('nav[aria-label="The Hub"]');
+    const here = bar?.querySelector("a.on");
+    if (bar && here && bar.scrollWidth > bar.clientWidth) {
+      const right = here.getBoundingClientRect().right - bar.getBoundingClientRect().left;
+      if (right > bar.clientWidth) bar.scrollLeft += right - bar.clientWidth;
+    }
     const canvas = document.getElementById("hugo");
     if (canvas) drawHugo(canvas);
     const call = document.getElementById("call");

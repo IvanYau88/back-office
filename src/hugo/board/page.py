@@ -775,9 +775,9 @@ def _thread(thread: Sequence[Question], data: Hub, ctx: Context) -> tuple[str, i
     at work under it and the page looks again shortly."""
     *earlier, last = thread
     working = last.status == "pending" and last.event_status != "needs_owner"
-    turns = "".join(_turn(q, ctx) for q in earlier)
+    turns = "".join(_turn(q, ctx, first=n == 0) for n, q in enumerate(earlier))
     if not working:
-        return f'<div class="msgs">{turns}{_turn(last, ctx)}</div>', None
+        return f'<div class="msgs">{turns}{_turn(last, ctx, first=not earlier)}</div>', None
     ask = f'<div class="ask">{_e(last.text)}</div>'
     if not data.worker_alive:
         words = "waiting for the worker, which is not running"
@@ -790,8 +790,8 @@ def _thread(thread: Sequence[Question], data: Hub, ctx: Context) -> tuple[str, i
     return f'<div class="msgs">{turns}{ask}</div>{stage}', ASK_REFRESH
 
 
-def _turn(asked: Question, ctx: Context) -> str:
-    """One question and its answer."""
+def _turn(asked: Question, ctx: Context, *, first: bool) -> str:
+    """One question and its answer; `first` when it opens the conversation."""
     ask = f'<div class="ask">{_e(asked.text)}</div>'
     if asked.status == "pending":
         failed = asked.event_status == "needs_owner"
@@ -802,7 +802,7 @@ def _turn(asked: Question, ctx: Context) -> str:
             else "<p>Still working on this one.</p>"
         )
     else:
-        body = answer_html(asked)
+        body = answer_html(asked, first=first)
     when = clock(asked.answered_at or asked.created_at, ctx)
     if asked.answer is not None and asked.answer.chat:
         source = "a reply written by code"

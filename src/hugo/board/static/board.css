@@ -231,9 +231,14 @@ a.area:hover { border-color: var(--line2); background: var(--hover); }
 .pager .arrow.off { opacity: .4; }
 
 /* --- Ask Hugo ---------------------------------------------------------------------------- */
-.chat { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr);
-  height: calc(100vh - 144px);
-  min-height: 560px; }
+/* The page scrolls, not the thread: the composer (or a call's bar) stays at the bottom of the
+   screen and keeps its own room, so it never covers the end of an answer. The status row, the
+   bar above the thread, the thread, and the composer share one centred column (--col). */
+main:has(.chat) { --col: max(40px, calc(50% - 400px)); max-width: none;
+  padding-bottom: 0; display: flex; flex-direction: column; }
+main:has(.chat) .top { padding: 0 var(--col); }
+.chat { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr); }
 .convo { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .stage { flex: 1; display: flex; flex-direction: column; align-items: center;
   justify-content: center; gap: 16px; }
@@ -242,8 +247,12 @@ a.area:hover { border-color: var(--line2); background: var(--hover); }
 .stage.small { flex: none; gap: 4px; padding-bottom: 8px; }
 .stage.small canvas { width: 192px; }
 /* History at the left, a new conversation at the right, above the thread. */
+/* It stays at the top of the screen while the thread scrolls under it. */
 .askbar { display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  min-height: 36px; padding: 0 max(40px, calc(50% - 400px)); }
+  min-height: 36px; padding: 0 var(--col); position: sticky; top: 0; z-index: 2;
+  background: var(--bg); }
+.askbar::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 16px;
+  background: linear-gradient(to bottom, var(--bg), transparent); pointer-events: none; }
 .hist { position: relative; }
 .hist summary { width: 36px; height: 36px; display: grid; place-items: center; list-style: none;
   border-radius: 8px; color: var(--t2); cursor: pointer;
@@ -260,12 +269,11 @@ a.area:hover { border-color: var(--line2); background: var(--hover); }
 .hist-list .row:hover, .hist-list .row.on { background: var(--raised); }
 .hist-list .row .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hist-list .empty { margin: 0; padding: 4px 8px 8px; color: var(--t3); }
-.msgs { flex: 1; overflow: auto; padding: 32px max(40px, calc(50% - 400px)); display: flex;
-  flex-direction: column; gap: 20px; }
-/* The answer fades out above the composer instead of ending on a cut edge. */
-.msgs { mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent); }
+/* A long word (an address, a link) wraps inside its line instead of widening the thread. */
+.msgs { flex: 1; padding: 32px var(--col); display: flex; flex-direction: column; gap: 20px;
+  overflow-wrap: break-word; }
 .ask { align-self: flex-end; background: var(--raised); border-radius: 12px; padding: 8px 16px;
-  max-width: 70%; }
+  max-width: 70%; overflow-wrap: anywhere; scroll-margin-top: 56px; }
 .answer { max-width: 620px; }
 .answer > p { color: var(--t2); margin: 0 0 12px; }
 .box { background: var(--deep); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
@@ -313,7 +321,12 @@ a.area:hover { border-color: var(--line2); background: var(--hover); }
 .box.can { margin-top: 4px; }
 .box.can ul { margin: 8px 0 0; padding-left: 18px; color: var(--t2); }
 .box.can li { margin: 4px 0; }
-.composer { padding: 16px max(40px, calc(50% - 400px)) 24px; }
+.composer { position: sticky; bottom: 0; z-index: 1; background: var(--bg);
+  padding: 16px var(--col) 24px; }
+/* The thread fades out above the composer instead of ending on a cut edge. */
+.composer::before { content: ""; position: absolute; left: 0; right: 0; bottom: 100%;
+  height: 24px; background: linear-gradient(to bottom, transparent, var(--bg));
+  pointer-events: none; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; justify-content: center; }
 .chips a { height: 28px; display: inline-flex; align-items: center; padding: 0 12px;
   border-radius: 8px; border: 1px solid var(--line); color: var(--t2); font-size: 13px;
@@ -594,18 +607,12 @@ table.lots td.mono { font-family: var(--mono); }
   .choices.grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .areas { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .legend { grid-template-columns: minmax(0, 1fr); }
-  /* The page scrolls, not the answer: the composer (or a call's bar) stays at the bottom of
-     the screen and keeps its own room, so it never covers the end of an answer. */
-  main:has(.chat) { padding-bottom: 0; display: flex; flex-direction: column; }
-  .chat { flex: 1; height: auto; min-height: 0; }
-  .msgs { overflow: visible; padding: 16px 0; mask-image: none; }
-  .askbar { padding: 0; }
+  main:has(.chat) { --col: 0px; }
+  .askbar { position: static; }
+  .askbar::after { content: none; }
+  .msgs { padding: 16px 0; }
   .ask { scroll-margin-top: 64px; }
-  .composer { position: sticky; bottom: 0; z-index: 1; background: var(--bg);
-    padding: 12px 0 max(16px, env(safe-area-inset-bottom)); }
-  .composer::before { content: ""; position: absolute; left: 0; right: 0; bottom: 100%;
-    height: 24px; background: linear-gradient(to bottom, transparent, var(--bg));
-    pointer-events: none; }
+  .composer { padding: 12px 0 max(16px, env(safe-area-inset-bottom)); }
   .screen.grid { grid-template-columns: minmax(0, 1fr); }
   .pipeline { grid-auto-flow: row; }
   .pipeline li, .pipeline li:first-child, .pipeline li:last-child { border-radius: 8px; }

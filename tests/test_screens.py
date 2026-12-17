@@ -665,8 +665,9 @@ def test_a_greeting_is_answered_by_code_without_the_model(
 # --- the conversation and its history ----------------------------------------------------------
 
 
-def _answer_all(db: Path) -> None:
-    """Answer every pending question as code does for small talk, so a thread has replies."""
+def _answer_all(db: Path, *, chat: str | None = "greeting") -> None:
+    """Answer every pending question as code does for small talk (or, with `chat=None`, as a
+    plain answer), so a thread has replies."""
     brain = Brain.open(db)
     try:
         for (asked,) in brain.conn.execute("SELECT id FROM questions WHERE status = 'pending'"):
@@ -675,8 +676,8 @@ def _answer_all(db: Path) -> None:
                     brain,
                     run,
                     asked,
-                    plan={"chat": "greeting"},
-                    answer=Answer("stack", [], chat="greeting"),
+                    plan={"chat": chat} if chat else {"layout": "stack", "blocks": []},
+                    answer=Answer("stack", [], chat=chat),
                     summary=f"Reply {asked}.",
                     now=NOW,
                 )
@@ -703,6 +704,28 @@ def test_a_conversation_shows_every_turn_oldest_first(board: Board) -> None:
     assert "Reply 2." in again
     [(n,)] = board.query("SELECT count(DISTINCT conversation_id) FROM questions")
     assert n == 1
+
+
+def test_only_a_greeting_that_opens_a_conversation_lists_what_to_ask(board: Board) -> None:
+    board.sign_in()
+    board.post("/ask", text="Hello")
+    _answer_all(board.db)
+    _, _, page = board.request("GET", "/ask")
+    assert page.count("Things you can ask me") == 1  # the greeting that starts the thread
+    board.post("/ask", text="Hi again")
+    _answer_all(board.db)
+    _, _, page = board.request("GET", "/ask")
+    assert page.count("Things you can ask me") == 1  # a later greeting: the short reply only
+    assert "Reply 2." in page
+    board.post("/ask/new")
+    board.post("/ask", text="How did last night's sort go?")
+    _answer_all(board.db, chat=None)
+    board.post("/ask", text="Thanks")
+    _answer_all(board.db)
+    _, _, page = board.request("GET", "/ask")
+    assert "Reply 4." in page
+    assert "Things you can ask me" not in page  # a greeting after a real question
+    assert 'aria-label="Questions you can ask"' in page  # the chips stay above the composer
 
 
 def test_new_chat_starts_fresh_and_history_reopens_the_old_one(board: Board) -> None:
