@@ -57,14 +57,6 @@ def _thin[T](points: Sequence[T], limit: int) -> list[T]:
     return [points[round(i * step)] for i in range(limit)]
 
 
-def _compact(value: float) -> str:
-    if abs(value) >= 1e6:
-        return f"${value / 1e6:.1f}M"
-    if abs(value) >= 1e3:
-        return f"${value / 1e3:.0f}k"
-    return f"${value:.0f}"
-
-
 # --- charts ------------------------------------------------------------------------------------
 
 
@@ -588,6 +580,8 @@ def _plural(n: int, one: str, many: str) -> str:
 
 
 def brief_card(brief: Brief | None, *, stale: bool) -> str:
+    """Home's money section: the newest close's change, the headlines that matter, and new
+    screen matches. Nothing shows before the first daily run stores a brief."""
     if brief is None:
         return ""
     change = ""
@@ -608,33 +602,36 @@ def brief_card(brief: Brief | None, *, stale: bool) -> str:
             f"{_plural(len(brief.new_matches), 'new screen match', 'new screen matches')}: {names}"
         )
     else:
-        found = "No new screen matches."
+        found = "No new screen matches"
     note = '<p class="flash bad">Prices not updated.</p>' if stale else ""
     return (
-        '<section class="panel brief" aria-labelledby="brief-h"><div class="run-head">'
-        '<h2 id="brief-h">Morning brief</h2>'
-        f'<a class="stamp" href="/money">{_e(_day(brief.day))} close</a></div>{note}'
-        f'{change}<h3 class="sub-h">Top headlines</h3>{news_block}'
-        f'<p class="s"><a href="/money">{_e(found)}</a></p></section>'
+        '<section class="sheet brief" aria-labelledby="brief-h">'
+        '<div class="sheet-head"><h2 id="brief-h">Money</h2>'
+        '<div class="links"><a href="/money">Open Money</a></div></div>'
+        f'<div class="sheet-body"><p class="stamp">{_e(_day(brief.day))} close</p>{note}{change}'
+        f'<h3 class="sub-h">Top headlines</h3>{news_block}'
+        f'<p class="s"><a href="/money">{_e(found)}</a></p></div></section>'
     )
 
 
-def area_card(page: MoneyPage, icon: str) -> str:
+def portfolio_stat(page: MoneyPage) -> str:
+    """Home's header number for money: what the holdings were worth at the newest close."""
     if page.empty:
-        figure, line = "0", "no accounts yet"
+        figure, line = "None", "no accounts yet"
     elif page.value is None:
         figure, line = "-", "waiting for prices"
     else:
-        figure = _compact(page.value)
-        line = (
-            "prices not updated"
-            if page.stale
-            else _plural(len(page.matches), "screen match", "screen matches")
-        )
+        figure = dollars(page.value)
+        if page.stale:
+            line = "prices not updated"
+        elif page.prices_day:
+            line = f"{_short(page.prices_day)} close"
+        else:
+            line = ""
     return (
-        f'<a class="area" href="/money"><span class="name">{icon}Money</span>'
-        f'<span class="figure">{_e(figure)}</span><span class="s">{_e(line)}</span></a>'
+        '<div class="stat"><span class="k">Portfolio</span>'
+        f'<span class="v">{_e(figure)}</span><span class="s">{_e(line)}</span></div>'
     )
 
 
-__all__ = ["area_card", "brief_card", "main"]
+__all__ = ["brief_card", "main", "portfolio_stat"]

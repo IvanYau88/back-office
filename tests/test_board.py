@@ -632,20 +632,40 @@ def test_home_shows_last_night_waiting_and_areas(board: Board) -> None:
     assert '<div class="figure">8<small>emails sorted, none moved' in home
     assert 'class="c-important"' in home  # the bar's important segment, in the accent
     assert "Unsure, sent to you" in home
-    assert re.search(r'<span class="stamp">02:3\d · email</span>', home)
+    assert re.search(r'<td class="stamp minor">02:3\d</td>', home)  # a waiting row's time
     assert "Contoso has been quiet for 18 days" in board.request("GET", "/ask?q=overdue")[2]
+
+
+def test_home_header_counts_from_code(board: Board) -> None:
+    home = board.sign_in()
+    strip = home[home.index('<div class="numbers">') :]
+    strip = strip[: strip.index("</section>")]
+    stats = dict(re.findall(r'<span class="k">([^<]+)</span><span class="v[^"]*">([^<]+)<', strip))
+    assert stats["Decisions"] == "7"
+    assert stats["Overdue"] == "1"  # Fabrikam
+    assert "Portfolio" in stats
+    assert '<span class="v bad">1</span>' in strip
+    assert 'href="/decisions">Open decisions</a>' in home
+
+
+def test_home_due_soon_lists_late_steps_first(board: Board) -> None:
+    home = board.sign_in()
+    due = home[home.index('id="due-h"') :]
+    due = due[: due.index("</section>")]
+    assert '<span class="tag bad">1 day late</span>' in due
+    assert due.index("Fabrikam") < due.index("Woodgrove Bank")
 
 
 def test_later_areas_never_show_a_number(board: Board) -> None:
     home = board.sign_in()
-    for name in ("Car", "House", "Health"):
-        card = home[home.index(f'data-later="{name}"') :]
-        card = card[: card.index("</div>")]
-        assert ">Later<" in card
-        assert not re.search(r"\d", card), card
     nav = home[home.index("<nav") : home.index("</nav>")]
-    assert nav.count('<span class="later">Later</span>') == 3
+    later = nav[nav.index('<div class="group">Later</div>') :]
+    later = later[: later.index('<div class="nav settings">')]
+    for name in ("Car", "House", "Health"):
+        assert name in later
+    assert not re.search(r">[^<]*\d", later), later
     assert 'href="/money"' in nav  # Money is live
+    assert 'data-later="Car"' not in home  # no Later tiles on Home
 
 
 def test_the_email_page_filters_by_label(board: Board) -> None:
@@ -690,7 +710,7 @@ def test_the_sphere_counts_come_from_the_database(board: Board) -> None:
     waiting = int(re.search(r'data-waiting="(\d+)"', page).group(1))  # type: ignore[union-attr]
     assert 'data-running="0"' in page
     assert f"{waiting} waiting on you</a>" in page  # the top bar
-    assert "idle · 7 things need you" in page  # the decisions, under Hugo
+    assert f"idle · {waiting} things need you" in page  # under Hugo, the same count
     # 5 moves, 1 email, 1 stuck job, and 2 jobs: 1 overdue, 1 quiet.
     assert waiting == 9
     brain = Brain.open(board.db)

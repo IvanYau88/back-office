@@ -98,7 +98,6 @@ nav[aria-label="The Hub"] { position: sticky; top: 0; height: 100vh; padding: 20
 .nav .off { color: var(--t3); cursor: default; }
 .nav .count { margin-left: auto; font-size: 12px; color: var(--t3); }
 .nav .count.hot { color: var(--accent); }
-.nav .later { margin-left: auto; font-size: 12px; color: var(--t3); }
 .group { font-size: 12px; color: var(--t3); padding: 0 12px; margin: 24px 0 8px; }
 .nav.settings { margin-top: auto; }
 .foot { margin-top: 12px; padding: 0 12px; display: flex; align-items: center; gap: 8px;
@@ -139,7 +138,45 @@ h2 { font-size: 15px; line-height: 20px; font-weight: 500; margin: 0; }
 .btn:disabled:active { transform: none; }
 
 /* --- Home -------------------------------------------------------------------------------- */
-.home { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 24px; }
+.home { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 20px;
+  align-items: start; margin-top: 20px; }
+.home .col { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+/* A sheet is a section with a title row, the way a dashboard lays out a record. */
+.sheet { background: var(--card); border: 1px solid var(--edge); border-radius: 16px;
+  overflow: hidden; }
+.sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  height: 56px; padding: 0 24px; border-bottom: 1px solid var(--line); }
+.sheet-head .links { display: flex; gap: 16px; font-size: 13px; }
+.sheet-head .links a { color: var(--accent); }
+.sheet-head .links a:hover { color: var(--t1); }
+.sheet-body { padding: 20px 24px 24px; }
+.sheet-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  min-height: 48px; padding: 8px 24px; border-top: 1px solid var(--line); }
+.sheet-foot .unseen { margin-left: auto; align-self: auto; }
+.sheet th, .sheet td { padding: 0 12px; }
+.sheet th:first-child, .sheet td:first-child { padding-left: 24px; }
+.sheet th:last-child, .sheet td:last-child { padding-right: 24px; }
+.sheet td { height: 64px; }
+.sheet td.what { white-space: normal; padding-top: 10px; padding-bottom: 10px; }
+.sheet .note { font-size: 13px; color: var(--t3); }
+.sheet td .t { display: block; color: var(--t1); }
+.sheet td .s { display: block; color: var(--t2); font-size: 13px; line-height: 18px; }
+.sheet td.go { text-align: right; width: 1%; }
+.sheet .pad { margin: 0; padding: 20px 24px; }
+.head .head-row { display: flex; align-items: flex-start; justify-content: space-between;
+  gap: 16px; padding: 24px; }
+.eyebrow { margin: 0 0 6px; font-size: 13px; color: var(--t3); }
+.head .lead { margin: 8px 0 0; }
+.numbers { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-top: 1px solid var(--line); }
+.stat { display: flex; flex-direction: column; gap: 4px; padding: 16px 24px;
+  border-left: 1px solid var(--line); min-width: 0; }
+.stat:first-child { border-left: 0; }
+.stat .k { font-size: 13px; color: var(--t3); }
+.stat .v { font-size: 22px; line-height: 28px; font-variant-numeric: tabular-nums; }
+.stat .v.bad { color: var(--bad); }
+.stat .s { font-size: 12px; line-height: 16px; color: var(--t3); }
+.sheet .stamp + .figure { margin-top: 12px; }
 .run-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
   margin-bottom: 20px; }
 .figure { font: 500 32px/1 var(--sans); font-variant-numeric: tabular-nums; }
@@ -163,9 +200,6 @@ h2 { font-size: 15px; line-height: 20px; font-weight: 500; margin: 0; }
 .c-cold_outreach { fill: var(--s45); background: var(--s45); }
 .c-spam { fill: var(--s6); background: var(--s6); }
 .legend i.c-spam { outline: 1px solid var(--line2); }
-.waiting { display: flex; flex-direction: column; }
-.waiting h2 { display: flex; justify-content: space-between; align-items: baseline;
-  margin-bottom: 8px; }
 .row { display: flex; flex-direction: column; gap: 4px; padding: 12px 0;
   border-bottom: 1px solid var(--line); }
 .row:last-of-type { border-bottom: 0; }
@@ -173,22 +207,9 @@ h2 { font-size: 15px; line-height: 20px; font-weight: 500; margin: 0; }
 a.row:hover .t { color: var(--accent); }
 .row .s { color: var(--t2); font-size: 13px; }
 .more { margin: 4px 0 0; }
-.waiting-foot { margin-top: auto; padding-top: 12px; display: flex; flex-direction: column;
-  align-items: flex-start; gap: 12px; }
 .unseen { display: flex; align-items: center; justify-content: space-between; gap: 8px;
   margin: 0; align-self: stretch; }
 .unseen .btn { white-space: nowrap; }
-.areas { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 16px;
-  margin-top: 24px; }
-.area { background: var(--card); border: 1px solid var(--edge); border-radius: 12px;
-  padding: 20px; display: flex; flex-direction: column; gap: 12px;
-  transition: border-color 150ms var(--ease), background-color 150ms var(--ease); }
-a.area:hover { border-color: var(--line2); background: var(--hover); }
-.area .name { display: flex; align-items: center; gap: 10px; color: var(--t2); }
-.area .figure { font-size: 28px; }
-.area .s { color: var(--t2); font-size: 13px; }
-.area .later-fig { font-size: 15px; line-height: 28px; font-weight: 400; color: var(--t3); }
-.area.off, .area.off .name, .area.off .s { color: var(--t3); cursor: default; }
 
 /* --- Decisions --------------------------------------------------------------------------- */
 .deck { max-width: 760px; }
@@ -687,7 +708,6 @@ h2.sec { margin: 0 0 16px; display: flex; justify-content: space-between; align-
 .hl:last-child { border-bottom: 0; }
 .hl a:hover { color: var(--accent); }
 table.lots td.mono { font-family: var(--mono); }
-.brief { margin: 24px 0; }
 .brief .figure { margin-bottom: 4px; }
 .brief .s { color: var(--t2); margin: 12px 0 0; }
 .brief .s a:hover { color: var(--accent); }
@@ -708,7 +728,9 @@ table.lots td.mono { font-family: var(--mono); }
 
 /* --- narrower screens -------------------------------------------------------------------- */
 @media (max-width: 1280px) {
-  .areas { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .numbers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stat:nth-child(3) { border-left: 0; }
+  .stat:nth-child(n + 3) { border-top: 1px solid var(--line); }
 }
 @media (max-width: 900px) {
   .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr);
@@ -728,7 +750,9 @@ table.lots td.mono { font-family: var(--mono); }
   .home, .plan, .grid2 { grid-template-columns: minmax(0, 1fr); }
   .risk { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .choices.grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .areas { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .head .head-row { flex-direction: column; }
+  .sheet .minor { display: none; }
+  .sheet td .s { white-space: normal; }
   .legend { grid-template-columns: minmax(0, 1fr); }
   main:has(.chat) { --col: 0px; }
   .askbar { position: static; }
@@ -754,7 +778,10 @@ table.lots td.mono { font-family: var(--mono); }
   .nav a { font-size: 13px; padding: 0 7px; gap: 6px; }
   h1 { font-size: 24px; line-height: 28px; }
   .figure { font-size: 28px; }
-  .area { padding: 16px; }
+  .stat { padding: 12px 16px; }
+  .sheet-head, .sheet-body, .sheet-foot, .head .head-row { padding-left: 16px; padding-right: 16px; }
+  .sheet th:first-child, .sheet td:first-child { padding-left: 16px; }
+  .sheet th:last-child, .sheet td:last-child { padding-right: 16px; }
   .actions .stamp { width: 100%; }
   .voice { flex-direction: column; align-items: stretch; gap: 8px; }
   .voice audio { width: 100%; }

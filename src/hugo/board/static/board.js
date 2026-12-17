@@ -272,10 +272,10 @@
       if (still()) return;
       blinkTimer = setTimeout(() => {
         blinkAt = performance.now();
-        twice = Math.random() < 0.25;
+        twice = Math.random() < 0.1;
         kick();
         nextBlink();
-      }, 2500 + Math.random() * 4000);
+      }, 6000 + Math.random() * 6000);
     };
     const start = () => {
       cancelAnimationFrame(frame);

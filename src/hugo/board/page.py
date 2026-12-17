@@ -70,7 +70,8 @@ LATER_AREAS = (
     ("house", "House", "Bills and repairs"),
     ("pulse", "Health", "Appointments"),
 )
-WAITING_ON_HOME = 3
+WAITING_ON_HOME = 4
+DUE_ON_HOME = 5
 ASK_REFRESH = 2  # seconds between looks while the worker answers a free question
 
 ICONS = {
@@ -263,9 +264,9 @@ def shell(
             "/jobs", "brief", "Jobs", on=active == "jobs", count=_count(len(data.jobs.attention))
         )
         + _nav_link("/money", "wallet", "Money", on=active == "money")
+        + '</div><div class="group">Later</div><div class="nav later-areas">'
         + "".join(
-            f'<span class="off" aria-disabled="true">{_icon(icon)}{name}'
-            '<span class="later">Later</span></span>'
+            f'<span class="off" aria-disabled="true">{_icon(icon)}{name}</span>'
             for icon, name, _ in LATER_AREAS
         )
         + '</div><div class="nav settings">'
@@ -333,18 +334,62 @@ def login_page(*, error: str | None) -> str:
 
 
 def home_page(data: Hub, ctx: Context) -> str:
-    today = ctx.now.astimezone(ctx.zone).strftime("%A, %B %-d")
+    """The morning brief: a header with the day's numbers, what waits and what is due on the
+    left, last night's sort and money on the right. Every figure is counted by code."""
     main = (
-        f"<h1>{_e(today)}</h1>"
-        f'<p class="lead">{_e(summary(data))}</p>'
+        f"{_brief_head(data, ctx)}"
         '<div class="home">'
-        f'<section class="panel" aria-labelledby="run-h">{_last_night(data.run, ctx)}</section>'
-        f"{_waiting_panel(data, ctx)}"
+        f'<div class="col">{_waiting_panel(data, ctx)}{_due_panel(data, ctx)}</div>'
+        f'<div class="col">{_last_night(data.run, ctx)}'
+        f"{money.brief_card(data.money.brief, stale=data.money.stale)}</div>"
         "</div>"
-        f"{money.brief_card(data.money.brief, stale=data.money.stale)}"
-        f"{_areas(data, ctx)}"
     )
     return shell("The Hub", "home", data, ctx, main)
+
+
+def _stat(label: str, figure: str, line: str, *, tone: str = "") -> str:
+    """One number in the header strip; the caller escapes `figure` and `line`."""
+    return (
+        f'<div class="stat"><span class="k">{label}</span>'
+        f'<span class="v{" " + tone if tone else ""}">{figure}</span>'
+        f'<span class="s">{line}</span></div>'
+    )
+
+
+def _brief_head(data: Hub, ctx: Context) -> str:
+    today = ctx.now.astimezone(ctx.zone).strftime("%A, %B %-d")
+    decisions = data.decisions
+    oldest = min((d.at for d in decisions), default=None)
+    week = [j for j in data.jobs.upcoming if (j.days_to_next or 0) <= 6]
+    overdue = data.jobs.overdue
+    if week:
+        first = week[0]
+        what = "interview" if first.stage == "interviewing" else "next step"
+        week_line = f"next {_due(first)}, {what}"
+    else:
+        week_line = "nothing this week"
+    stats = (
+        _stat(
+            "Decisions",
+            str(len(decisions)),
+            f"oldest {_e(clock(oldest, ctx))}" if oldest else "none waiting",
+        )
+        + _stat("Due this week", str(len(week)), _e(week_line))
+        + _stat(
+            "Overdue",
+            str(len(overdue)),
+            _e(_plural(len(overdue), "job step")) if overdue else "nothing late",
+            tone="bad" if overdue else "",
+        )
+        + money.portfolio_stat(data.money)
+    )
+    button = '<a class="btn primary" href="/decisions">Open decisions</a>' if decisions else ""
+    return (
+        '<section class="sheet head" aria-labelledby="day-h"><div class="head-row"><div>'
+        f'<p class="eyebrow">Morning brief</p><h1 id="day-h">{_e(today)}</h1>'
+        f'<p class="lead">{_e(summary(data))}</p></div>{button}</div>'
+        f'<div class="numbers">{stats}</div></section>'
+    )
 
 
 def summary(data: Hub) -> str:
@@ -425,48 +470,112 @@ def sort_figure(run: TriageRun, ctx: Context) -> str:
     )
 
 
+def _sheet_head(heading_id: str, title: str, links: str = "") -> str:
+    """A section's title row; `links` are the caller's own anchors."""
+    return (
+        f'<div class="sheet-head"><h2 id="{heading_id}">{title}</h2>'
+        f'<div class="links">{links}</div></div>'
+    )
+
+
 def _last_night(run: TriageRun | None, ctx: Context) -> str:
     if run is None:
-        return (
-            '<div class="run-head"><h2 id="run-h">Last night</h2></div>'
+        body = (
             '<p class="empty">Hugo has not sorted any mail yet. The nightly run fills this in.</p>'
         )
+        title = "Last night"
+    else:
+        title = _run_title(run, ctx)
+        body = f'<p class="stamp">{_e(_run_stamp(run, ctx))}</p>{sort_figure(run, ctx)}'
     return (
-        f'<div class="run-head"><h2 id="run-h">{_run_title(run, ctx)}</h2>'
-        f'<span class="stamp">{_e(_run_stamp(run, ctx))}</span></div>'
-        f"{sort_figure(run, ctx)}"
+        '<section class="sheet" aria-labelledby="run-h">'
+        f"{_sheet_head('run-h', title, '<a href="/email">Email</a>')}"
+        f'<div class="sheet-body">{body}</div></section>'
     )
 
 
 def _waiting_row(item: Waiting, ctx: Context) -> str:
     return (
-        f'<a class="row" href="{_e(item.href)}">'
-        f'<span class="stamp">{_e(clock(item.at, ctx))} · {_e(item.area)}</span>'
-        f'<span class="t">{_e(item.title)}</span>'
-        f'<span class="s">{_e(item.detail)}</span></a>'
+        "<tr>"
+        f'<td class="what"><span class="t">{_e(item.title)}</span>'
+        f'<span class="s">{_e(item.detail)}</span></td>'
+        f'<td class="sub minor">{_e(item.area.capitalize())}</td>'
+        f'<td class="stamp minor">{_e(clock(item.at, ctx))}</td>'
+        f'<td class="go"><a class="btn small" href="{_e(item.href)}">Open</a></td>'
+        "</tr>"
     )
 
 
 def _waiting_panel(data: Hub, ctx: Context) -> str:
-    rows = "".join(_waiting_row(item, ctx) for item in data.waiting[:WAITING_ON_HOME])
+    shown = data.waiting[:WAITING_ON_HOME]
+    if shown:
+        rows = "".join(_waiting_row(item, ctx) for item in shown)
+        body = (
+            '<table><thead><tr><th>What</th><th class="minor">Area</th><th class="minor">Since</th>'
+            "<th></th></tr></thead>"
+            f"<tbody>{rows}</tbody></table>"
+        )
+    else:
+        body = '<p class="empty pad">Nothing is waiting on you.</p>'
     more = len(data.waiting) - WAITING_ON_HOME
-    if more > 0:
-        rows += f'<p class="more stamp">and {more} more</p>'
-    if not rows:
-        rows = '<p class="empty">Nothing is waiting on you.</p>'
-    unseen = ""
+    foot = f'<span class="note">and {more} more</span>' if more > 0 else ""
     if data.unseen:
-        unseen = (
+        foot += (
             '<form method="post" action="/outbox/seen" class="unseen">'
             f'<input type="hidden" name="csrf" value="{_e(ctx.csrf)}">'
-            f'<span class="stamp">{_plural(data.unseen, "notification")} unseen</span>'
+            f'<span class="note">{_plural(data.unseen, "notification")} unseen</span>'
             '<button type="submit" class="btn quiet small">Mark seen</button></form>'
         )
-    button = '<a class="btn primary" href="/decisions">Open decisions</a>' if data.decisions else ""
+    links = '<a href="/decisions">Decisions</a>' if data.decisions else ""
     return (
-        '<section class="panel waiting" aria-labelledby="wait-h">'
-        f'<h2 id="wait-h">Waiting on you<span class="stamp">{len(data.waiting)}</span></h2>'
-        f'{rows}<div class="waiting-foot">{button}{unseen}</div></section>'
+        '<section class="sheet" aria-labelledby="wait-h">'
+        f"{_sheet_head('wait-h', 'Waiting on you', links)}{body}"
+        + (f'<div class="sheet-foot">{foot}</div>' if foot else "")
+        + "</section>"
+    )
+
+
+def _in_days(days: int) -> tuple[str, str]:
+    """When a due date falls, in words, and its tone."""
+    if days < 0:
+        return f"{_plural(-days, 'day')} late", "bad"
+    if days == 0:
+        return "today", "key"
+    if days == 1:
+        return "tomorrow", ""
+    return f"in {days} days", ""
+
+
+def _due_panel(data: Hub, ctx: Context) -> str:
+    """Everything with a due date, late first. Jobs are the only area with dates so far."""
+    jobs = data.jobs
+    items = (jobs.overdue + jobs.upcoming)[:DUE_ON_HOME]
+    rows = []
+    for job in items:
+        if job.next_step_due is None or job.days_to_next is None:
+            continue
+        what = "Interview" if job.stage == "interviewing" else "Next step"
+        when, tone = _in_days(job.days_to_next)
+        due_on = datetime.fromisoformat(job.next_step_due).strftime("%b %-d")
+        rows.append(
+            "<tr>"
+            f'<td class="what"><span class="t">{_e(job.company)}</span>'
+            f'<span class="s">{what}{", " + _e(job.role) if job.role else ""}</span></td>'
+            '<td class="sub minor">Jobs</td>'
+            f'<td class="stamp">{_e(due_on)}</td>'
+            f'<td class="num"><span class="tag {tone}">{_e(when)}</span></td>'
+            "</tr>"
+        )
+    if rows:
+        body = (
+            '<table><thead><tr><th>Item</th><th class="minor">Area</th><th>Due</th>'
+            f'<th class="num">When</th></tr></thead><tbody>{"".join(rows)}</tbody></table>'
+        )
+    else:
+        body = '<p class="empty pad">Nothing has a due date yet.</p>'
+    return (
+        '<section class="sheet" aria-labelledby="due-h">'
+        f"{_sheet_head('due-h', 'Due soon', '<a href="/jobs">Jobs</a>')}{body}</section>"
     )
 
 
@@ -491,25 +600,6 @@ def _due(job: Job) -> str:
         return "tomorrow"
     when = datetime.fromisoformat(job.next_step_due)
     return when.strftime("%a") if days < 7 else when.strftime("%b %-d")
-
-
-def _areas(data: Hub, ctx: Context) -> str:
-    sorted_n = sum(data.run.labels.values()) if data.run else 0
-    cards = (
-        f'<a class="area" href="/email"><span class="name">{_icon("mail")}Email</span>'
-        f'<span class="figure">{data.needs_you}</span>'
-        f'<span class="s">need you, {sorted_n} sorted</span></a>'
-        f'<a class="area" href="/jobs"><span class="name">{_icon("brief")}Jobs</span>'
-        f'<span class="figure">{len(data.jobs.open)}</span>'
-        f'<span class="s">{_e(_jobs_line(data.jobs))}</span></a>'
-        f"{money.area_card(data.money, _icon('wallet'))}"
-    )
-    cards += "".join(
-        f'<div class="area off" data-later="{_e(name)}"><span class="name">{_icon(icon)}{name}'
-        f'</span><span class="figure later-fig">Later</span><span class="s">{blurb}</span></div>'
-        for icon, name, blurb in LATER_AREAS
-    )
-    return f'<div class="areas">{cards}</div>'
 
 
 # --- Decisions --------------------------------------------------------------------------------
@@ -810,10 +900,11 @@ def _hugo_page(data: Hub, ctx: Context, view: AskView) -> str:
 
 
 def hugo_words(data: Hub) -> str:
-    """The line under Hugo when nothing is being asked: what it is running, what needs you."""
+    """The line under Hugo when nothing is being asked: what it is running, what needs you.
+    It counts what the top bar's "waiting on you" counts, so the two never disagree."""
     if data.running:
         return f"working · {data.running} running"
-    n = len(data.decisions)
+    n = len(data.waiting)
     return f"idle · {_plural(n, 'thing')} need{'s' if n == 1 else ''} you" if n else "idle"
 
 
