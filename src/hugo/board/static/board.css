@@ -243,6 +243,13 @@ main:has(.chat) .top { padding: 0 var(--col); }
 .stage { flex: 1; display: flex; flex-direction: column; align-items: center;
   justify-content: center; gap: 16px; }
 .stage canvas { width: 480px; max-width: 100%; height: auto; aspect-ratio: 8 / 5; }
+/* Hugo glows, which needs the dark: on a light page he keeps a dark spotlight of his own. */
+:root[data-theme="light"] .stage canvas { border-radius: 16px;
+  background: radial-gradient(circle at 50% 45%, #15283b 0%, #0b1520 35%, #070a10 75%); }
+@media (prefers-color-scheme: light) {
+  :root[data-theme="system"] .stage canvas { border-radius: 16px;
+    background: radial-gradient(circle at 50% 45%, #15283b 0%, #0b1520 35%, #070a10 75%); }
+}
 /* Under a thread, Hugo works on the newest question in a smaller frame. */
 .stage.small { flex: none; gap: 4px; padding-bottom: 8px; }
 .stage.small canvas { width: 192px; }
@@ -382,6 +389,124 @@ main:has(.chat) .top { padding: 0 var(--col); }
 @keyframes breathe { 50% { opacity: .35; } }
 @keyframes wait { 0%, 60%, 100% { background: var(--line2); } 30% { background: var(--t3); } }
 @keyframes talk { from { transform: scaleY(.45); } to { transform: scaleY(1); } }
+
+/* --- Ask Hugo: Hugo's own page ----------------------------------------------------------- */
+/* docs/design/ask-v2: Hugo large on a deep blue spotlight, the line on what it is doing, the
+   last two exchanges above the question box, and an answer's cards on a card over Hugo. The
+   glow needs the dark, so this page keeps the dark colours in every theme. On a desktop the
+   figure keeps its place as the mock-up has it, and the exchanges stack up from the box. */
+:root:has(.hv) { background: #040507; color-scheme: dark; }
+body:has(.hv) { background: #040507; }
+.hv { --deep: #0f0f10; --bg: #141415; --card: #19191b; --raised: #232325; --hover: #1c1c1f;
+  --btn-hover: #3a3a3e; --line: rgba(237, 237, 237, .08); --line2: rgba(237, 237, 237, .14);
+  --t1: #ededed; --t2: #a1a1a6; --t3: #85858b; --t4: #5f5f64;
+  --accent: #7cc4ef; --eyes: #ededed; --mark: #a1a1a6; --ember: #ffa060;
+  --s0: #6a6a70; --s1: #5a5a60; --s2: #4a4a50; --s3: #3d3d42; --s4: #333337; --s5: #2b2b2e;
+  --s45: #2f2f33; --s6: #232325; --good: #4cc38a; --bad: #e5484d;
+  --primary: #ededed; --primary-t: #141415; --primary-hover: #ffffff;
+  --primary-shine: inset 0 1px 0 rgba(255, 255, 255, .3);
+  /* The figure: 960 by 600 at 1440 by 900, smaller when the window is short or narrow. */
+  --fh: clamp(220px, calc(100dvh - 300px), 600px);
+  --fw: min(960px, 100vw, calc(var(--fh) * 1.6));
+  position: relative; height: 100dvh; min-height: 520px; overflow: hidden; color: var(--t1);
+  font: 400 15px/22px var(--sans); color-scheme: dark;
+  background: radial-gradient(circle at 50% 37%, #15283b 0%, #0b1520 22%, #070a10 52%,
+    #040507 100%); }
+.htop { position: relative; z-index: 2; height: 56px; display: flex; align-items: center;
+  justify-content: space-between; gap: 16px; padding: 0 28px; color: var(--t3);
+  font: 12px/16px var(--mono); }
+.htop .l { display: flex; align-items: center; gap: 18px; min-width: 0; }
+.htop .l > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.htop a { color: var(--t3); white-space: nowrap; transition: color 150ms var(--ease); }
+.htop a:hover { color: var(--t1); }
+.htop .hw { font: 500 14px/20px var(--sans); color: var(--t1); }
+.hist-link { display: grid; place-items: center; width: 28px; height: 28px; margin: 0 -5px;
+  border-radius: 8px; }
+.hist-link svg.i { width: 18px; height: 18px; stroke-width: 1.6; }
+.hv > .flash { position: absolute; z-index: 4; top: 56px; left: 50%; transform: translateX(-50%);
+  margin: 0; max-width: calc(100vw - 32px); background: var(--card); }
+.hv .hfig { position: absolute; top: 40px; left: 50%; width: var(--fw);
+  height: calc(var(--fw) * .625); transform: translateX(-50%); pointer-events: none; }
+.hv .hfig canvas { display: block; width: 100%; height: 100%; }
+.hstate { position: absolute; left: 16px; right: 16px; top: calc(12px + var(--fw) * .625);
+  margin: 0; text-align: center; font: 12px/16px var(--mono); color: var(--t3); }
+.hbottom { position: absolute; left: 50%; bottom: 44px; width: min(720px, calc(100vw - 48px));
+  transform: translateX(-50%); display: flex; flex-direction: column; gap: 20px; }
+/* The last two exchanges, the older at half strength; an overlong one loses its top. */
+.strip { display: flex; flex-direction: column; justify-content: flex-end; gap: 10px;
+  max-height: calc(100dvh - var(--fw) * .625 - 150px); overflow: hidden;
+  overflow-wrap: anywhere; }
+.strip:empty { display: none; }
+.ex { display: flex; flex-direction: column; gap: 10px; flex: none; }
+.ex.old { opacity: .45; }
+.strip.tight .ex.old { display: none; }
+.r { display: flex; gap: 10px; align-items: flex-start; }
+.r.me { justify-content: flex-end; }
+.r.me span { background: rgba(237, 237, 237, .08); padding: 7px 14px; border-radius: 16px;
+  max-width: 70%; }
+.r.hu .mk { width: 16px; height: 16px; flex: none; margin-top: 3px; color: var(--accent);
+  transition: color 300ms var(--ease); }
+.r.hu.work .mk { color: var(--ember); animation: breathe 1.6s ease-in-out infinite; }
+.r.hu.work .rl { color: var(--t2); }
+.r .tx { flex: 1; min-width: 0; margin: 0; }
+.r .tm { font: 11px/16px var(--mono); color: var(--t3); margin-left: 6px; white-space: nowrap; }
+.show-card { border: 0; background: none; padding: 0; margin-left: 10px; color: var(--accent);
+  font: 11px/16px var(--mono); }
+.show-card:hover { color: var(--t1); }
+.hv:has(#rcard:not([hidden])) .show-card { display: none; }
+/* A checked reply arrives word by word with a soft rise, then settles as plain text. */
+.rl .w { display: inline-block; opacity: 0; transform: translateY(5px);
+  transition: opacity 320ms var(--ease), transform 320ms var(--ease); }
+.rl .w.on { opacity: 1; transform: none; }
+.hv .composer { position: static; padding: 0; background: none; }
+.hv .composer::before { content: none; }
+.hv .input { height: 56px; gap: 14px; padding: 0 9px 0 18px; border-radius: 16px;
+  border: 1px solid rgba(124, 196, 239, .25); background: rgba(10, 16, 24, .75);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .3); }
+.hv .input:focus-within { border-color: rgba(124, 196, 239, .6); }
+.hv .input input[name="text"] { font-size: 15px; }
+.hv .input svg.i { width: 18px; height: 18px; stroke-width: 1.6; }
+.hv .call { width: 38px; height: 38px; border-radius: 12px; margin-right: -10px; }
+.hv .talk, .hv .send { width: 38px; height: 38px; display: grid; place-items: center; border: 0;
+  border-radius: 12px; flex: none; background: rgba(124, 196, 239, .14); color: var(--accent);
+  transition: background-color 150ms var(--ease); }
+.hv .talk:hover, .hv .send:hover { background: rgba(124, 196, 239, .24); }
+.hv .talk { touch-action: none; user-select: none; -webkit-user-select: none; }
+.hv .talk.held { background: var(--accent); color: var(--primary-t); }
+/* The microphone while the box is empty, send once there is a question in it. */
+.hv .input:has(input[name="text"]:placeholder-shown) .send { display: none; }
+.hv .input:not(:has(input[name="text"]:placeholder-shown)) .talk { display: none; }
+.hv .callbar { height: 56px; border-radius: 16px; padding: 0 9px 0 18px;
+  background: rgba(10, 16, 24, .75); }
+.hv .hangup { height: 38px; border-radius: 12px; }
+/* An answer's cards, over Hugo; the reply line stays above the box. */
+.rslot { position: absolute; z-index: 3; top: 110px; left: 50%; transform: translateX(-50%);
+  width: min(620px, calc(100vw - 32px)); }
+.rcard { position: relative; max-height: calc(var(--fw) * .625 - 110px); min-height: 0; overflow: auto;
+  padding: 20px 22px; border-radius: 18px; border: 1px solid var(--line);
+  background: rgba(25, 25, 27, .92); backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px); box-shadow: 0 24px 64px rgba(0, 0, 0, .45);
+  animation: rise 420ms var(--ease) both; overscroll-behavior: contain; }
+.rcard[hidden] { display: none; }
+.rcard h2 { font-size: 17px; line-height: 24px; margin: 0 36px 2px 0; }
+.rcard > .stamp { margin: 0 0 14px; }
+.rcard .x { position: absolute; right: 14px; top: 14px; width: 28px; height: 28px; border: 0;
+  border-radius: 8px; display: grid; place-items: center; background: none; color: var(--t3); }
+.rcard .x:hover { background: var(--raised); color: var(--t1); }
+.rcard .x svg.i { width: 18px; height: 18px; }
+.rcard .screen { gap: 20px; }
+.rcard .block .tiles > .tile { grid-column: span 6; }  /* two figures a row in the card */
+.rcard .block .tiles.n1 > .tile, .rcard .block .tiles.n3 > .tile:last-child,
+.rcard .block .tiles.n5 > .tile:last-child { grid-column: span 12; }
+.rcard .tile .figure { font-size: 22px; line-height: 28px; overflow-wrap: normal; }
+.rcard .block { background: none; border: 0; border-radius: 0; padding: 0; }
+.rcard .block .table { background: none; border: 0; border-top: 1px solid var(--line);
+  border-radius: 0; }
+.rcard .block th, .rcard .block td { padding: 0; height: 44px; }
+.rcard .block td { white-space: normal; font-size: 14px; line-height: 20px; padding: 10px 0;
+  overflow-wrap: break-word; }
+.rcard .block th + th, .rcard .block td + td { padding-left: 16px; }
+@keyframes rise { from { opacity: 0; transform: translateY(10px); } }
 
 /* --- Email and Jobs ---------------------------------------------------------------------- */
 .filters { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 16px; }
@@ -647,6 +772,26 @@ table.lots td.mono { font-family: var(--mono); }
   .block .tiles.n2 > .tile, .block .tiles.n3 > .tile, .block .tiles.n4 > .tile,
   .block .tiles.n5 > .tile, .block .tiles.n6 > .tile { grid-column: span 6; }
   .block .tiles.n3 > .tile:last-child, .block .tiles.n5 > .tile:last-child { grid-column: span 12; }
+}
+/* Hugo's page on a phone: the same parts in one column, Hugo smaller on top, the last
+   exchange only, then the box (or a call's bar). */
+@media (max-width: 820px) {
+  /* The figure runs a little past the screen's edges, so the lantern is larger. */
+  .hv { --fw: min(100vw + 40px, 640px, calc((100dvh - 330px) * 1.6)); height: auto;
+    min-height: 100dvh; display: flex; flex-direction: column; overflow: clip visible; }
+  .htop { padding: 0 16px; gap: 12px; }
+  .htop .l { gap: 14px; }
+  .htop .l > span, .htop .waiting { display: none; }
+  .hv .hfig, .hstate, .hbottom { position: static; transform: none; }
+  .hv .hfig { margin: -8px 0 0 50%; transform: translateX(-50%); flex: none; }
+  .hstate { margin-top: -12px; }
+  .hbottom { width: auto; margin-top: auto; padding: 16px 16px max(16px, env(safe-area-inset-bottom));
+    gap: 14px; }
+  .strip { max-height: none; }
+  .ex.old { display: none; }
+  .rslot { top: 64px; width: calc(100vw - 24px); }
+  .rcard { max-height: calc(100dvh - 240px); padding: 16px; }
+  .rcard .block td { white-space: nowrap; }  /* a wide table scrolls sideways in its card */
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }

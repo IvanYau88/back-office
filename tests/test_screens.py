@@ -543,7 +543,10 @@ def test_the_sphere_turns_while_a_live_worker_answers(board: Board) -> None:
     _, headers, _ = board.post("/ask", text="What waits on me?")
     _, _, page = board.request("GET", headers["Location"])
     assert 'data-running="1"' in page
-    assert "working on your question" in page
+    assert 'data-mood="thinking"' in page  # Hugo glows ember and narrows its eyes
+    assert "thinking · writing the reply" in page
+    _, _, page = board.request("GET", headers["Location"] + "&all=1")
+    assert "working on your question" in page  # the whole thread, under the question
 
 
 def test_a_half_block_without_a_partner_spans_the_grid() -> None:
@@ -694,7 +697,7 @@ def test_a_conversation_shows_every_turn_oldest_first(board: Board) -> None:
     _answer_all(board.db)
     _, headers, _ = board.post("/ask", text="Second question")
     _answer_all(board.db)
-    _, _, page = board.request("GET", headers["Location"])
+    _, _, page = board.request("GET", headers["Location"] + "&all=1")
     assert page.index("First question") < page.index("Reply 1.") < page.index("Second question")
     assert page.index("Second question") < page.index("Reply 2.")
     assert 'id="hugo"' not in page
@@ -710,11 +713,11 @@ def test_only_a_greeting_that_opens_a_conversation_lists_what_to_ask(board: Boar
     board.sign_in()
     board.post("/ask", text="Hello")
     _answer_all(board.db)
-    _, _, page = board.request("GET", "/ask")
+    _, _, page = board.request("GET", "/ask?all=1")
     assert page.count("Things you can ask me") == 1  # the greeting that starts the thread
     board.post("/ask", text="Hi again")
     _answer_all(board.db)
-    _, _, page = board.request("GET", "/ask")
+    _, _, page = board.request("GET", "/ask?all=1")
     assert page.count("Things you can ask me") == 1  # a later greeting: the short reply only
     assert "Reply 2." in page
     board.post("/ask/new")
@@ -722,7 +725,7 @@ def test_only_a_greeting_that_opens_a_conversation_lists_what_to_ask(board: Boar
     _answer_all(board.db, chat=None)
     board.post("/ask", text="Thanks")
     _answer_all(board.db)
-    _, _, page = board.request("GET", "/ask")
+    _, _, page = board.request("GET", "/ask?all=1")
     assert "Reply 4." in page
     assert "Things you can ask me" not in page  # a greeting after a real question
     assert 'aria-label="Questions you can ask"' in page  # the chips stay above the composer
@@ -737,14 +740,14 @@ def test_new_chat_starts_fresh_and_history_reopens_the_old_one(board: Board) -> 
     assert (status, headers["Location"]) == (303, "/ask")
     board.post("/ask/new")  # twice in a row starts only one empty conversation
     assert board.query("SELECT count(*) FROM conversations")[0][0] == 2
-    _, _, page = board.request("GET", "/ask")
+    _, _, page = board.request("GET", "/ask?all=1")
     assert 'id="hugo"' in page  # the fresh conversation is empty
     assert f'href="/ask?c={old}"' in page  # and the old one is in the history
     assert "About my &lt;b&gt;mail&lt;/b&gt;" in page
     assert "<b>mail" not in page
     board.post("/ask", text="About my money")
     _answer_all(board.db)
-    _, _, page = board.request("GET", f"/ask?c={old}")
+    _, _, page = board.request("GET", f"/ask?c={old}&all=1")
     assert "About my &lt;b&gt;mail&lt;/b&gt;</div>" in page
     assert "About my money</div>" not in page
     assert f'name="conversation" value="{old}"' in page
@@ -788,3 +791,83 @@ def test_the_conversations_migration_keeps_old_questions_together(tmp_path: Path
     empty = sqlite3.connect(tmp_path / "new.db", isolation_level=None)
     migrate(empty)
     assert empty.execute("SELECT count(*) FROM conversations").fetchone()[0] == 0
+
+
+# --- Hugo's page: the last exchanges, the reply line, and the card ------------------------------
+
+
+def _answer_with_cards(db: Path, summary: str) -> None:
+    """Answer every pending question with a table, as a checked answer is stored."""
+    table = Data(tool="applications", title="Job applications", columns=["Company", "Stage"])
+    table.rows = [["Northwind <b>Talent</b>", "Interviewing"]]
+    brain = Brain.open(db)
+    try:
+        for (asked,) in brain.conn.execute("SELECT id FROM questions WHERE status = 'pending'"):
+            with brain.run("screen-plan", dry_run=False) as run:
+                store_answer(
+                    brain,
+                    run,
+                    asked,
+                    plan={"layout": "stack", "blocks": []},
+                    answer=Answer("stack", [Block("table", table)]),
+                    summary=summary,
+                    now=NOW,
+                )
+    finally:
+        brain.close()
+
+
+def test_hugos_page_shows_no_reply_until_a_checked_one_is_stored(board: Board) -> None:
+    board.sign_in()
+    _, headers, _ = board.post("/ask", text="Where do my applications stand?")
+    [(asked,)] = board.query("SELECT id FROM questions")
+    _, _, page = board.request("GET", headers["Location"])
+    assert f'data-pending="{asked}"' in page  # board.js looks for the reply
+    assert '<noscript><meta http-equiv="refresh"' in page  # and without it, the page does
+    assert '<div class="r hu work">' in page
+    assert "Working…" in page
+    assert 'id="rcard"' not in page
+    # The question's only reply text is the status: what the worker writes stays unseen
+    # until it is stored, which happens only after its checks passed.
+    _, _, status = board.request("GET", f"/ask/voice/status?id={asked}")
+    assert json.loads(status) == {"status": "pending"}
+    _answer_with_cards(board.db, "You have one application in interviews.")
+    _, _, page = board.request("GET", headers["Location"])
+    assert "data-pending" not in page
+    assert "Working…" not in page
+    assert '<span class="rl">You have one application in interviews.</span>' in page
+    assert "<noscript>" not in page
+
+
+def test_an_answer_with_blocks_gets_a_card_with_a_close_button(board: Board) -> None:
+    board.sign_in()
+    board.post("/ask", text="Hello")
+    _answer_all(board.db)
+    _, _, page = board.request("GET", "/ask")
+    assert 'id="rcard"' not in page  # a small answer is its reply line only
+    assert "show-card" not in page
+    board.post("/ask", text="Show my applications")
+    _answer_with_cards(board.db, "Here they are.")
+    _, _, page = board.request("GET", "/ask")
+    card = page[page.index('<section class="rcard"') :]
+    assert 'id="rcard-x" aria-label="Close the card"' in card
+    assert '<h2 id="rcard-t">Job applications</h2>' in card
+    assert "Northwind &lt;b&gt;Talent&lt;/b&gt;" in card
+    assert "<b>Talent" not in page
+    assert '<button class="show-card"' in page  # reopens it once closed
+
+
+def test_hugos_page_shows_only_the_last_two_exchanges(board: Board) -> None:
+    board.sign_in()
+    for text in ("First question", "Second question", "Third question"):
+        board.post("/ask", text=text)
+        _answer_all(board.db)
+    [(conversation,)] = board.query("SELECT DISTINCT conversation_id FROM questions")
+    _, _, page = board.request("GET", "/ask")
+    assert "First question" not in page
+    assert page.index('<div class="ex old"') < page.index("Second question")
+    assert page.index("Second question") < page.index('<div class="ex"') < page.index("Third")
+    assert f'href="/ask?all=1&amp;c={conversation}"' in page  # History: the whole thread
+    _, _, full = board.request("GET", f"/ask?all=1&c={conversation}")
+    assert "First question" in full
+    assert "New chat" in full

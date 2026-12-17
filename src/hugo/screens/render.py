@@ -74,9 +74,42 @@ def answer_html(question: Question, *, first: bool = True) -> str:
     return f'{reply}<div class="screen {layout}">{blocks}</div>'
 
 
-def _titles(blocks: Sequence[Block]) -> list[str | None]:
+def reply_text(question: Question) -> str:
+    """The reply line alone, as Ask Hugo's last exchanges show it: a refusal, code's small-talk
+    reply, the checked reply, or the line code wrote above the cards. Plain text, unescaped."""
+    if question.status == "refused":
+        why = REFUSALS.get(question.refusal or INVALID_PLAN, REFUSALS[INVALID_PLAN])
+        return f"{CANT} {why}"
+    if question.answer is None:
+        return ""
+    return question.summary or ("" if question.answer.chat else FOUND)
+
+
+def card_title(question: Question) -> str:
+    """The result card's title: its first block's title, else the question asked."""
+    answer = question.answer
+    first = answer.blocks[0].data.title if answer is not None and answer.blocks else None
+    return first or question.text
+
+
+def card_html(question: Question) -> str | None:
+    """The blocks of an answer, for the card that floats over Hugo; None for an answer that
+    is its reply line alone. A block never repeats the card's own title."""
+    answer = question.answer
+    if question.status != "answered" or answer is None or not answer.blocks:
+        return None
+    layout = "grid" if answer.layout == "grid" and len(answer.blocks) > 1 else "stack"
+    wide = _wide(answer.blocks) if layout == "grid" else [False] * len(answer.blocks)
+    titles = _titles(answer.blocks, shown=card_title(question))
+    blocks = "".join(
+        _block(b, title, wide=w) for b, title, w in zip(answer.blocks, titles, wide, strict=True)
+    )
+    return f'<div class="screen {layout}">{blocks}</div>'
+
+
+def _titles(blocks: Sequence[Block], *, shown: str | None = None) -> list[str | None]:
     """Each block's card title, never one already shown above it."""
-    seen: set[str] = set()
+    seen: set[str] = {shown} if shown else set()
     out: list[str | None] = []
     for block in blocks:
         title: str | None = block.data.title
@@ -282,4 +315,14 @@ BLOCK_DRAW = {
     "comparison": _comparison,
 }
 
-__all__ = ["BLOCK_DRAW", "CANT", "FOUND", "REFUSALS", "answer_html", "refusal_html"]
+__all__ = [
+    "BLOCK_DRAW",
+    "CANT",
+    "FOUND",
+    "REFUSALS",
+    "answer_html",
+    "card_html",
+    "card_title",
+    "refusal_html",
+    "reply_text",
+]

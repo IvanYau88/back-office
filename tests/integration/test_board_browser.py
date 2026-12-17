@@ -90,3 +90,45 @@ def test_the_sphere_is_still_while_nothing_runs(page: Any, hub: Board) -> None:
     page.goto(f"http://127.0.0.1:{hub.port}/ask")
     page.wait_for_selector("#hugo[data-turning]")
     assert page.get_attribute("#hugo", "data-turning") == "false"
+
+
+def test_a_reply_shows_only_once_stored_and_escape_closes_its_card(page: Any, hub: Board) -> None:
+    from tests.test_screens import _answer_with_cards  # noqa: PLC0415
+
+    page.goto(f"http://127.0.0.1:{hub.port}/ask")
+    page.fill('input[name="text"]', "Show my applications")
+    page.keyboard.press("Enter")
+    page.wait_for_selector("#strip[data-pending]")
+    assert page.text_content("#strip .r.hu .rl") == "Working…"
+    # Every reply line the page ever shows: the waiting line, or words of the stored reply.
+    page.evaluate(
+        """() => {
+        window.seen = [];
+        new MutationObserver(() => {
+            for (const line of document.querySelectorAll('#strip .r.hu .rl')) {
+                window.seen.push(line.textContent);
+            }
+        }).observe(document.body, {subtree: true, childList: true, characterData: true});
+    }"""
+    )
+    summary = "You have one application in interviews."
+    _answer_with_cards(hub.db, summary)
+    page.wait_for_function(
+        """(said) => {
+            const line = document.querySelector('#strip .ex:last-child .rl');
+            return line?.textContent === said && !line.querySelector('.w');
+        }""",
+        arg=summary,
+        timeout=10000,
+    )
+    seen = page.evaluate("window.seen")
+    assert seen
+    assert all(line == "Working…" or summary.startswith(line) for line in seen)
+    assert page.is_visible("#rcard")
+    assert page.get_attribute("#hugo", "data-mood") is None  # blue again
+    page.keyboard.press("Escape")
+    assert page.is_hidden("#rcard")
+    page.click(".show-card")
+    assert page.is_visible("#rcard")
+    page.click("#rcard-x")
+    assert page.is_hidden("#rcard")

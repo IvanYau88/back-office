@@ -767,7 +767,8 @@ def _number(raw: str | None) -> int | None:
 
 
 def _ask_view(brain: Brain, args: dict[str, str]) -> AskView:
-    """The conversation `?id=` (a question in it) or `?c=` names, else the current one."""
+    """The conversation `?id=` (a question in it) or `?c=` names, else the current one; with
+    `?all=1`, as the whole thread (History)."""
     asked = _number(args.get("id"))
     found = question(brain, asked) if asked is not None else None
     chosen = found.conversation_id if found is not None else _number(args.get("c"))
@@ -777,6 +778,7 @@ def _ask_view(brain: Brain, args: dict[str, str]) -> AskView:
         conversation=chosen,
         thread=thread(brain, chosen) if chosen is not None else [],
         history=conversations(brain),
+        full=args.get("all") == "1",
     )
 
 

@@ -689,7 +689,8 @@ def test_the_sphere_counts_come_from_the_database(board: Board) -> None:
     _, _, page = board.request("GET", "/ask")
     waiting = int(re.search(r'data-waiting="(\d+)"', page).group(1))  # type: ignore[union-attr]
     assert 'data-running="0"' in page
-    assert f"idle · {waiting} waiting on you" in page
+    assert f"{waiting} waiting on you</a>" in page  # the top bar
+    assert "idle · 7 things need you" in page  # the decisions, under Hugo
     # 5 moves, 1 email, 1 stuck job, and 2 jobs: 1 overdue, 1 quiet.
     assert waiting == 9
     brain = Brain.open(board.db)
@@ -704,7 +705,7 @@ def test_the_sphere_counts_come_from_the_database(board: Board) -> None:
     brain.close()
     _, _, page = board.request("GET", "/ask")
     assert 'data-running="2"' in page
-    assert f"working · 2 running · {waiting} waiting on you" in page
+    assert "working · 2 running" in page
 
 
 def test_appearance_choices_are_offered_and_default_to_dark(board: Board) -> None:

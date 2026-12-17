@@ -419,10 +419,11 @@ To run both as services, and keep WSL awake for them, follow `deploy/README.md`.
   Approve goes through the same code and checks as `hugo actions`, so it is refused, and shown disabled, while `allow_moves = false`; Reject and Leave turn the move down.
   Choosing another label records a correction, as `hugo correct` does, and moves nothing.
   Later puts the card at the back of the deck for this session and writes nothing.
-- **Ask Hugo:** the sphere, with one filled mark per job the worker is running and one ring per thing waiting on you; it turns only while something runs, and never when the browser asks for reduced motion.
-  It answers three fixed questions (What needs me today, Show last night's sort, Anything overdue) from the database, with no model call.
-  A free question goes to the worker, which plans a screen for it (see "Ask Hugo's screen plans" below); the page shows the sphere turning and looks again every 2 seconds until the answer is stored.
-- **A call:** the phone button on Ask Hugo starts a hands-free call (hold it instead to ask one question): say a question, pause, and Hugo answers on screen and aloud, then listens again.
+- **Ask Hugo:** Hugo's own page: a glowing lantern on a deep blue spotlight, with one filled mark per job the worker is running and one ring per thing waiting on you, and a line under it on what it is doing.
+  It glows ember with narrowed eyes while it thinks, opens its eyes to listen, blinks now and then, follows the mouse a little, turns only while something runs, and draws one still frame when the browser asks for reduced motion.
+  Only the last two exchanges show above the question box; an answer's tables and charts come on a card over Hugo (close it with X or Escape), and the History icon opens the whole conversation, past ones, New chat, and three fixed questions answered from the database with no model call (What needs me today, Show last night's sort, Anything overdue).
+  A free question goes to the worker, which plans a screen for it (see "Ask Hugo's screen plans" below); the reply line says "Working…" until the checked reply is stored, then shows it word by word.
+- **A call:** the phone button on Ask Hugo starts a hands-free call (hold it, or the microphone, instead to ask one question): say a question, pause, and Hugo answers on screen and aloud, then listens again.
   It needs the voice service, `uv run hugo voice serve`, and only asks; [`docs/voice.md`](docs/voice.md) has the setup and measurements.
 - **Email** and **Jobs:** the last triage run as a table with label filters, and open applications with stage, next step, overdue and quiet ones.
 - **Settings:** your name, the mailbox, the time zone, and the appearance (Dark, Light, or Match system), which this browser keeps; nothing new goes in `state.db`.

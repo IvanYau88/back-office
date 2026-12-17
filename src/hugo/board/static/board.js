@@ -70,127 +70,373 @@
     });
   };
 
-  // Hugo: a wire sphere with two eyes. Filled marks on the orbit are events the worker is
-  // running, rings are things waiting on the owner; both counts come from the page, which
-  // code read from state.db. The sphere turns only while something is running, or while a
-  // call is on: `data-call` (set by `followCall`) slows it to listen, speeds it up to think,
-  // and moves its eyes as it hears and speaks.
-  const drawHugo = (canvas) => {
-    const cx = canvas.getContext("2d");
-    if (!cx) return;
-    const W = canvas.width, H = canvas.height, S = 150;
-    const running = Math.max(0, parseInt(canvas.dataset.running, 10) || 0);
-    const waiting = Math.max(0, parseInt(canvas.dataset.waiting, 10) || 0);
-    const v = [], e = [], la = 6, lo = 12;
-    for (let i = 1; i < la; i++) {
-      const t = (Math.PI * i) / la;
-      for (let j = 0; j < lo; j++) {
-        const p = (2 * Math.PI * j) / lo;
+  // Hugo: a glowing wire lantern with two eyes, as docs/design/ask-v2 draws it. Lines, dots,
+  // eyes, and orbit marks go into an offscreen mask with additive blending; one blurred copy
+  // of the mask under the sharp one makes the glow. Front lines are bright with a white core,
+  // back ones fade. Filled marks on the orbit are events the worker is running, rings are
+  // things waiting on the owner; both counts come from the page, which code read from
+  // state.db. Ember while thinking (a call's `data-call`, or `data-mood` while the worker
+  // answers), blue otherwise; the eyes narrow in thought, open wide to hear, move as Hugo
+  // speaks, blink now and then, and follow a mouse a little. Drawing stops while the page is
+  // hidden, and a reduced-motion setting gets one still frame.
+  const LAT = 6, LON = 12;
+  const LANTERN = (() => {
+    const v = [], e = [];
+    for (let i = 1; i < LAT; i++) {
+      const t = (Math.PI * i) / LAT;
+      for (let j = 0; j < LON; j++) {
+        const p = (2 * Math.PI * j) / LON;
         v.push([Math.sin(t) * Math.cos(p), Math.cos(t), Math.sin(t) * Math.sin(p)]);
       }
     }
-    for (let i = 0; i < la - 1; i++) {
-      for (let j = 0; j < lo; j++) {
-        const a = i * lo + j;
-        e.push([a, i * lo + ((j + 1) % lo)]);
-        if (i < la - 2) e.push([a, a + lo]);
+    for (let i = 0; i < LAT - 1; i++) {
+      for (let j = 0; j < LON; j++) {
+        const a = i * LON + j;
+        e.push([a, i * LON + ((j + 1) % LON)]);
+        if (i < LAT - 2) e.push([a, a + LON]);
       }
     }
-    const proj = ([x, y, z], a) => {
-      const c = Math.cos(a), s = Math.sin(a), t = 0.35;
-      const X = x * c + z * s;
-      let Z = -x * s + z * c;
-      const Y = y * Math.cos(t) - Z * Math.sin(t);
-      Z = y * Math.sin(t) + Z * Math.cos(t);
-      const k = 3.2 / (3.2 + Z);
-      return [W / 2 + X * S * k, H / 2 + Y * S * k, Z];
+    return { v, e };
+  })();
+  const BLUE = { ac: "124,196,239", core: "225,245,255" };
+  const EMBER = { ac: "255,150,80", core: "255,230,200" };
+  const RING = "rgba(160,170,185,.55)";
+  const SPIN = { listening: 0.002, hearing: 0.002, thinking: 0.008, speaking: 0.002 };
+  const MARKS = 8; // orbit marks at most, as the mock-up draws them
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+  const finePointer = matchMedia("(pointer: fine)");
+
+  const drawHugo = (canvas) => {
+    if (canvas.hugoRestart) {
+      canvas.hugoRestart();
+      return;
+    }
+    const cx = canvas.getContext("2d");
+    if (!cx) return;
+    const mask = document.createElement("canvas");
+    const soft = document.createElement("canvas");
+    const m = mask.getContext("2d");
+    const b = soft.getContext("2d");
+    const blurs = "filter" in b; // without canvas filters the lines draw sharp, still lit
+    // Every size below is the mock-up's, at its 1920-wide canvas; k scales it to this one.
+    let W = 0, H = 0, k = 1;
+    const fit = () => {
+      const r = canvas.getBoundingClientRect();
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const w = Math.round(r.width * dpr) || canvas.width;
+      const h = Math.round(r.height * dpr) || canvas.height;
+      if (w !== canvas.width || h !== canvas.height) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+      if (mask.width !== w || mask.height !== h) {
+        mask.width = soft.width = w;
+        mask.height = soft.height = h;
+      }
+      W = w;
+      H = h;
+      k = W / 1920;
     };
-    const css = (name) => getComputedStyle(root).getPropertyValue(name).trim();
-    const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(",");
+
     let ang = 0.6;
-    const SPIN = { listening: 0.002, hearing: 0.002, thinking: 0.008, speaking: 0.002 };
-    const spin = () => SPIN[canvas.dataset.call] ?? (running > 0 ? 0.004 : 0);
-    // Eye height: wider while hearing, narrowed in thought, and moving while speaking.
-    const eyes = () => {
-      const call = canvas.dataset.call;
-      if (call === "hearing") return 34;
-      if (call === "thinking") return 18;
-      if (call === "speaking") return 16 + 12 * Math.abs(Math.sin(performance.now() / 140));
-      return 28;
+    let eyeH = 48, look = [0, 0], aim = [0, 0];
+    let blinkAt = -1e9, twice = false, blinkTimer = 0, frame = 0;
+    const call = () => canvas.dataset.call;
+    const hot = () => call() === "thinking" || (!call() && canvas.dataset.mood === "thinking");
+    const count = (name) => Math.max(0, parseInt(canvas.dataset[name], 10) || 0);
+    const spin = () => SPIN[call()] ?? (hot() ? SPIN.thinking : count("running") > 0 ? 0.004 : 0);
+    const eyeAim = (now) => {
+      const state = call();
+      if (state === "hearing" || state === "listening") return 54;
+      if (hot()) return 22;
+      if (state === "speaking") return 30 + 18 * Math.abs(Math.sin(now / 140));
+      return 48;
     };
-    const draw = () => {
-      const ac = css("--accent"), ey = css("--eyes"), mk = css("--mark");
-      cx.clearRect(0, 0, W, H);
-      const busy = canvas.dataset.call === "thinking" ? Math.max(running, 1) : running;
-      const n = Math.min(busy + waiting, 24), marks = [];
-      for (let i = 0; i < n; i++) {
-        const a = ang * 0.6 + (i * 2 * Math.PI) / n;
-        marks.push({
-          x: W / 2 + Math.cos(a) * 400,
-          y: H / 2 + 40 + Math.sin(a) * 110,
-          front: Math.sin(a) > 0,
-          run: i < busy,
-        });
-      }
-      const mark = (m) => {
-        cx.beginPath();
-        cx.arc(m.x, m.y, 7, 0, 7);
-        cx.lineWidth = 2;
-        if (m.run) {
-          cx.fillStyle = ac;
-          cx.fill();
-        } else {
-          cx.strokeStyle = mk;
-          cx.stroke();
-        }
-      };
-      marks.filter((m) => !m.front).forEach(mark);
-      const P = v.map((p) => proj(p, ang));
-      for (const [i, j] of e) {
+    // A blink closes the eyes for 160 ms; a double one opens them once in between.
+    const blink = (now) => {
+      const t = now - blinkAt;
+      const shut = (u) => (u >= 0 && u < 160 ? Math.sin((Math.PI * u) / 160) : 0);
+      return 1 - 0.92 * Math.max(shut(t), twice ? shut(t - 240) : 0);
+    };
+    const blinking = (now) => now - blinkAt < (twice ? 400 : 160);
+
+    const draw = (now) => {
+      fit();
+      const { ac, core } = hot() ? EMBER : BLUE;
+      const S = 420 * k, q = S / 230;
+      const c = Math.cos(ang), s = Math.sin(ang), tilt = 0.35;
+      const P = LANTERN.v.map(([x, y, z]) => {
+        const X = x * c + z * s;
+        let Z = -x * s + z * c;
+        const Y = y * Math.cos(tilt) - Z * Math.sin(tilt);
+        Z = y * Math.sin(tilt) + Z * Math.cos(tilt);
+        const f = 3.2 / (3.2 + Z);
+        return [W / 2 + X * S * f, H / 2 + Y * S * f, Z];
+      });
+      m.globalCompositeOperation = "source-over";
+      m.clearRect(0, 0, W, H);
+      m.globalCompositeOperation = "lighter";
+      m.lineCap = "round";
+      for (const [i, j] of LANTERN.e) {
         const z = (P[i][2] + P[j][2]) / 2;
-        cx.strokeStyle = `rgba(${rgb(ac)},${(0.55 - z * 0.3).toFixed(2)})`;
-        cx.lineWidth = 2;
-        cx.beginPath();
-        cx.moveTo(P[i][0], P[i][1]);
-        cx.lineTo(P[j][0], P[j][1]);
-        cx.stroke();
+        const a = Math.max(0.08, 0.95 - z * 0.9);
+        m.strokeStyle = `rgba(${ac},${a.toFixed(2)})`;
+        m.lineWidth = 2.6 * k;
+        m.beginPath();
+        m.moveTo(P[i][0], P[i][1]);
+        m.lineTo(P[j][0], P[j][1]);
+        m.stroke();
+        if (z < 0.1) {
+          m.strokeStyle = `rgba(${core},${(a * 0.95).toFixed(2)})`;
+          m.lineWidth = 1.4 * k;
+          m.stroke();
+        }
       }
-      cx.fillStyle = ac;
       for (const p of P) {
-        cx.beginPath();
-        cx.arc(p[0], p[1], 2.5, 0, 7);
-        cx.fill();
+        const a = Math.max(0.2, 0.9 - p[2] * 0.5).toFixed(2);
+        m.fillStyle = `rgba(${ac},${a})`;
+        m.beginPath();
+        m.arc(p[0], p[1], 4.5 * k, 0, 7);
+        m.fill();
+        m.fillStyle = `rgba(${core},${a})`;
+        m.beginPath();
+        m.arc(p[0], p[1], 1.8 * k, 0, 7);
+        m.fill();
       }
-      cx.fillStyle = ey;
-      const h = eyes();
-      for (const dx of [-22, 22]) {
-        cx.beginPath();
-        cx.roundRect(W / 2 + dx - 6, H / 2 - h / 2, 12, h, 6);
-        cx.fill();
+      const h = Math.max(2, eyeH * blink(now));
+      for (const d of [-34, 34]) {
+        const x = W / 2 + (d + look[0] * 7) * q, y = H / 2 + look[1] * 5 * q, r = 46 * q;
+        const halo = m.createRadialGradient(x, y, 0, x, y, r);
+        halo.addColorStop(0, `rgba(${core},.95)`);
+        halo.addColorStop(0.35, `rgba(${ac},.55)`);
+        halo.addColorStop(1, "rgba(0,0,0,0)");
+        m.fillStyle = halo;
+        m.beginPath();
+        m.arc(x, y, r, 0, 7);
+        m.fill();
+        m.fillStyle = "#f6fbff";
+        m.beginPath();
+        m.roundRect(x - 9 * q, y - (h * q) / 2, 18 * q, h * q, Math.min(9, h / 2) * q);
+        m.fill();
       }
-      marks.filter((m) => m.front).forEach(mark);
+      const busy = hot() ? Math.max(count("running"), 1) : count("running");
+      const n = Math.min(busy + count("waiting"), MARKS);
+      for (let i = 0; i < n; i++) {
+        const a = 0.4 + (ang - 0.6) * 0.6 + (i * 2 * Math.PI) / n;
+        m.beginPath();
+        m.arc(W / 2 + Math.cos(a) * W * 0.44, H / 2 + 40 * k + Math.sin(a) * H * 0.15, 9 * k, 0, 7);
+        if (i < busy) {
+          m.fillStyle = `rgba(${ac},1)`;
+          m.fill();
+        } else {
+          m.lineWidth = 3 * k;
+          m.strokeStyle = RING;
+          m.stroke();
+        }
+      }
+      cx.clearRect(0, 0, W, H);
+      if (blurs) {
+        b.clearRect(0, 0, W, H);
+        b.filter = `blur(${(6 * k).toFixed(2)}px)`;
+        b.drawImage(mask, 0, 0);
+        b.filter = "none";
+        cx.globalCompositeOperation = "lighter";
+        cx.drawImage(soft, 0, 0);
+        cx.drawImage(soft, 0, 0);
+      }
+      cx.globalCompositeOperation = "source-over";
+      cx.drawImage(mask, 0, 0);
     };
-    const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-    let frame = 0;
-    const tick = () => {
-      if (!canvas.isConnected) return; // a call swapped this conversation out
+
+    // Draws a frame at a time only while something moves, then rests.
+    const still = () => reduced.matches || document.hidden;
+    const tick = (now) => {
+      frame = 0;
+      if (!canvas.isConnected || still()) return;
       ang += spin();
-      draw();
-      frame = requestAnimationFrame(tick);
+      const target = eyeAim(now);
+      eyeH += (target - eyeH) * 0.2;
+      look = look.map((v, i) => v + (aim[i] - v) * 0.12);
+      draw(now);
+      const easing =
+        Math.abs(target - eyeH) > 0.3 || look.some((v, i) => Math.abs(aim[i] - v) > 0.01);
+      if (spin() > 0 || call() === "speaking" || easing || blinking(now)) {
+        frame = requestAnimationFrame(tick);
+      }
+    };
+    const kick = () => {
+      if (!frame && !still()) frame = requestAnimationFrame(tick);
+    };
+    const nextBlink = () => {
+      clearTimeout(blinkTimer);
+      if (still()) return;
+      blinkTimer = setTimeout(() => {
+        blinkAt = performance.now();
+        twice = Math.random() < 0.25;
+        kick();
+        nextBlink();
+      }, 2500 + Math.random() * 4000);
     };
     const start = () => {
       cancelAnimationFrame(frame);
       frame = 0;
-      const turning = spin() > 0 && !reduced.matches;
-      canvas.dataset.turning = String(turning);
-      if (turning) frame = requestAnimationFrame(tick);
-      else draw();
+      if (!canvas.isConnected) return; // a call swapped the whole thread, and this canvas, out
+      canvas.dataset.turning = String(spin() > 0 && !reduced.matches);
+      if (still()) {
+        if (reduced.matches) ang = hot() ? 1.0 : 0.6; // the mock-up's still poses
+        eyeH = eyeAim(0);
+        look = [0, 0];
+        clearTimeout(blinkTimer);
+        draw(0);
+        return;
+      }
+      kick();
+      nextBlink();
     };
     canvas.hugoRestart = start;
     reduced.addEventListener("change", start);
-    listeners.push(draw);
-    matchMedia("(prefers-color-scheme: light)").addEventListener("change", draw);
+    document.addEventListener("visibilitychange", start);
+    window.addEventListener("resize", () => {
+      if (canvas.isConnected) (still() ? draw : kick)(0);
+    });
+    window.addEventListener(
+      "pointermove",
+      (e) => {
+        if (!finePointer.matches || e.pointerType !== "mouse" || still()) return;
+        if (!canvas.isConnected) return;
+        const r = canvas.getBoundingClientRect();
+        if (!r.width) return;
+        const clamp = (v) => Math.max(-1, Math.min(1, v));
+        aim = [
+          clamp((e.clientX - (r.left + r.width / 2)) / (window.innerWidth / 2)),
+          clamp((e.clientY - (r.top + r.height / 2)) / (window.innerHeight / 2)),
+        ];
+        kick();
+      },
+      { passive: true },
+    );
     start();
+  };
+
+  // Hugo's page fetches itself again for a question and puts the new last exchanges, card,
+  // and counts in place, without reloading Hugo. A reply arrives only once its checks have
+  // passed and it is stored: the page shows nothing else the model wrote. A reply that
+  // arrives while the page looks on is revealed word by word.
+  const REVEAL_MS = 1000;
+  const reveal = (id) => {
+    const said = document.querySelector(`#strip .ex[data-q="${id}"] .r.hu:not(.work) .rl`);
+    if (!said || reduced.matches) return;
+    const text = said.textContent;
+    const words = [];
+    said.replaceChildren(
+      ...text.split(/(\s+)/).map((part) => {
+        if (!part || /^\s+$/.test(part)) return document.createTextNode(part);
+        const w = document.createElement("span");
+        w.className = "w";
+        w.textContent = part;
+        words.push(w);
+        return w;
+      }),
+    );
+    const step = Math.min(90, REVEAL_MS / Math.max(1, words.length));
+    words.forEach((w, i) => setTimeout(() => w.classList.add("on"), i * step));
+    setTimeout(() => {
+      if (said.isConnected) said.textContent = text; // settled: plain text again
+    }, words.length * step + 400);
+  };
+  // The older exchange steps aside when both do not fit above the box, rather than show cut.
+  const fitStrip = () => {
+    const strip = document.getElementById("strip");
+    if (!strip) return;
+    strip.classList.remove("tight");
+    // The strip stacks up from the box, so what does not fit runs out of its top edge.
+    const first = strip.firstElementChild;
+    if (first && first.getBoundingClientRect().top < strip.getBoundingClientRect().top - 1) {
+      strip.classList.add("tight");
+    }
+  };
+  const openCard = () => {
+    const card = document.getElementById("rcard");
+    if (!card) return;
+    card.hidden = false;
+    document.getElementById("rcard-x")?.focus();
+  };
+  const closeCard = () => {
+    const card = document.getElementById("rcard");
+    if (!card || card.hidden) return false;
+    const had = card.contains(document.activeElement);
+    card.hidden = true;
+    if (had) document.querySelector('.hv input[name="text"]')?.focus();
+    return true;
+  };
+  const wireCard = () => {
+    document.getElementById("rcard-x")?.addEventListener("click", closeCard);
+    document.querySelectorAll(".show-card").forEach((b) => b.addEventListener("click", openCard));
+  };
+  const refreshHugo = async (id) => {
+    const page = await fetch(`/ask?id=${id}`, { credentials: "same-origin" });
+    if (!page.ok) return;
+    const fresh = new DOMParser().parseFromString(await page.text(), "text/html");
+    if (!fresh.querySelector(".hv")) return;
+    const was = document.getElementById("strip")?.dataset.pending;
+    for (const id of ["strip", "rcard-slot", "hist-link"]) {
+      const old = document.getElementById(id), now = fresh.getElementById(id);
+      if (old && now) old.replaceWith(document.adoptNode(now));
+    }
+    const canvas = document.getElementById("hugo"), drawn = fresh.getElementById("hugo");
+    const caption = document.getElementById("hugo-state");
+    const words = fresh.getElementById("hugo-state")?.textContent ?? "";
+    if (canvas && drawn) {
+      for (const name of ["running", "waiting", "mood"]) {
+        if (name in drawn.dataset) canvas.dataset[name] = drawn.dataset[name];
+        else delete canvas.dataset[name];
+      }
+      if (!canvas.dataset.call) canvas.setAttribute("aria-label", `Hugo, ${words}`);
+      canvas.hugoRestart?.();
+    }
+    if (caption) {
+      caption.dataset.words = words;
+      if (!canvas?.dataset.call) caption.textContent = words;
+    }
+    followForm(fresh);
+    history.replaceState(null, "", `/ask?id=${id}`);
+    wireCard();
+    fitStrip();
+    if (was && !document.getElementById("strip")?.dataset.pending) reveal(was);
+  };
+  // The conversation this page asks in, as the board drew it now.
+  const followForm = (fresh) => {
+    const form = document.querySelector("form.input");
+    const freshForm = fresh.querySelector("form.input");
+    if (!form || !freshForm) return;
+    form.dataset.conversation = freshForm.dataset.conversation;
+    form.querySelector('input[name="conversation"]')?.remove();
+    const kept = freshForm.querySelector('input[name="conversation"]');
+    if (kept) form.prepend(document.adoptNode(kept));
+  };
+  const POLL = 700, GIVE_UP = 180000;
+  const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+  // Whether the worker has finished a question: answered, refused, or failed. Only a status
+  // word comes back, never text.
+  const finished = async (id, still) => {
+    const until = performance.now() + GIVE_UP;
+    while (still() && performance.now() < until) {
+      try {
+        const r = await fetch(`/ask/voice/status?id=${id}`, { credentials: "same-origin" });
+        if (r.ok && (await r.json()).status !== "pending") return true;
+      } catch {
+        // the board restarting: look again
+      }
+      await pause(POLL);
+    }
+    return false;
+  };
+  // A typed question the worker is answering: look until it is done, then show the reply.
+  const watchHugo = async () => {
+    const id = document.getElementById("strip")?.dataset.pending;
+    if (!id) return;
+    const mine = () => document.getElementById("strip")?.dataset.pending === id;
+    if ((await finished(id, mine)) && mine()) await refreshHugo(id);
   };
 
   // A call with Hugo on Ask Hugo. One question at a time: the microphone is recorded until a
@@ -209,7 +455,7 @@
   const STAGE = {
     listening: "listening",
     hearing: "hearing you",
-    thinking: "thinking about your question",
+    thinking: "thinking · writing the reply",
     speaking: "speaking",
   };
   const followCall = (state) => {
@@ -226,11 +472,11 @@
   };
   const TYPES = ["audio/webm;codecs=opus", "audio/mp4", "audio/ogg;codecs=opus", "audio/webm"];
   const TICK = 50, SILENCE = 900, MIN_SPEECH = 250, MAX_TURN = 20000, MAX_QUIET = 10000;
-  const HOLD = 350, POLL = 700, GIVE_UP = 180000;
-  const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+  const HOLD = 350;
 
   const wireCall = (button) => {
     const composer = button.closest(".composer");
+    const talk = document.getElementById("talk"); // on Hugo's page: hold to talk
     const bar = document.getElementById("callbar");
     const word = document.getElementById("call-word");
     const hint = document.getElementById("call-hint");
@@ -264,6 +510,7 @@
       followCall(null);
       composer.classList.remove("in-call");
       button.classList.remove("held");
+      talk?.classList.remove("held");
       input.placeholder = "Ask Hugo";
     };
 
@@ -391,9 +638,15 @@
         player.src = url;
         player.play().catch(finish);
       });
-    // The conversation as the board draws it at /ask?id=N, put in place of this one.
+    // The conversation as the board draws it now: on Hugo's page the last exchanges, else
+    // the whole thread at /ask?id=N&all=1, put in place of this one.
     const swap = async (id, mine) => {
-      const page = await fetch(`/ask?id=${id}`, { credentials: "same-origin" });
+      if (document.querySelector(".hv")) {
+        if (mine === turn) await refreshHugo(id);
+        followCall(bar.dataset.state);
+        return;
+      }
+      const page = await fetch(`/ask?id=${id}&all=1`, { credentials: "same-origin" });
       if (!page.ok || mine !== turn) return;
       const fresh = new DOMParser().parseFromString(await page.text(), "text/html");
       const convo = document.querySelector(".convo");
@@ -404,29 +657,14 @@
         if (!part.classList.contains("composer")) part.remove();
       });
       parts.forEach((part) => convo.insertBefore(document.adoptNode(part), composer));
-      // The conversation this page asks in, as the board drew it now.
-      const form = composer.querySelector("form.input");
-      const freshForm = fresh.querySelector("form.input");
-      if (form && freshForm) {
-        form.dataset.conversation = freshForm.dataset.conversation;
-        form.querySelector('input[name="conversation"]')?.remove();
-        const kept = freshForm.querySelector('input[name="conversation"]');
-        if (kept) form.prepend(document.adoptNode(kept));
-      }
-      history.replaceState(null, "", `/ask?id=${id}`);
+      followForm(fresh);
+      history.replaceState(null, "", `/ask?id=${id}&all=1`);
       const canvas = document.getElementById("hugo");
       if (canvas) drawHugo(canvas);
       followCall(bar.dataset.state);
       toNewest(convo);
     };
-    const answered = async (id, mine) => {
-      const until = performance.now() + GIVE_UP;
-      while (mine === turn && performance.now() < until) {
-        const r = await fetch(`/ask/voice/status?id=${id}`, { credentials: "same-origin" });
-        if (r.ok && (await r.json()).status !== "pending") return;
-        await pause(POLL);
-      }
-    };
+    const answered = (id, mine) => finished(id, () => mine === turn);
     // The microphone is open again only to listen: see send.
     const next = async (mine) => {
       if (mine !== turn) return;
@@ -492,12 +730,12 @@
       next(mine);
     };
 
-    const begin = async (how) => {
+    const begin = async (how, from = button) => {
       end();
       mode = how;
       const mine = turn;
       if (how === "hold") {
-        button.classList.add("held");
+        from.classList.add("held");
         input.placeholder = "Listening: let go to ask";
       }
       try {
@@ -544,6 +782,7 @@
       if (mode !== "hold" || released) return;
       released = true;
       button.classList.remove("held");
+      talk?.classList.remove("held");
       input.placeholder = "Ask Hugo";
       if (recorder) send();
     };
@@ -559,9 +798,35 @@
       if (player.paused) prime(); // a keyboard press has no pointerdown
       begin("call");
     });
+    // The microphone on Hugo's page records while it is held, and asks when let go; from
+    // the keyboard, one press starts it and the next asks.
+    let skipTalk = false;
+    talk?.addEventListener("pointerdown", (e) => {
+      if (mode) return;
+      prime();
+      released = false;
+      skipTalk = true;
+      talk.setPointerCapture?.(e.pointerId);
+      begin("hold", talk);
+    });
+    talk?.addEventListener("pointerup", letGo);
+    talk?.addEventListener("pointercancel", letGo);
+    talk?.addEventListener("contextmenu", (e) => e.preventDefault());
+    talk?.addEventListener("click", () => {
+      if (skipTalk) {
+        skipTalk = false;
+        return;
+      }
+      if (mode === "hold") letGo();
+      else if (!mode) {
+        if (player.paused) prime();
+        released = false;
+        begin("hold", talk);
+      }
+    });
     hangup.addEventListener("click", () => end());
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && !bar.hidden) end();
+      if (e.key === "Escape" && !e.defaultPrevented && !bar.hidden) end();
     });
   };
 
@@ -591,8 +856,17 @@
     }
     const canvas = document.getElementById("hugo");
     if (canvas) drawHugo(canvas);
+    // Escape closes an answer's card first; only with no card open does it end a call.
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && closeCard()) e.preventDefault();
+    });
+    wireCard();
+    fitStrip();
+    document.fonts?.ready.then(fitStrip);
+    window.addEventListener("resize", fitStrip);
     const call = document.getElementById("call");
     if (call) wireCall(call);
     toNewest(document.querySelector(".convo"));
+    watchHugo();
   });
 })();

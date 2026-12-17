@@ -51,7 +51,8 @@ This file is the project's committed home for project-intrinsic agent knowledge:
   Screenshots and tests use the made-up mailbox in `tests/board_world.py` (`uv run python -m tests.board_demo`), never real mail.
 - Screen plans (`src/hugo/screens/`) answer Ask Hugo's free questions: the board stores the question (`questions`; an event and raw_log carry only its id) and the worker's `AskJob` plans it with `skills/screen-plan.md`, which sees the question only, checks it with `catalog.plan_problems`, fetches with the read-only `tools`, writes a first-person reply with `skills/screen-reply.md` that `planner.reply_problems` checks against what was fetched, and stores data that `render` draws under the reply; `screens/answer.py` is that one path, for the job and the eval alike.
   Small talk is answered by code before any plan (`screens/chat.py`), only when every word is small talk; Hugo speaks as "I", never "Hugo".
-  Questions belong to `conversations`, which the board shows as a thread with New chat and History.
+  Questions belong to `conversations`: Ask Hugo shows Hugo, the last two exchanges, and an answer's blocks on a card over Hugo, and History (`/ask?all=1`) shows the whole thread with New chat.
+  A reply line shows only a stored reply, so nothing the model wrote appears before its checks pass.
   `catalog`, `tools`, `render`, and `store` are the board's side and never import `hugo.model`; the skill's schema must equal `catalog.plan_schema()`.
   The skill loader keeps only numbered lines of a Steps section, so anything the model must read there, such as the catalog, is a numbered step.
   `hugo screens eval` measures the planner on `evals/screen-questions/` against a made-up world (`uv run python -m tests.board_demo --world DIR`), never the real `state.db`.
