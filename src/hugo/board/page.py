@@ -9,7 +9,6 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from html import escape
-from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from hugo.board import money
@@ -715,15 +714,19 @@ def _from(name: str, address: str) -> str:
 
 
 def _mail_excerpt(card: Decision) -> str:
+    return _paper(card.folder, card.sender_name, card.sender, card.subject, card.excerpt)
+
+
+def _paper(folder: str, name: str, address: str, subject: str, excerpt: str | None) -> str:
     """The email as a sheet of paper: its headers, then the start of its visible text when the
     ledger kept one. Rows from before it did show the headers alone."""
-    text = f"<p>{_e(card.excerpt)}</p>" if card.excerpt else ""
+    text = f"<p>{_e(excerpt)}</p>" if excerpt else ""
     return (
         '<div class="mail">'
-        f'<span class="where">{_e(card.folder)}</span>'
+        f'<span class="where">{_e(folder)}</span>'
         '<div class="hdr">'
-        f"<span>From</span><b>{_from(card.sender_name, card.sender)}</b>"
-        f"<span>Subject</span><b>{_e(card.subject or '(no subject)')}</b>"
+        f"<span>From</span><b>{_from(name, address)}</b>"
+        f"<span>Subject</span><b>{_e(subject or '(no subject)')}</b>"
         f"</div>{text}</div>"
     )
 
@@ -1219,23 +1222,23 @@ def answer(question: str, data: Hub, ctx: Context) -> str:
 # --- Email ------------------------------------------------------------------------------------
 
 
-def _said(row: MailRow) -> str:
-    if row.status == "needs_owner":
-        return '<span class="tag key">needs you</span>'
-    if row.status == "model_error":
-        return '<span class="tag key">model down</span>'
-    return f'<span class="tag">{_e(LABEL_WORDS.get(row.label or "", row.label or ""))}</span>'
-
-
 def _goes(row: MailRow) -> str:
+    """Where the email went, or would go on a dry run."""
     if row.moved_to:
-        return f"Moved to {row.moved_to}"
+        return row.moved_to
     if row.planned_folder:
         return row.planned_folder
-    return "Stays"
+    return f"stays in {row.folder}"
 
 
-def email_page(data: Hub, ctx: Context, *, show: str) -> str:
+def _sender_name(row: MailRow) -> str:
+    return sender_parts(row.sender_name, row.sender)[0] or row.sender
+
+
+def email_page(data: Hub, ctx: Context, *, selected: int | None) -> str:
+    """Last night's sort as a list beside one email: what needs the owner first, then each
+    label Hugo used, folded, with where its emails went. The picked email shows what Hugo
+    said, where it is, and the start of its text, with one action."""
     run = data.run
     if run is None:
         main = (
@@ -1243,50 +1246,148 @@ def email_page(data: Hub, ctx: Context, *, show: str) -> str:
             '<p class="lead">Hugo has not sorted any mail yet. The nightly run fills this in.</p>'
         )
         return shell("Email - The Hub", "email", data, ctx, main)
-    labels = run.labels
-    filters = [("all", "All", len(run.rows)), ("needs", "Need you", run.sent_to_owner)]
-    filters += [
-        (label, LABEL_NAMES[label], labels[label]) for label in LABEL_NAMES if labels.get(label)
-    ]
-    if show not in {key for key, _, _ in filters}:
-        show = "all"
-    tabs = "".join(
-        f'<a href="/email{"" if key == "all" else "?show=" + quote(key)}" '
-        f'class="{"on" if key == show else ""}"{" aria-current=page" if key == show else ""}>'
-        f'{_e(text)}<span class="count">{n}</span></a>'
-        for key, text, n in filters
-    )
-    rows = [
-        r
-        for r in run.rows
-        if show == "all"
-        or (show == "needs" and r.needs_owner)
-        or (not r.needs_owner and r.label == show)
-    ]
-    body = "".join(
-        "<tr>"
-        f'<td><span class="clip from" title="{_e(sender_label(r.sender_name, r.sender))}">'
-        f"{_from(r.sender_name, r.sender)}</span></td>"
-        f'<td class="sub"><span class="clip" title="{_e(r.subject)}">'
-        f"{_e(r.subject or '(no subject)')}</span></td>"
-        f"<td>{_said(r)}</td>"
-        f'<td class="sub">{_e(_goes(r))}</td>'
-        f'<td class="stamp">{_e(clock(r.updated_at, ctx))}</td>'
-        "</tr>"
-        for r in rows
-    )
+    rows = run.rows
+    needs = [r for r in rows if r.needs_owner]
+    picked = next((r for r in rows if r.id == selected), None)
+    if picked is None:
+        picked = needs[0] if needs else (rows[0] if rows else None)
+    at = clock(run.started_at, ctx)
     if run.dry_run:
-        lead = f"{_run_title(run, ctx)}'s dry run, nothing was moved"
+        lead = (
+            f"{_run_title(run, ctx)}'s dry run sorted {_plural(len(rows), 'email')} at {at}. "
+            "Nothing was moved"
+        )
     else:
-        lead = f"{_run_title(run, ctx)}'s live run, {_plural(run.moved, 'email')} moved"
+        lead = (
+            f"{_run_title(run, ctx)}'s live run sorted {_plural(len(rows), 'email')} at {at}, "
+            f"{_plural(run.moved, 'email')} moved"
+        )
+    record = _email_record(picked, ctx) if picked is not None else ""
     main = (
-        "<h1>Email</h1>"
-        f'<p class="lead">{_e(lead)}</p>'
-        f'<nav class="filters" aria-label="Filter by label">{tabs}</nav>'
-        '<div class="table"><table><thead><tr><th>From</th><th>Subject</th><th>Hugo said</th>'
-        f"<th>Would go to</th><th>Time</th></tr></thead><tbody>{body}</tbody></table></div>"
+        f'<h1>Email</h1><p class="lead">{_e(lead)}</p>'
+        f'<div class="dgrid">{_email_list(rows, needs, picked, ctx)}{record}</div>'
     )
     return shell("Email - The Hub", "email", data, ctx, main)
+
+
+def _mail_item(row: MailRow, picked: MailRow | None, ctx: Context, why: str = "") -> str:
+    on = picked is not None and row.id == picked.id
+    return (
+        f'<a class="q{" on" if on else ""}" href="/email?m={row.id}"'
+        f"{' aria-current="true"' if on else ''}>"
+        f'<span class="t">{_e(_sender_name(row))}</span>'
+        f'<span class="stamp">{_e(clock(row.updated_at, ctx))}</span>'
+        f'<span class="s">{_e(row.subject or "(no subject)")}</span>'
+        + (f'<span class="x">{_e(why)}</span>' if why else "")
+        + "</a>"
+    )
+
+
+def _email_list(
+    rows: list[MailRow], needs: list[MailRow], picked: MailRow | None, ctx: Context
+) -> str:
+    need_rows = "".join(
+        _mail_item(
+            r,
+            picked,
+            ctx,
+            "Hugo was unsure" if r.status == "needs_owner" else "the model was down",
+        )
+        for r in needs
+    )
+    need_block = (
+        f'<div class="qlist">{need_rows}</div>'
+        if need_rows
+        else '<p class="empty pad">Nothing needs you.</p>'
+    )
+    groups = []
+    sorted_rows = [r for r in rows if not r.needs_owner]
+    for label, name in LABEL_NAMES.items():
+        members = [r for r in sorted_rows if r.label == label]
+        if not members:
+            continue
+        places = {_goes(r) for r in members}
+        place = places.pop() if len(places) == 1 else "several places"
+        opened = picked is not None and any(r.id == picked.id for r in members)
+        items = "".join(_mail_item(r, picked, ctx) for r in members)
+        groups.append(
+            f'<details class="grp"{" open" if opened else ""}><summary>'
+            f'<span class="t">{_e(name)}</span><span class="w">{_e(place)}</span>'
+            f'<span class="n">{len(members)}</span>{_icon("right")}</summary>'
+            f'<div class="qlist">{items}</div></details>'
+        )
+    return (
+        '<section class="sheet queue" aria-labelledby="needs-h">'
+        '<div class="sheet-head"><h2 id="needs-h">Needs you</h2>'
+        f'<span class="note">{len(needs)}</span></div>{need_block}'
+        '<div class="sheet-head ruled"><h2>Sorted</h2>'
+        f'<span class="note">{len(sorted_rows)}</span></div>'
+        f'<div class="groups">{"".join(groups)}</div></section>'
+    )
+
+
+def _email_record(row: MailRow, ctx: Context) -> str:
+    when = day(row.updated_at, ctx.zone)
+    if row.needs_owner:
+        state = "Needs you"
+        unsure = row.status == "needs_owner"
+        facts = [
+            (
+                "Hugo said",
+                "Unsure" if unsure else "No answer",
+                "after its checks" if unsure else "the model was down",
+            ),
+            ("Where it is", row.folder, "nothing moved"),
+            ("Waiting in", "Decisions", "your label teaches Hugo"),
+        ]
+        foot = (
+            '<span class="note">Hugo needs your label for this one</span>'
+            f'<a class="btn primary" href="/decisions?d=m{row.id}">Choose a label</a>'
+        )
+    else:
+        state = "Sorted"
+        said = LABEL_NAMES.get(row.label or "", row.label or "")
+        if row.moved_to:
+            where, line = row.moved_to, f"moved from {row.folder}"
+        elif row.planned_folder:
+            where, line = row.folder, f"would go to {row.planned_folder}"
+        else:
+            where, line = row.folder, "it stays where it is"
+        who = {"model": f"{ctx.model}", "code": "code"}.get(row.decided_by, row.decided_by)
+        facts = [
+            ("Hugo said", said, "its checks passed"),
+            ("Where it is", where, line),
+            ("Decided by", who, "on this PC"),
+        ]
+        choices = "".join(
+            _choice(f"label:{label}", name, pick=False, required=n == 0)
+            for n, (label, name) in enumerate(
+                (k, v) for k, v in LABEL_NAMES.items() if k != row.label
+            )
+        )
+        foot = (
+            '<details class="fix"><summary class="btn">Not right</summary>'
+            f'<form method="post" action="/email/{row.id}" class="decide">'
+            f'<input type="hidden" name="csrf" value="{_e(ctx.csrf)}">'
+            '<fieldset class="choices grid"><legend class="sub-h">The right label</legend>'
+            f"{choices}</fieldset>"
+            '<div class="actions"><span class="note">Nothing moves, Hugo learns your label</span>'
+            '<button type="submit" class="btn primary">Save label</button></div></form>'
+            "</details>"
+            '<span class="note">Wrong label? Teach Hugo, nothing moves</span>'
+        )
+    return (
+        '<section class="sheet record" aria-labelledby="mail-h">'
+        f'<div class="record-head"><div><p class="eyebrow">{state} · {_e(when)} · '
+        f"{_e(clock(row.updated_at, ctx))}</p>"
+        f'<h2 id="mail-h">{_e(row.subject or "(no subject)")}</h2>'
+        f'<p class="lead">From {_e(_sender_name(row))}</p></div></div>'
+        f"{_facts(facts)}"
+        '<div class="sheet-body"><h3 class="sub-h">Email</h3>'
+        f"{_paper(row.folder, row.sender_name, row.sender, row.subject, row.excerpt)}"
+        '<p class="fine">The first lines Hugo kept. Images are never loaded</p></div>'
+        f'<div class="sheet-foot mail-foot">{foot}</div></section>'
+    )
 
 
 # --- Jobs -------------------------------------------------------------------------------------

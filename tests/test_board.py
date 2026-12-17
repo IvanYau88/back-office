@@ -199,7 +199,7 @@ def test_the_token_must_be_long_and_present() -> None:
 
 def test_every_page_escapes_what_came_from_email(board: Board) -> None:
     board.sign_in()
-    for path in [*PAGES, "/ask?q=today", "/ask?q=sort", "/ask?q=overdue", "/email?show=promo"]:
+    for path in [*PAGES, "/ask?q=today", "/ask?q=sort", "/ask?q=overdue", "/email?m=1"]:
         status, _, page = board.request("GET", path)
         assert status == 200, path
         assert "<script>" not in page, path  # a subject or company can never run as code
@@ -225,10 +225,10 @@ def test_names_and_excerpts_are_escaped_wherever_they_show(board: Board) -> None
     board.sign_in()
     _, _, today = board.request("GET", "/ask?q=today")
     assert f"Move {PRIZE_FROM} to Hugo/Promo" in today, today  # Waiting on you
-    _, _, email = board.request("GET", "/email")
-    assert (
-        f'">{PRIZE_NAME} <span class="addr">&lt;winner@sunny-prize.example&gt;</span></span>'
-        in (email)
+    _, _, email = board.request("GET", f"/email?m={message_id(board, 107)}")
+    assert f'<span class="t">{PRIZE_NAME}</span>' in email  # the list shows the name alone
+    assert f'<b>{PRIZE_NAME} <span class="addr">&lt;winner@sunny-prize.example&gt;</span></b>' in (
+        email
     )
     _, _, card = board.request("GET", f"/decisions?d=a{board.ids['action:107']}")
     assert f'<b>{PRIZE_NAME} <span class="addr">&lt;winner@sunny-prize.example&gt;</span></b>' in (
@@ -267,8 +267,9 @@ def test_a_row_from_before_excerpts_shows_the_card_without_one(board: Board) -> 
 
 def test_a_sender_without_a_display_name_shows_the_address(board: Board) -> None:
     board.sign_in()
-    _, _, email = board.request("GET", "/email")
-    assert ">billing@cityline.example</span></td>" in email
+    _, _, email = board.request("GET", f"/email?m={message_id(board, 106)}")
+    assert '<span class="t">billing@cityline.example</span>' in email
+    assert "<b>billing@cityline.example</b>" in email  # no address repeated after it
 
 
 def test_approve_is_disabled_while_live_moves_are_off(board: Board) -> None:
@@ -668,16 +669,41 @@ def test_later_areas_never_show_a_number(board: Board) -> None:
     assert 'data-later="Car"' not in home  # no Later tiles on Home
 
 
-def test_the_email_page_filters_by_label(board: Board) -> None:
+def test_the_email_page_lists_what_needs_you_then_each_label(board: Board) -> None:
     board.sign_in()
     _, _, page = board.request("GET", "/email")
-    assert "Last night&#x27;s dry run, nothing was moved" in page
-    assert page.count("<tr>") == 9  # the header row and eight emails
-    _, _, promo = board.request("GET", "/email?show=promo")
-    assert promo.count("<tr>") == 3
-    _, _, needs = board.request("GET", "/email?show=needs")
-    assert needs.count("<tr>") == 2
-    assert "needs you" in needs
+    assert "Last night&#x27;s dry run sorted 8 emails at 02:30. Nothing was moved" in page
+    needs = page[page.index('id="needs-h"') : page.index('class="sheet-head ruled"')]
+    assert "Alex Moreno" in needs
+    assert needs.count('<a class="q') == 1
+    assert page.count('<details class="grp"') == 6  # one per label Hugo used
+    assert re.search(
+        r'<span class="t">Promo</span><span class="w">Hugo/Promo</span>'
+        r'<span class="n">2</span>',
+        page,
+    )
+    # With nothing picked, the first email that needs you is open, with its way to Decisions.
+    assert f'href="/decisions?d=m{message_id(board, 105)}">Choose a label</a>' in page
+    _, _, bill = board.request("GET", f"/email?m={message_id(board, 106)}")
+    assert '<details class="grp" open><summary><span class="t">Receipts and bills' in bill
+    assert "Not right" in bill
+    assert 'value="label:receipts_bills"' not in bill  # Hugo's own label is not offered
+
+
+def test_not_right_records_a_correction_and_moves_nothing(board: Board) -> None:
+    board.sign_in()
+    bill = message_id(board, 106)
+    moves = board.query("SELECT count(*) FROM pending_actions")[0][0]
+    status, headers, _ = board.post(f"/email/{bill}", choice="label:important")
+    assert (status, headers["Location"]) == (303, f"/email?m={bill}")
+    rows = board.query("SELECT hugo_label, label, source FROM corrections")
+    assert [tuple(r) for r in rows] == [("receipts_bills", "important", "owner")]
+    assert board.query("SELECT count(*) FROM pending_actions")[0][0] == moves
+    _, _, page = board.request("GET", f"/email?m={bill}")
+    assert "Saved: important. Hugo learns from it." in page
+    board.post(f"/email/{bill}", choice="label:nonsense")
+    _, _, page = board.request("GET", f"/email?m={bill}")
+    assert "Pick a label first." in page
 
 
 def test_the_fixed_questions_never_call_the_model(

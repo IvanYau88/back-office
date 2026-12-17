@@ -111,6 +111,7 @@ SECURITY_HEADERS = {
     "Cross-Origin-Opener-Policy": "same-origin",
 }
 _DECISION = re.compile(r"/decisions/(?P<kind>[ame])(?P<id>[1-9]\d{0,9})")
+_EMAIL = re.compile(r"/email/(?P<id>[1-9]\d{0,9})")
 PAGES = ("/", "/decisions", "/ask", "/email", "/jobs", "/money", "/settings")
 MONEY_FORMS = ("/money/account", "/money/buy", "/money/sell", "/money/cash")
 VOICE = "/ask/voice"  # POST one utterance; GET .../status, .../reply, .../hush
@@ -409,7 +410,7 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                     view=view,
                 )
             pages: dict[str, Callable[[], str]] = {
-                "/email": lambda: email_page(data, ctx, show=args.get("show", "all")),
+                "/email": lambda: email_page(data, ctx, selected=_number(args.get("m"))),
                 "/jobs": lambda: jobs_page(data, ctx),
                 "/money": lambda: money_page(data, ctx, account=args.get("account")),
                 "/settings": lambda: settings_page(
@@ -449,6 +450,7 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                 session = app.session(self._sid())
                 assert session is not None  # _refuse_post checked it
                 match = _DECISION.fullmatch(path)
+                email = _EMAIL.fullmatch(path)
                 if path == "/outbox/seen":
                     session.flash = self._seen()
                     self._redirect("/")
@@ -471,6 +473,13 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                     self._redirect(
                         "/decisions" if form.get("do") == "later" else f"/decisions?d={key}"
                     )
+                elif email is not None:
+                    # "Not right" on a sorted email: the owner's label, as a correction.
+                    # Nothing moves; it is the same path as a label decision.
+                    message_id = int(email.group("id"))
+                    with app.brain() as brain:
+                        session.flash = self._label(brain, message_id, form.get("choice", ""))
+                    self._redirect(f"/email?m={message_id}")
                 else:
                     self._plain(HTTPStatus.NOT_FOUND, "not found\n")
 

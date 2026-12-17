@@ -265,6 +265,35 @@ a.row:hover .t { color: var(--accent); }
 .record .actions .btns { display: flex; gap: 8px; margin-left: auto; }
 .record .actions .note { font-size: 13px; color: var(--t3); }
 .decide > input + .sheet-foot { border-top: 0; }  /* a stuck job has no body */
+/* Email: the list's second heading, the folded labels, and "Not right" opening in place. */
+.sheet-head.ruled { border-top: 1px solid var(--line); }
+.groups { display: flex; flex-direction: column; gap: 2px; padding: 8px; }
+.grp summary { display: grid; grid-template-columns: minmax(0, 1fr) auto auto 16px; gap: 12px;
+  align-items: center; min-height: 40px; padding: 0 12px; border-radius: 8px; cursor: pointer;
+  list-style: none; transition: background-color 150ms var(--ease); }
+.grp summary::-webkit-details-marker { display: none; }
+.grp summary:hover { background: var(--raised); }
+.grp summary .t { color: var(--t1); }
+.grp summary .w { font-size: 12px; color: var(--t3); overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; }
+.grp summary .n { font: 13px var(--mono); color: var(--t2); }
+.grp summary .i { width: 14px; height: 14px; color: var(--t3); transition: transform 150ms var(--ease); }
+.grp[open] summary .i { transform: rotate(90deg); }
+.grp .qlist { padding: 2px 0 4px 12px; }
+.fine { margin: -12px 0 0; font-size: 12px; color: var(--t3); }
+.mail-foot { flex-wrap: wrap; }
+.mail-foot > .note { order: -1; font-size: 13px; color: var(--t3); }
+.mail-foot > .btn { margin-left: auto; }
+.fix { margin-left: auto; }
+.fix > summary { list-style: none; }
+.fix > summary::-webkit-details-marker { display: none; }
+.fix[open] { flex-basis: 100%; margin: 0; }
+.fix[open] > summary { display: none; }
+.fix + .note { display: block; }
+.fix[open] + .note { display: none; }
+.fix .decide { padding: 8px 0; }
+.fix .choices { margin-bottom: 16px; }
+.fix .actions .note { font-size: 13px; color: var(--t3); margin-right: auto; }
 
 /* --- Ask Hugo ---------------------------------------------------------------------------- */
 /* The page scrolls, not the thread: the composer (or a call's bar) stays at the bottom of the
