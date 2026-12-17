@@ -1,0 +1,49 @@
+<!doctype html><html><head><meta charset="utf-8"><style>@font-face{font-family:Geist;src:url(../../../src/hugo/board/static/fonts/Geist-Regular.woff2);font-weight:400}@font-face{font-family:Geist;src:url(../../../src/hugo/board/static/fonts/Geist-Medium.woff2);font-weight:500}@font-face{font-family:GM;src:url(../../../src/hugo/board/static/fonts/GeistMono-Regular.woff2)}
+:root{--t1:#ededed;--t2:#a1a1a6;--t3:#85858b;--line:rgba(237,237,237,.08);--acc:#7cc4ef}
+*{box-sizing:border-box}body{margin:0;width:1440px;height:900px;overflow:hidden;color:var(--t1);font:400 15px/22px Geist,sans-serif;
+background:radial-gradient(circle at 50% 37%,#15283b 0%,#0b1520 22%,#070a10 52%,#040507 100%);position:relative}
+.top{position:absolute;top:0;left:0;right:0;height:56px;display:flex;align-items:center;justify-content:space-between;padding:0 28px;color:var(--t3);font:12px GM}
+.top .l{display:flex;gap:18px;align-items:center}.top b{font:500 14px Geist;color:var(--t1)}.top a{color:var(--t3)}
+.ch{position:absolute;left:50%;top:40px;width:960px;height:600px;margin-left:-480px}.ch canvas{width:960px;height:600px}
+.cap{position:absolute;left:0;right:0;top:612px;text-align:center;font:12px GM;color:var(--t3)}
+.strip{position:absolute;left:50%;width:720px;margin-left:-360px;bottom:120px;display:flex;flex-direction:column;gap:10px}
+.r{display:flex;gap:10px;align-items:flex-start}.r.me{justify-content:flex-end}
+.r.me span{background:rgba(237,237,237,.08);padding:7px 14px;border-radius:16px;max-width:70%}
+.r.hu{color:var(--t1)}.r.hu .mk{width:16px;height:16px;flex:none;margin-top:3px;color:var(--acc)}
+.r.old{opacity:.45}.r .tm{font:11px GM;color:var(--t3);margin-left:6px}
+.inp{position:absolute;left:50%;width:720px;margin-left:-360px;bottom:44px;height:56px;border-radius:16px;border:1px solid rgba(124,196,239,.25);
+background:rgba(10,16,24,.75);display:flex;align-items:center;gap:14px;padding:0 10px 0 18px;color:var(--t3);box-shadow:0 0 0 1px rgba(0,0,0,.3)}
+.inp .ph{flex:1}.inp .ic{display:flex;color:var(--t2)}.inp .mic{width:38px;height:38px;border-radius:12px;display:grid;place-items:center;background:rgba(124,196,239,.14);color:var(--acc)}
+.inp.rec{border-color:rgba(124,196,239,.6)}.inp.rec .ph{color:var(--t1)}
+.wave{display:flex;gap:3px;align-items:center}.wave i{width:3px;border-radius:2px;background:var(--acc)}
+.mk.spin{color:#ffa060}
+.card{position:absolute;left:50%;top:110px;width:620px;margin-left:-310px;background:rgba(25,25,27,.92);border:1px solid var(--line);border-radius:18px;padding:20px 22px;backdrop-filter:blur(8px)}
+.card h3{margin:0 0 2px;font-size:17px;font-weight:500}.card .o{font:12px GM;color:var(--t3);margin-bottom:14px}
+.card .rows .rw{display:flex;justify-content:space-between;padding:10px 0;border-top:1px solid var(--line);font-size:14px}.card .rows .rw span:last-child{font-family:GM;color:var(--t2)}
+.card .x{position:absolute;right:18px;top:16px;color:var(--t3);font-size:18px}
+.card .acts{display:flex;gap:8px;margin-top:16px}.card .acts span{border-radius:10px;padding:8px 14px;font-size:14px;border:1px solid var(--line)}.card .acts .p{background:var(--t1);color:#0b0d10;border-color:transparent}
+.r.hu .tx{flex:1}.r.hu .tx b{font-weight:500}.cur{display:inline-block;width:8px;height:16px;background:var(--acc);margin-left:3px;vertical-align:-2px;opacity:.8}</style></head><body><div class="top"><div class="l"><b>Hugo</b><span>· dry run · next 02:30</span></div><div class="l"><a><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h10"/></svg></a><span>123 waiting on you</span><a>Settings</a></div></div><div class="ch"><canvas class="hg" width="1920" height="1200" data-s="420" data-blur="6" data-pass="2" data-dots="8" data-eh="48" data-hot="0"></canvas></div><div class="cap">idle · 2 things need you</div><div class="strip"><div class="r me old"><span>Hello</span></div><div class="r hu old"><svg class="mk" viewBox="0 0 16 16"><path d="M5 2.5h6l3 5.5-3 5.5H5L2 8z" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="6" y="6.4" width="1.2" height="3.2" rx=".6" fill="currentColor"/><rect x="8.8" y="6.4" width="1.2" height="3.2" rx=".6" fill="currentColor"/></svg><span class="tx">Hi! I'm here. Ask me about your mail, your jobs or your money.</span></div>
+<div class="r me"><span>What's my latest email?</span></div><div class="r hu"><svg class="mk" viewBox="0 0 16 16"><path d="M5 2.5h6l3 5.5-3 5.5H5L2 8z" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="6" y="6.4" width="1.2" height="3.2" rx=".6" fill="currentColor"/><rect x="8.8" y="6.4" width="1.2" height="3.2" rx=".6" fill="currentColor"/></svg><span class="tx">It's from <b>ParcelDesk</b>: your package is out for delivery today. Nothing for you to do.<span class="tm">19:15</span></span></div></div><div class="inp"><span class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5 12.5 20a5 5 0 0 1-7-7L14 4.5a3.5 3.5 0 0 1 5 5L10.5 18a2 2 0 0 1-3-3L15 7.5"/></svg></span><span class="ph">Ask Hugo</span><span class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg></span><span class="mic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span></div><script>
+function geo(){const v=[],e=[],la=6,lo=12;for(let i=1;i<la;i++){const t=Math.PI*i/la;for(let j=0;j<lo;j++){const p=2*Math.PI*j/lo;v.push([Math.sin(t)*Math.cos(p),Math.cos(t),Math.sin(t)*Math.sin(p)]);}}
+for(let i=0;i<la-1;i++)for(let j=0;j<lo;j++){const a=i*lo+j;e.push([a,i*lo+((j+1)%lo)]);if(i<la-2)e.push([a,a+lo]);}return[v,e];}
+const [V,E]=geo();
+function proj(W,H,S,ang){return V.map(([x,y,z])=>{const c=Math.cos(ang),s=Math.sin(ang),t=0.35;const X=x*c+z*s;let Z=-x*s+z*c;const Y=y*Math.cos(t)-Z*Math.sin(t);Z=y*Math.sin(t)+Z*Math.cos(t);const k=3.2/(3.2+Z);return[W/2+X*S*k,H/2+Y*S*k,Z];});}
+function orbit(W,H,n){const m=[];for(let i=0;i<n;i++){const a=0.4+i*2*Math.PI/n;m.push([W/2+Math.cos(a)*W*0.44,H/2+40+Math.sin(a)*H*0.15,i<2]);}return m;}
+function glowDraw(id,hot,eyeH){const cv=id,cx=cv.getContext('2d'),W=cv.width,H=cv.height,S=+cv.dataset.s;
+const ac=hot?[255,150,80]:[124,196,239],core=hot?'255,230,200':'225,245,255';const P=proj(W,H,S,hot?1.0:0.6);
+// halo
+let g=cx.createRadialGradient(W/2,H/2,0,W/2,H/2,W*0.48);g.addColorStop(0,`rgba(${ac},.32)`);g.addColorStop(.45,`rgba(${ac},.10)`);g.addColorStop(1,'rgba(0,0,0,0)');if(!cv.dataset.blur){cx.fillStyle=g;cx.fillRect(0,0,W,H);}
+// mask
+const mk=document.createElement('canvas');mk.width=W;mk.height=H;const m=mk.getContext('2d');m.globalCompositeOperation='lighter';
+const lines=(c)=>{for(const[i,j]of E){const z=(P[i][2]+P[j][2])/2;const a=Math.max(.08,0.95-z*0.9);c.strokeStyle=`rgba(${ac},${a.toFixed(2)})`;c.lineWidth=2.6;c.beginPath();c.moveTo(P[i][0],P[i][1]);c.lineTo(P[j][0],P[j][1]);c.stroke();
+ if(z<0.1){c.strokeStyle=`rgba(${core},${(a*0.95).toFixed(2)})`;c.lineWidth=1.4;c.stroke();}}
+ for(const p of P){const a=Math.max(.2,0.9-p[2]*0.5);c.fillStyle=`rgba(${ac},${a})`;c.beginPath();c.arc(p[0],p[1],4.5,0,7);c.fill();c.fillStyle=`rgba(${core},${a})`;c.beginPath();c.arc(p[0],p[1],1.8,0,7);c.fill();}};
+lines(m);
+const eyes=(c,scale)=>{const q=S/230;for(const d0 of[-34,34]){const dx=d0*q,x=W/2+dx,y=H/2;const r=c.createRadialGradient(x,y,0,x,y,46*scale*q);r.addColorStop(0,`rgba(${core},.95)`);r.addColorStop(.35,`rgba(${ac},.55)`);r.addColorStop(1,'rgba(0,0,0,0)');c.fillStyle=r;c.beginPath();c.arc(x,y,46*scale*q,0,7);c.fill();
+ c.fillStyle='#f6fbff';c.beginPath();c.roundRect(x-9*q,y-eyeH*q/2,18*q,eyeH*q,9*q);c.fill();}};
+eyes(m,1);
+for(const o of orbit(W,H,+cv.dataset.dots)){m.beginPath();m.arc(o[0],o[1],9,0,7);m.lineWidth=3;if(o[2]){m.fillStyle=`rgba(${ac},1)`;m.fill()}else{m.strokeStyle='rgba(160,170,185,.55)';m.stroke()}}
+// blurred passes
+const bl=document.createElement('canvas');bl.width=W;bl.height=H;const b=bl.getContext('2d');b.filter='blur('+(cv.dataset.blur||14)+'px)';b.drawImage(mk,0,0);
+cx.globalCompositeOperation='lighter';for(let k=0;k<(+cv.dataset.pass||5);k++)cx.drawImage(bl,0,0);cx.globalCompositeOperation='source-over';
+cx.drawImage(mk,0,0);}for(const c of document.querySelectorAll('canvas.hg'))glowDraw(c,c.dataset.hot==='1',c.dataset.eh?+c.dataset.eh:48);</script></body></html>
