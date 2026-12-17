@@ -458,6 +458,7 @@ Hugo answers in the first person, with a short reply first and the cards that ba
   The answer stores the fetched data, and the page draws it with The Hub's own CSS and inline SVG, escaping every value.
 - Every answered plan makes a second call (`skills/screen-reply.md`) with the question and what its tools fetched: figures, and the first few rows, such as an email's sender, subject, label, stored excerpt, and whether it needs you, never its body.
   Code keeps the reply only if every number, date, and name in it is in that data, never only in the question, and it never says "Hugo"; otherwise the cards show under "Here's what I found."
+  A sender writes an email's subject, excerpt, and display name, so a reply that repeats four words in a row from them, or a phone number, link, email address, or amount only they give, is retried and then replaced by a line code writes from the address, label, and "needs you" alone (`screens/provenance.py`); the cards still show the email's own text, escaped, in its own column.
   A call speaks the same reply.
   Neither call's answer is copied into `raw_log`, only its keys.
 

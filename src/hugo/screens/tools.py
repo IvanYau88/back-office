@@ -20,6 +20,7 @@ from hugo.board.views import (
     hub,
     last_triage_run,
     sender_label,
+    sender_parts,
 )
 from hugo.brain.mailstate import ACCOUNT
 from hugo.brain.store import Brain
@@ -260,10 +261,13 @@ def emails(brain: Brain, args: Mapping[str, Any], where: Where, hub_: Hub) -> Da
             )
         )
         if len(data.records) < REPLY_ROWS:
+            name, address = sender_parts(r["sender_name"] or "", r["sender"] or "")
+            # `provenance.CODE_KEYS` says which of these the sender controls
             data.records.append(
                 {
                     "Date": _day(r["updated_at"], where),
-                    "From": who,
+                    "From": address or "(no sender)",
+                    **({"Sender name": name} if name else {}),
                     "Subject": r["subject"] or "(no subject)",
                     "Label": word,
                     "Needs you": "yes" if _needs_owner(r["status"], r["label"]) else "no",
@@ -309,6 +313,23 @@ def waiting(brain: Brain, args: Mapping[str, Any], where: Where, hub_: Hub) -> D
         Item(f"{_day(w.at, where)} · {w.area}", w.title, w.detail, w.href)
         for w in found[: _limit(args)]
     ]
+    for w in found[:REPLY_ROWS]:
+        # an email's line holds its sender's name and subject, and a job's its company and role,
+        # quoted from mail: the reply sees them apart, so `provenance` knows them as the sender's
+        record = {"When": _day(w.at, where), "Area": w.area}
+        if w.area == "email":
+            record["What"] = w.action
+            record["From"] = w.sender or "(no sender)"
+            if w.sender_name:
+                record["Sender name"] = w.sender_name
+            record["Subject"] = w.subject or "(no subject)"
+        elif w.area == "jobs":
+            record["What"], record["Company"] = w.action, w.company
+            if w.role:
+                record["Role"] = w.role
+        else:
+            record["What"], record["Detail"] = w.title, w.detail
+        data.records.append(record)
     return data
 
 

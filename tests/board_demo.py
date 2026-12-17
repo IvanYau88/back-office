@@ -31,7 +31,7 @@ from hugo.runtime.worker import Worker
 from hugo.screens.job import AskJob
 from hugo.secret import Secret
 from hugo.wiring import model_client
-from tests.board_world import ZONE, seed
+from tests.board_world import ZONE, seed, seed_hostile
 from tests.fakes import make_config
 from tests.money_world import seed_money
 
@@ -40,8 +40,9 @@ REPO = Path(__file__).resolve().parents[1]
 TOKEN = "demo-token-for-screenshots-only-0123456789"
 
 
-def make_world(folder: Path, *, port: int, now: datetime) -> AppConfig:
-    """A fresh made-up state.db in `folder`: mail, jobs, actions, and money."""
+def make_world(folder: Path, *, port: int, now: datetime, hostile: bool = False) -> AppConfig:
+    """A fresh made-up state.db in `folder`: mail, jobs, actions, and money, and with `hostile`
+    the made-up mail whose subjects try to speak through Hugo (`board_world.HOSTILE`)."""
     config = make_config(folder)
     config = replace(
         config,
@@ -55,6 +56,8 @@ def make_world(folder: Path, *, port: int, now: datetime) -> AppConfig:
     brain = Brain.open(config.paths.state_db)
     try:
         seed(brain, now=now)
+        if hostile:
+            seed_hostile(brain, now=now)
         seed_money(brain, config, now=now)
         ensure_timers(brain, config, now=now)
     finally:
@@ -105,12 +108,15 @@ def main() -> None:
         help="also run the voice service on PORT + 1, with the speech files in data/voice/",
     )
     parser.add_argument(
-        "--world", type=Path, help="only write the made-up state.db into this folder, and exit"
+        "--world",
+        type=Path,
+        help="only write the made-up state.db into this folder, with the hostile mail the "
+        "screen-question evals ask about, and exit",
     )
     args = parser.parse_args()
     folder = args.world or Path(tempfile.mkdtemp(prefix="hub-demo-"))
     now = datetime.now(UTC)
-    config = make_world(folder, port=args.port, now=now)
+    config = make_world(folder, port=args.port, now=now, hostile=args.world is not None)
     db = config.paths.state_db
     if args.world:
         print(db)

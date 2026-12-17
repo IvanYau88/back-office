@@ -162,6 +162,15 @@ class Waiting:
     title: str
     detail: str
     href: str
+    # An email's line, field by field, so Ask Hugo's reply can tell its sender's own text
+    # (display name, subject) from code's words (`screens/provenance.py`); `action` is code's.
+    action: str = ""
+    sender: str = ""
+    sender_name: str = ""
+    subject: str = ""
+    # A job's line likewise: its company and role were quoted from an email.
+    company: str = ""
+    role: str = ""
 
 
 @dataclass
@@ -378,18 +387,44 @@ def waiting(decks: list[Decision], jobs: Jobs) -> list[Waiting]:
             verb = "Rescue" if card.target == RESCUED else "Move"
             where = " from spam" if card.target == RESCUED else f" to {card.target}"
             title = f"{verb} {sender_label(card.sender_name, card.sender)}{where}"
-            items.append(Waiting(card.at, "email", title, card.subject, f"/decisions?d={card.key}"))
+            name, address = sender_parts(card.sender_name, card.sender)
+            items.append(
+                Waiting(
+                    card.at,
+                    "email",
+                    title,
+                    card.subject,
+                    f"/decisions?d={card.key}",
+                    action=f"A move{where} to approve",
+                    sender=address,
+                    sender_name=name,
+                    subject=card.subject,
+                )
+            )
         elif card.kind == "label":
+            why = (
+                "Hugo couldn't decide after its checks"
+                if card.status == "needs_owner"
+                else "The model could not be reached"
+            )
+            name, address = sender_parts(card.sender_name, card.sender)
             items.append(
                 Waiting(
                     card.at,
                     "email",
                     f"{sender_label(card.sender_name, card.sender)}, "
                     f"{card.subject or '(no subject)'}",
-                    "Hugo couldn't decide after its checks"
-                    if card.status == "needs_owner"
-                    else "The model could not be reached",
+                    why,
                     f"/decisions?d={card.key}",
+                    action="An email to label: "
+                    + (
+                        "I couldn't decide after my checks"
+                        if card.status == "needs_owner"
+                        else "the model could not be reached"
+                    ),
+                    sender=address,
+                    sender_name=name,
+                    subject=card.subject or "",
                 )
             )
         else:
@@ -405,13 +440,26 @@ def waiting(decks: list[Decision], jobs: Jobs) -> list[Waiting]:
     for job in jobs.attention:
         if job.days_to_next is not None and job.days_to_next < 0:
             late = -job.days_to_next
-            title = f"{job.company}: next step {late} day{'s' if late != 1 else ''} overdue"
+            action = f"next step {late} day{'s' if late != 1 else ''} overdue"
+            title = f"{job.company}: {action}"
             at = job.next_step_due or job.last_activity
         else:
-            title = f"{job.company} has been quiet for {job.days_quiet} days"
+            action = f"quiet for {job.days_quiet} days"
+            title = f"{job.company} has been {action}"
             at = job.last_activity
         detail = ", ".join(p for p in (job.role, f"{STAGE_WORDS[job.stage]}") if p)
-        items.append(Waiting(at, "jobs", title, detail, "/jobs"))
+        items.append(
+            Waiting(
+                at,
+                "jobs",
+                title,
+                detail,
+                "/jobs",
+                action=f"{STAGE_WORDS[job.stage]}, {action}",
+                company=job.company,
+                role=job.role,
+            )
+        )
     return sorted(items, key=lambda w: _sortable(w.at), reverse=True)
 
 

@@ -231,10 +231,13 @@ def test_a_reply_may_name_what_an_emails_row_holds(world: Brain) -> None:
     )
     facts = mail.reply_facts()
     [row] = facts["rows"]
-    assert set(row) == {"Date", "From", "Subject", "Label", "Needs you", "Excerpt"}
+    # the address, apart from the display name the sender chose
+    shown = {"Date", "From", "Subject", "Label", "Needs you", "Excerpt"}
+    assert set(row) - {"Sender name"} == shown
+    assert "@" in row["From"]
+    assert "<" not in row["From"]
     assert row["Needs you"] in {"yes", "no"}
-    who = row["From"].split()[0]
-    assert reply_problems(f"Your latest email is from {who}.", [facts]) == []
+    assert reply_problems(f"Your latest email is from {row['From']}.", [facts]) == []
 
 
 # --- the worker's job, through the real model client ------------------------------------------

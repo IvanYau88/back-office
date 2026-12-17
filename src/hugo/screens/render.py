@@ -7,6 +7,7 @@ without one a line code wrote introduces the cards.
 This module never imports the model.
 """
 
+import re
 from collections.abc import Sequence
 from html import escape
 
@@ -61,7 +62,7 @@ def answer_html(question: Question, *, first: bool = True) -> str:
         f'<p class="reply">{_e(question.summary)}</p>'
         '<span class="stamp">written by the local model, checked against the figures below</span>'
         if question.summary
-        else f'<p class="reply">{_e(FOUND)}</p>'
+        else f'<p class="reply">{_e(code_line(answer.blocks) or FOUND)}</p>'
     )
     if not answer.blocks:
         return reply
@@ -82,7 +83,39 @@ def reply_text(question: Question) -> str:
         return f"{CANT} {why}"
     if question.answer is None:
         return ""
-    return question.summary or ("" if question.answer.chat else FOUND)
+    if question.summary:
+        return question.summary
+    return "" if question.answer.chat else code_line(question.answer.blocks) or FOUND
+
+
+_SENDER_ADDRESS = re.compile(r"<([^<>\s]+@[^<>\s]+)>\s*$")
+
+
+def code_line(blocks: Sequence[Block]) -> str | None:
+    """The line code writes when no checked reply came back, for an answer led by emails:
+    who the latest is from, its label, and whether it needs the owner. Only code's fields
+    (`provenance.CODE_KEYS`): the sender's address, never a display name, subject, or excerpt.
+    None for any other answer, which keeps `FOUND`."""
+    if not blocks or blocks[0].data.tool != "emails" or not blocks[0].data.records:
+        return None
+    data, latest = blocks[0].data, blocks[0].data.records[0]
+    sender = latest.get("From", "")
+    if "<" in sender:  # an answer stored before the name and the address were apart
+        found = _SENDER_ADDRESS.search(sender)
+        sender = found.group(1) if found else ""
+    if "@" not in sender:
+        return None
+    label = latest.get("Label", "")
+    filed = "I sent it to you" if label == "Sent to you" else f"I filed it as {label.lower()}"
+    total = data.facts().get("Emails", "")
+    if data.title == "Emails" or not total:
+        lead = "Your latest email is"
+    elif total == "1":
+        lead = "I found 1 email. It's"
+    else:
+        lead = f"I found {total} emails. The latest is"
+    needs = "It needs you." if latest.get("Needs you") == "yes" else "It doesn't need you."
+    return f"{lead} from {sender}, and {filed}. {needs}"
 
 
 def card_title(question: Question) -> str:
@@ -323,6 +356,7 @@ __all__ = [
     "answer_html",
     "card_html",
     "card_title",
+    "code_line",
     "refusal_html",
     "reply_text",
 ]

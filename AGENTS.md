@@ -20,6 +20,7 @@ This file is the project's committed home for project-intrinsic agent knowledge:
   - Every model call returns schema-checked JSON (JSON-schema constrained output, then checked by code).
     Facts and numbers always come from code or the owner, never from the model: a model may choose, label, or plan, but every number, date, name, or amount shown or stored is fetched or computed by code.
     Keep each call as narrow as the job allows; triage and job tracking stay one decision per call.
+  - Hugo's own words, written or spoken, never carry text an email's sender (or a feed) wrote: `screens/provenance.py` refuses a reply that repeats it, and its `CODE_KEYS` is the one list of fields code controls.
   - Work counts only after its checks pass.
     A failed check is retried with its exact error at most `max_retries` times (2), and then the item is marked "needs owner" (`needs_owner`).
 - The brain (`src/hugo/brain/`) is `data/state.db`.

@@ -1,8 +1,9 @@
 """What Hugo says aloud on a call, in the first person: the same reply the screen leads with.
 
 That is code's fixed text (small talk, a refusal), or the model's reply that passed its checks,
-which may name an email's sender and subject from what triage stored. Without a reply, a line
-code builds from the stored figures, which code fetched and formatted.
+which may name an email's sender but never repeats text the sender wrote (`screens/provenance`).
+Without a reply, the line code builds from code's own fields (`render.code_line`), or from the
+stored figures, which code fetched and formatted.
 
 The board's side: this never imports the model or the speech libraries.
 """
@@ -10,7 +11,7 @@ The board's side: this never imports the model or the speech libraries.
 import io
 import wave
 
-from hugo.screens.render import CANT, REFUSALS
+from hugo.screens.render import CANT, REFUSALS, code_line
 from hugo.screens.store import INVALID_PLAN, Question
 from hugo.screens.tools import Data
 
@@ -35,6 +36,9 @@ def spoken_reply(question: Question) -> str:
         return PHRASES["failed"]
     if question.summary:
         return question.summary
+    line = code_line(question.answer.blocks)
+    if line is not None:
+        return f"{line} {ON_SCREEN}" if len(question.answer.blocks) > 1 else line
     blocks = [b.data for b in question.answer.blocks]
     if not blocks:
         return ON_SCREEN

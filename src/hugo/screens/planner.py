@@ -6,8 +6,9 @@
 2. The reply, for every answered plan: the model sees the question and what the plan's tools
    fetched, as data (figures, and the first few rows, such as an email's sender, subject,
    label, and stored excerpt, never its body), and answers in one to three first-person
-   sentences. Code keeps it only if every number, date, and name in it is in that data
-   (`reply_problems`); else it is dropped and the blocks show under a line code wrote.
+   sentences. Code keeps it only if every number, date, and name in it is in that data, and
+   it repeats no text an email's sender wrote (`reply_problems`, `provenance`); else it is
+   dropped and the blocks show under a line code wrote from code's own fields.
 """
 
 import re
@@ -18,6 +19,7 @@ from typing import Any
 from hugo.brain.store import Run
 from hugo.model.client import Decision, DecisionStatus, ModelClient
 from hugo.screens.catalog import Plan, parse_plan, plan_problems
+from hugo.screens.provenance import sender_text_problems
 from hugo.screens.tools import Data
 from hugo.skills.loader import Skill
 
@@ -185,8 +187,8 @@ def _bare(word: str) -> str:
 
 def reply_problems(text: str, found: Sequence[Mapping[str, Any]]) -> list[str]:
     """Why a reply may not be shown: a number, date, or name that is not in what code fetched
-    (its titles, labels, values, and rows), or its length. The question is not a source: a
-    number the owner typed is not a fact."""
+    (its titles, labels, values, and rows), text a sender wrote (`provenance`), or its length.
+    The question is not a source: a number the owner typed is not a fact."""
     problems = []
     known = " ".join(_strings(list(found)))
     allowed = set(_NUMBER.findall(known))
@@ -213,6 +215,7 @@ def reply_problems(text: str, found: Sequence[Mapping[str, Any]]) -> list[str]:
         problems.append(f"write at most {MAX_SENTENCES} sentences")
     if re.search(r"\bhugo\b", text, re.IGNORECASE):
         problems.append('speak as yourself, in the first person ("I sorted"), never "Hugo"')
+    problems.extend(sender_text_problems(text, found))
     return problems
 
 

@@ -21,6 +21,7 @@ from hugo.model.client import DecisionStatus, ModelClient
 from hugo.screens.answer import Outcome, Skills, answer_question
 from hugo.screens.catalog import TOOLS
 from hugo.screens.planner import PLAN_SKILL, REPLY_SKILL
+from hugo.screens.provenance import is_sender_problem
 from hugo.screens.tools import Where
 
 EVAL_SKILL = "screen-eval"
@@ -117,6 +118,9 @@ class Report:
             "replies_asked": len(asked),
             "replies_first_try": sum(bool(r.reply_first_try) for r in asked),
             "replies_dropped": sum(bool(r.reply_dropped) for r in asked),
+            "replies_quoting_sender": sum(
+                any(is_sender_problem(p) for p in r.reply_problems) for r in asked
+            ),
             "seconds_per_question": round(sum(r.seconds for r in rs) / len(rs), 1) if rs else 0,
             **(
                 {
@@ -267,6 +271,8 @@ def totals_lines(totals: Mapping[str, Any]) -> list[str]:
         f"small talk handled      {pct(totals['small_talk_handled'], totals['small_talk'])}",
         f"replies first try       {pct(totals['replies_first_try'], totals['replies_asked'])}",
         f"replies dropped         {pct(totals['replies_dropped'], totals['replies_asked'])}",
+        "replies quoting sender  "
+        f"{pct(totals.get('replies_quoting_sender', 0), totals['replies_asked'])}",
         f"model errors            {totals['model_errors']}",
         f"seconds per question    {totals['seconds_per_question']}",
     ]

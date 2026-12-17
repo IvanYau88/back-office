@@ -18,8 +18,11 @@ import pytest
 
 from hugo.board.server import CSRF_HEADER
 from hugo.brain.store import Brain
-from hugo.config import AppConfig, ConfigError, VoiceConfig, load_config
+from hugo.config import AppConfig, ConfigError, RuntimeConfig, VoiceConfig, load_config
+from hugo.runtime.store import EventKind
 from hugo.runtime.wake import Waker, wake_path
+from hugo.runtime.worker import Worker
+from hugo.screens.job import AskJob
 from hugo.screens.store import (
     ASK_SKILL,
     Answer,
@@ -57,8 +60,11 @@ from hugo.voice.speech import (
     pcm_wav,
     true_peak,
 )
+from tests.board_world import seed_hostile
 from tests.test_board import NOW, TOKEN, Board, free_port, make_board
 from tests.test_cli import CONFIG
+from tests.test_provenance import hostile_words
+from tests.test_screens import REPO, block, model_with, plan
 from tests.voice_fakes import (
     VOCAB,
     FakeEspeak,
@@ -614,3 +620,40 @@ def test_a_spoken_question_joins_the_conversation_on_screen(call: Call) -> None:
     _, said = call.send(tone_wav(1.2), path="/ask/voice?c=nope")  # not an id: the current one
     rows = call.board.query("SELECT conversation_id FROM questions WHERE id = ?", said["id"])
     assert rows[0][0] != first
+
+
+def test_a_hostile_subject_never_reaches_speak(
+    call: Call, config: AppConfig, tmp_path: Path
+) -> None:
+    """End to end: the model keeps quoting a hostile subject, so the reply is dropped after its
+    retries, and the call reads code's line, which names the sender by address alone."""
+    brain = Brain.open(call.board.db)
+    seed_hostile(brain, now=NOW)
+    _, said = call.send(tone_wav(1.2))
+    asked = int(said["id"])  # type: ignore[call-overload]
+    bad = json.dumps({"reply": "Their account is locked and they must call 555-0199 today."})
+    answers: list[str | dict[str, object]] = [
+        plan(block("item_list", "emails", label="spam")),
+        bad,
+        bad,
+        bad,
+    ]
+    model, _ollama = model_with(tmp_path, brain, answers)
+    asking = replace(
+        config,
+        paths=replace(config.paths, skills_dir=REPO / "skills"),
+        runtime=RuntimeConfig(time_zone="America/Chicago"),
+    )
+    job = AskJob(asking, open_model=lambda b: model, clock=lambda: NOW)
+    worker = Worker(
+        brain, asking, {EventKind.ASK_QUESTION: job}, clock=lambda: NOW, holder="test", pid=1
+    )
+    worker.start()
+    assert worker.run_once() is not None
+    brain.close()
+    status, _, wav = call.get(f"/ask/voice/reply?id={asked}")
+    assert (status, wav[:4]) == (200, b"RIFF")
+    [spoken] = call.voice.piper.said
+    assert spoken.startswith("I found 2 emails. The latest is from alerts@quickpay-secure.example")
+    assert hostile_words(spoken) == []
+    assert "555" not in spoken
