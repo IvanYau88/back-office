@@ -260,7 +260,7 @@ def test_a_row_from_before_excerpts_shows_the_card_without_one(board: Board) -> 
     board.sign_in()
     _, _, card = board.request("GET", f"/decisions?d=a{board.ids['action:104']}")
     paper = card[card.index('<div class="mail">') :]
-    paper = paper[: paper.index('<ol class="plan">')]
+    paper = paper[: paper.index("<fieldset")]
     assert "ParcelDesk" in paper
     assert "<p>" not in paper  # no placeholder, no empty paragraph
 
@@ -276,7 +276,7 @@ def test_approve_is_disabled_while_live_moves_are_off(board: Board) -> None:
     _, _, card = board.request("GET", f"/decisions?d=a{board.ids['action:102']}")
     assert '<button type="submit" name="do" value="approve" class="btn" disabled>' in card
     assert 'value="approve" class="btn primary"' not in card
-    assert "live moves are off, so Approve is refused" in card
+    assert "Live moves are off, so Approve is refused" in card
     _, _, label = board.request("GET", f"/decisions?d=m{message_id(board, 105)}")
     assert 'value="approve" class="btn primary">Save label' in label  # labelling moves nothing
 
@@ -286,7 +286,7 @@ def test_approve_is_the_primary_button_with_live_moves_on(live_board: Board) -> 
     _, _, card = live_board.request("GET", f"/decisions?d=a{live_board.ids['action:102']}")
     assert 'value="approve" class="btn primary">Approve</button>' in card
     assert " disabled>" not in card
-    assert "nothing moves until you approve" in card
+    assert "Nothing moves until you approve" in card
 
 
 def test_the_owner_name_is_escaped_in_settings(board: Board) -> None:
@@ -433,7 +433,7 @@ def test_approving_is_refused_while_live_moves_are_off(board: Board) -> None:
     assert (status, headers["Location"]) == (303, f"/decisions?d=a{action}")
     _, _, page = board.request("GET", f"/decisions?d=a{action}")
     assert "was not changed: live moves are off" in page
-    assert "live moves are off, so Approve is refused" in page
+    assert "Live moves are off, so Approve is refused" in page
     row = board.query("SELECT status, decided_by FROM pending_actions WHERE id = ?", action)[0]
     assert tuple(row) == ("pending", None)
     assert board.query("SELECT count(*) FROM events WHERE kind = 'action_approved'")[0][0] == 0

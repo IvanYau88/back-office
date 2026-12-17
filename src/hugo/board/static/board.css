@@ -212,8 +212,6 @@ a.row:hover .t { color: var(--accent); }
 .unseen .btn { white-space: nowrap; }
 
 /* --- Decisions --------------------------------------------------------------------------- */
-.deck { max-width: 760px; }
-.meta { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-bottom: 16px; }
 .mail { background: #f3f1ec; color: #1f1b16; border-radius: 12px; padding: 20px 24px;
   margin: 0 0 24px; box-shadow: var(--paper-shadow); border: 1px solid var(--paper-border);
   position: relative; }
@@ -225,11 +223,6 @@ a.row:hover .t { color: var(--accent); }
   line-height: 22px; overflow-wrap: anywhere; }
 .mail .where { position: absolute; top: 20px; right: 24px; font: 12px/16px var(--mono);
   color: #6b6358; }
-.plan { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px; margin: 0 0 24px; }
-.plan li { border-top: 1px solid var(--line2); padding-top: 12px; }
-.plan .stamp { display: block; margin-bottom: 4px; }
-.plan small { display: block; color: var(--t2); font-size: 13px; }
 .decide { margin: 0; }
 .choices { border: 0; padding: 0; margin: 0 0 20px; display: flex; flex-direction: column;
   gap: 4px; min-width: 0; }
@@ -243,11 +236,34 @@ a.row:hover .t { color: var(--accent); }
 .choice .why { margin-left: auto; font-size: 12px; color: var(--accent); white-space: nowrap; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .actions .stamp { margin-right: auto; }
-.pager { display: flex; align-items: center; gap: 12px; margin-top: 20px; color: var(--t3); }
+.pager { display: flex; gap: 8px; flex: none; }
 .pager .arrow { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px;
-  border: 1px solid var(--line); color: var(--t2); transition: background-color 150ms var(--ease); }
-.pager a.arrow:hover { background: var(--raised); color: var(--t1); }
+  background: var(--raised); color: var(--t2); transition: color 150ms var(--ease); }
+.pager a.arrow:hover { color: var(--t1); }
 .pager .arrow.off { opacity: .4; }
+.dgrid { display: grid; grid-template-columns: minmax(0, 340px) minmax(0, 1fr); gap: 20px;
+  align-items: start; }
+.queue .sheet-head .note { font-size: 13px; color: var(--t3); }
+.qlist { display: flex; flex-direction: column; gap: 2px; padding: 8px; }
+.q { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 10px 12px;
+  border-radius: 8px; transition: background-color 150ms var(--ease); }
+.q:hover, .q.on { background: var(--raised); }
+.q .t { color: var(--t1); }
+.q .s { grid-column: 1 / -1; color: var(--t2); font-size: 13px; line-height: 18px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.q .x { grid-column: 1 / -1; color: var(--t3); font-size: 12px; line-height: 16px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.record-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px;
+  padding: 24px; }
+.record-head h2 { font-size: 22px; line-height: 28px; }
+.record-head .lead { margin: 8px 0 0; }
+.numbers.three { grid-template-columns: repeat(3, minmax(0, 1fr)); border-bottom: 1px solid var(--line); }
+.record .stat .v { overflow-wrap: anywhere; }
+.record .sub-h, .record legend.sub-h { display: block; margin: 0 0 12px; padding: 0; font-size: 13px;
+  font-weight: 400; color: var(--t3); }
+.record .choices { margin: 0; }
+.record .actions .btns { display: flex; gap: 8px; margin-left: auto; }
+.record .actions .note { font-size: 13px; color: var(--t3); }
 
 /* --- Ask Hugo ---------------------------------------------------------------------------- */
 /* The page scrolls, not the thread: the composer (or a call's bar) stays at the bottom of the
@@ -747,7 +763,11 @@ table.lots td.mono { font-family: var(--mono); }
   main { padding: 16px 20px 40px; }
   .top { margin-bottom: 20px; }
   .flash { margin-top: 0; }
-  .home, .plan, .grid2 { grid-template-columns: minmax(0, 1fr); }
+  .home, .dgrid, .grid2 { grid-template-columns: minmax(0, 1fr); }
+  .numbers.three { grid-template-columns: minmax(0, 1fr); }
+  .numbers.three .stat { border-left: 0; border-top: 1px solid var(--line); }
+  .numbers.three .stat:first-child { border-top: 0; }
+  .queue { order: 2; }
   .risk { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .choices.grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .head .head-row { flex-direction: column; }

@@ -606,20 +606,81 @@ def _due(job: Job) -> str:
 
 
 def decisions_page(data: Hub, ctx: Context, *, selected: str | None, mailbox: str) -> str:
+    """The queue of everything waiting on the owner beside the one picked: the queue only
+    links, and every answer still posts the card's own form."""
     cards = data.decisions
     if not cards:
         main = (
-            '<div class="deck"><h1>Nothing to decide</h1>'
-            '<p class="lead">When Hugo proposes a move or cannot decide an email, it shows up '
-            "here, one card at a time.</p></div>"
+            "<h1>Decisions</h1>"
+            '<p class="lead">Nothing to decide. When Hugo proposes a move or cannot decide an '
+            "email, it shows up here.</p>"
         )
         return shell("Decisions - The Hub", "decisions", data, ctx, main)
     keys = [c.key for c in cards]
     index = keys.index(selected) if selected in keys else 0
-    card = cards[index]
-    main = f'<div class="deck">{_card(card, index, len(cards), ctx, mailbox)}'
-    main += _pager(keys, index) + "</div>"
+    main = (
+        f'<h1>Decisions</h1><p class="lead">{_e(_deck_summary(cards, ctx))}</p>'
+        f'<div class="dgrid">{_queue(cards, index, ctx)}'
+        f"{_card(cards[index], keys, index, ctx, mailbox)}</div>"
+    )
     return shell("Decisions - The Hub", "decisions", data, ctx, main)
+
+
+def _kind(card: Decision) -> str:
+    if card.kind == "move":
+        return "rescue" if card.target == RESCUED else "move"
+    return card.kind
+
+
+def _deck_summary(cards: list[Decision], ctx: Context) -> str:
+    kinds = [_kind(c) for c in cards]
+    parts = [
+        _plural(kinds.count("move"), "move"),
+        _plural(kinds.count("rescue"), "rescue from spam", "rescues from spam"),
+        _plural(kinds.count("label"), "label"),
+        _plural(kinds.count("stuck"), "stuck job"),
+    ]
+    counts = ", ".join(part for part in parts if not part.startswith("0 "))
+    tail = "Nothing moves until you approve it" if ctx.allow_moves else "Live moves are off"
+    return f"{len(cards)} waiting: {counts}. {tail}"
+
+
+def _queue_title(card: Decision) -> str:
+    kind = _kind(card)
+    if kind == "move":
+        return f"Move to {card.target}"
+    if kind == "rescue":
+        return "Rescue from spam"
+    if kind == "label":
+        return "Choose a label"
+    return f"{JOB_NAMES.get(card.status, card.status)} kept failing"
+
+
+def _queue(cards: list[Decision], index: int, ctx: Context) -> str:
+    rows = []
+    for n, card in enumerate(cards):
+        on = n == index
+        who = (
+            "A job on this PC"
+            if card.kind == "stuck"
+            else (sender_parts(card.sender_name, card.sender)[0] or card.sender)
+        )
+        what = "" if card.kind == "stuck" else (card.subject or "(no subject)")
+        rows.append(
+            f'<a class="q{" on" if on else ""}" href="/decisions?d={card.key}"'
+            f"{' aria-current="true"' if on else ''}>"
+            f'<span class="t">{_e(_queue_title(card))}</span>'
+            f'<span class="stamp">{_e(clock(card.at, ctx))}</span>'
+            f'<span class="s">{_e(who)}</span>'
+            + (f'<span class="x">{_e(what)}</span>' if what else "")
+            + "</a>"
+        )
+    return (
+        '<section class="sheet queue" aria-labelledby="queue-h">'
+        '<div class="sheet-head"><h2 id="queue-h">Queue</h2>'
+        '<span class="note">oldest first</span></div>'
+        f'<nav class="qlist" aria-label="Decisions">{"".join(rows)}</nav></section>'
+    )
 
 
 def _pager(keys: list[str], index: int) -> str:
@@ -632,18 +693,16 @@ def _pager(keys: list[str], index: int) -> str:
         return f'<a class="arrow" href="/decisions?d={key}" aria-label="{label}">{_icon(icon)}</a>'
 
     return (
-        '<nav class="pager" aria-label="Decisions">'
-        f"{arrow(prev_key, 'left', 'Previous')}"
-        f'<span class="mono">{index + 1} of {len(keys)}</span>'
-        f"{arrow(next_key, 'right', 'Next')}</nav>"
+        '<div class="pager">'
+        f"{arrow(prev_key, 'left', 'Previous')}{arrow(next_key, 'right', 'Next')}</div>"
     )
 
 
 def _who_decided(card: Decision, ctx: Context) -> str:
     if card.decided_by == "model":
-        return f'<span class="stamp">decided by {_e(ctx.model)} on this PC</span>'
+        return f"decided by {ctx.model} on this PC"
     if card.decided_by == "code":
-        return '<span class="stamp">decided by code on this PC</span>'
+        return "decided by code on this PC"
     return ""
 
 
@@ -669,14 +728,16 @@ def _mail_excerpt(card: Decision) -> str:
     )
 
 
-def _steps(steps: list[tuple[str, str]]) -> str:
+def _facts(facts: list[tuple[str, str, str]]) -> str:
+    """The decision's three facts, each a label, a value, and a line under it; all escaped."""
     return (
-        '<ol class="plan">'
+        '<div class="numbers three">'
         + "".join(
-            f'<li><span class="stamp">step {n}</span>{_e(title)}<small>{_e(note)}</small></li>'
-            for n, (title, note) in enumerate(steps, 1)
+            f'<div class="stat"><span class="k">{_e(k)}</span><span class="v">{_e(v)}</span>'
+            f'<span class="s">{_e(line)}</span></div>'
+            for k, v, line in facts
         )
-        + "</ol>"
+        + "</div>"
     )
 
 
@@ -689,33 +750,32 @@ def _choice(value: str, text: str, *, pick: bool, required: bool = False) -> str
     )
 
 
-def _card(card: Decision, index: int, total: int, ctx: Context, mailbox: str) -> str:
+def _card(card: Decision, keys: list[str], index: int, ctx: Context, mailbox: str) -> str:
+    """The picked decision: what Hugo asks, three facts code knows, the email on paper, and the
+    choices with their buttons in one form."""
+    kind = _kind(card)
     area = "runtime" if card.kind == "stuck" else "email"
     meta = (
-        '<div class="meta">'
-        f'<span class="stamp">{_e(clock(card.at, ctx))} · {area} · decision {index + 1} of '
-        f"{total}</span>{_who_decided(card, ctx)}</div>"
-    )
-    form_open = (
-        f'<form method="post" action="/decisions/{card.key}" class="decide">'
-        f'<input type="hidden" name="csrf" value="{_e(ctx.csrf)}">'
+        f'<p class="eyebrow">Decision {index + 1} of {len(keys)} · '
+        f"{_e(clock(card.at, ctx))} · {area}</p>"
     )
     later = (
         '<button type="submit" name="do" value="later" class="btn" formnovalidate>Later</button>'
     )
+    who = _who_decided(card, ctx)
     if card.kind == "move":
         label = LABEL_NAMES.get(card.label or "", card.label or "")
-        rescue = card.target == RESCUED
+        rescue = kind == "rescue"
         title = "Rescue this email from spam?" if rescue else f"Move this email to {card.target}?"
         lead = (
             f"{mailbox} put it in {card.folder}. Hugo read it as {label.lower()}"
             if rescue
             else f"Hugo labelled it {label.lower()}"
         )
-        steps = [
-            (f"Move to {card.target}", "Only this email"),
-            (f"Label it {LABEL_WORDS.get(card.label or '', card.label or '')}", "Hugo's answer"),
-            ("Nothing else", "No delete, reply, or unsubscribe"),
+        facts = [
+            ("Hugo said", label, who or "Hugo's answer"),
+            ("Moves to", card.target, f"{'out of' if rescue else 'from'} {card.folder}"),
+            ("Touches", "1 email", "never deletes, replies or unsubscribes"),
         ]
         choices = _choice("move", "Rescue it" if rescue else f"Move it to {card.target}", pick=True)
         choices += _choice("leave", f"Leave it in {'spam' if rescue else card.folder}", pick=False)
@@ -724,9 +784,9 @@ def _card(card: Decision, index: int, total: int, ctx: Context, mailbox: str) ->
                 "label:important", "It's important: teach Hugo, move nothing", pick=False
             )
         note = (
-            "nothing moves until you approve"
+            "Nothing moves until you approve"
             if ctx.allow_moves
-            else "live moves are off, so Approve is refused"
+            else "Live moves are off, so Approve is refused"
         )
         approve = (
             '<button type="submit" name="do" value="approve" class="btn primary">Approve</button>'
@@ -740,21 +800,32 @@ def _card(card: Decision, index: int, total: int, ctx: Context, mailbox: str) ->
         )
     elif card.kind == "label":
         title = "How should Hugo label this email?"
+        unsure = card.status == "needs_owner"
         lead = (
             "Hugo couldn't decide after its checks, so it left the email where it is"
-            if card.status == "needs_owner"
+            if unsure
             else "The model could not be reached, so Hugo left the email where it is"
         )
-        steps = [
-            ("Record your label", "A correction Hugo learns from"),
-            (f"Leave it in {card.folder}", "Nothing moves"),
-            ("Take it off the deck", "It stays in the Email table"),
+        facts = [
+            (
+                "Hugo said",
+                "Unsure" if unsure else "No answer",
+                (
+                    _plural(card.attempts, "try", "tries") + ", then you"
+                    if card.attempts
+                    else "after its checks"
+                )
+                if unsure
+                else "the model was down",
+            ),
+            ("Stays in", card.folder, "nothing moves"),
+            ("Your label", "Teaches Hugo", "a correction it learns from"),
         ]
         choices = "".join(
             _choice(f"label:{label}", name, pick=False, required=n == 0)
             for n, (label, name) in enumerate(LABEL_NAMES.items())
         )
-        note = "nothing moves, Hugo learns your label"
+        note = "Nothing moves, Hugo learns your label"
         buttons = (
             f'{later}<button type="submit" name="do" value="approve" class="btn primary">'
             "Save label</button>"
@@ -764,21 +835,31 @@ def _card(card: Decision, index: int, total: int, ctx: Context, mailbox: str) ->
         title = f"{name} kept failing"
         error = f", last error {card.error}" if card.error else ""
         lead = f"Hugo tried it {_plural(card.attempts, 'time')}{error}"
-        steps = [
-            ("Look on the PC", "Run hugo runtime status"),
-            ("Fix the cause", "Often the model server or the mail login"),
-            ("Hugo carries on", "The next run picks it up"),
+        facts = [
+            ("Tried", _plural(card.attempts, "time"), "then it stopped"),
+            ("Look on the PC", "hugo runtime status", "often the model server or the mail login"),
+            ("Then", "Hugo carries on", "the next run picks it up"),
         ]
         choices = ""
-        note = "nothing to approve here"
+        note = "Nothing to approve here"
         buttons = later
-    body = "" if card.kind == "stuck" else _mail_excerpt(card)
+    body = "" if card.kind == "stuck" else f'<h3 class="sub-h">Email</h3>{_mail_excerpt(card)}'
+    if choices:
+        legend = "Your label" if card.kind == "label" else "Your answer"
+        body += (
+            f'<fieldset class="choices{" grid" if card.kind == "label" else ""}">'
+            f'<legend class="sub-h">{legend}</legend>{choices}</fieldset>'
+        )
     return (
-        f'{meta}<h1>{_e(title)}</h1><p class="lead">{_e(lead)}</p>{body}{_steps(steps)}'
-        f'{form_open}<fieldset class="choices{" grid" if card.kind == "label" else ""}">'
-        f'<legend class="sr">Choices</legend>{choices}'
-        f'</fieldset><div class="actions"><span class="stamp">{_e(note)}</span>{buttons}</div>'
-        "</form>"
+        '<section class="sheet record" aria-labelledby="card-h">'
+        f'<div class="record-head"><div>{meta}<h2 id="card-h">{_e(title)}</h2>'
+        f'<p class="lead">{_e(lead)}</p></div>{_pager(keys, index)}</div>'
+        f"{_facts(facts)}"
+        f'<form method="post" action="/decisions/{card.key}" class="decide">'
+        f'<input type="hidden" name="csrf" value="{_e(ctx.csrf)}">'
+        + (f'<div class="sheet-body">{body}</div>' if body else "")
+        + f'<div class="sheet-foot actions"><span class="note">{_e(note)}</span>'
+        f'<div class="btns">{buttons}</div></div></form></section>'
     )
 
 
