@@ -412,7 +412,7 @@ body:has(.hv) { background: #040507; }
     #040507 100%); }
 .htop { position: relative; z-index: 2; height: 56px; display: flex; align-items: center;
   justify-content: space-between; gap: 16px; padding: 0 28px; color: var(--t3);
-  font: 12px/16px var(--mono); }
+  font: 13px/20px var(--sans); }
 .htop .l { display: flex; align-items: center; gap: 18px; min-width: 0; }
 .htop .l > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .htop a { color: var(--t3); white-space: nowrap; transition: color 150ms var(--ease); }

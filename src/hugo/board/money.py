@@ -583,6 +583,10 @@ def main(page: MoneyPage, *, csrf: str, today: str, account: str | None = None) 
 # --- Home ------------------------------------------------------------------------------------
 
 
+def _plural(n: int, one: str, many: str) -> str:
+    return f"{n} {one if n == 1 else many}"
+
+
 def brief_card(brief: Brief | None, *, stale: bool) -> str:
     if brief is None:
         return ""
@@ -600,7 +604,9 @@ def brief_card(brief: Brief | None, *, stale: bool) -> str:
     )
     if brief.new_matches:
         names = ", ".join(m.ticker for m in brief.new_matches[:6])
-        found = f"{len(brief.new_matches)} new screen match(es): {names}"
+        found = (
+            f"{_plural(len(brief.new_matches), 'new screen match', 'new screen matches')}: {names}"
+        )
     else:
         found = "No new screen matches."
     note = '<p class="flash bad">Prices not updated.</p>' if stale else ""
@@ -620,7 +626,11 @@ def area_card(page: MoneyPage, icon: str) -> str:
         figure, line = "-", "waiting for prices"
     else:
         figure = _compact(page.value)
-        line = "prices not updated" if page.stale else f"{len(page.matches)} screen matches"
+        line = (
+            "prices not updated"
+            if page.stale
+            else _plural(len(page.matches), "screen match", "screen matches")
+        )
     return (
         f'<a class="area" href="/money"><span class="name">{icon}Money</span>'
         f'<span class="figure">{_e(figure)}</span><span class="s">{_e(line)}</span></a>'

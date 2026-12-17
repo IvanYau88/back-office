@@ -821,19 +821,18 @@ def _hugo_top(data: Hub, ctx: Context, view: AskView) -> str:
     """Hugo's own top bar: the name (home), the run mode, History, what waits, and Settings."""
     mode = "moves on approval" if ctx.allow_moves else "dry run"
     nxt = f" · next {_e(soon(data.next_triage, ctx))}" if data.next_triage else ""
-    stopped = "" if data.worker_alive else " · worker stopped"
     worker = "worker running" if data.worker_alive else "worker stopped"
     where = f"&amp;c={view.conversation}" if view.conversation else ""
     waiting = len(data.waiting)
     return (
         '<header class="htop">'
         f'<div class="l"><a class="hw" href="/">Hugo</a>'
-        f'<span class="mono" title="{worker}">· {mode}{nxt}{stopped}</span></div>'
+        f"<span>{worker} · {mode}{nxt}</span></div>"
         f'<div class="l"><a class="hist-link" id="hist-link" href="/ask?all=1{where}" '
         'aria-label="History" title="This conversation in full, and past ones">'
         f"{_icon('lines')}</a>"
-        f'<a class="mono waiting" href="/">{waiting} waiting on you</a>'
-        '<a class="mono" href="/settings">Settings</a></div></header>'
+        f'<a class="waiting" href="/">{waiting} waiting on you</a>'
+        '<a href="/settings">Settings</a></div></header>'
     )
 
 
