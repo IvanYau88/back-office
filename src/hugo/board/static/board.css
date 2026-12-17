@@ -264,6 +264,7 @@ a.row:hover .t { color: var(--accent); }
 .record .choices { margin: 0; }
 .record .actions .btns { display: flex; gap: 8px; margin-left: auto; }
 .record .actions .note { font-size: 13px; color: var(--t3); }
+.decide > input + .sheet-foot { border-top: 0; }  /* a stuck job has no body */
 
 /* --- Ask Hugo ---------------------------------------------------------------------------- */
 /* The page scrolls, not the thread: the composer (or a call's bar) stays at the bottom of the
