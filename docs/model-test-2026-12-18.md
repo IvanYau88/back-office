@@ -56,11 +56,14 @@ Notes:
 - `--n-cpu-moe 20` is the fastest setting that does not spill: it keeps the experts of the first 20 of 40 layers in system RAM and everything else on the GPU.
   With more on the GPU (14 or 18), the card runs out of room and reading a prompt slows by two thirds; with less (24 and up), writing slows.
 - llama-server's automatic fit gave up because the n-gram override is set, so the "no MoE setting" row put the whole model on the card and the driver spilled 9 GiB into system RAM.
+- Ollama runs gemma4 with its own MTP draft (shoot-out note), so gemma's 89.6 is best compared with Qwen4's MTP row (56.8), not its plain row (34.0).
 - The MTP draft writes 1.7 times faster, but it reads prompts 27% slower.
   Hugo's calls are long prompts with short answers (an email decision is under 15 tokens), so the evals used plain `--n-cpu-moe 20`.
   The 128-token speed prompt was forced past its end, which may flatter the draft's acceptance rate.
 - In Hugo's real calls the two models took about the same time per email (2.30 s against 2.40 s), because an email's prompt is short enough that reading dominates; Ask Hugo replies are longer, and there Qwen4 took 7.3 s a question against 4.4 s.
-- `--n-cpu-moe 30` and `--cpu-moe` took Windows available RAM under the 4 GB limit the shoot-out set (to 3.0 and 0.1 GB); each was a 1-minute run and was stopped at once.
+- `--n-cpu-moe 30` and `--cpu-moe` took Windows available RAM under the 4 GB limit the shoot-out set, to 3.0 and 0.06 GB.
+  Nothing watched RAM during those runs: each finished its timed runs and was then stopped by the script.
+  Both settings are unsafe on this PC.
   Gemma on Ollama also went down to 1.6 GB once, which matches the shoot-out's note that Ollama's runner holds about 12 GB of system RAM beside the copy on the card.
 - Unsloth's `--moe-cache-mib` (an expert cache on the GPU) was not tried: at `--n-cpu-moe 20` there is no VRAM left for it, and its natural pairing, `--cpu-moe`, already left almost no RAM free on this PC.
 
@@ -112,14 +115,16 @@ Only counts are reported here, because the dev set is the owner's real mail.
 - Paired compare (`hugo eval compare`), gemma against Qwen4 with thinking off: +0.0 points (95% CI -3.6 to +3.6), each right where the other was wrong on 5 emails, within noise on accuracy; 11 emails changed answer.
 - Where they differ is what matters: gemma's one miss was filed as personal, which still shows, while Qwen4 filed important mail as a receipt, a newsletter, a notification, or cold outreach (and, with thinking on, twice as a promo), which hides it.
 - Qwen4 caught the one scam gemma let through as a newsletter.
-- Gemma's accuracy today (158) is lower than the shoot-out's 163 because the skill is now v9 (the shoot-out used v8); both models here used the same skill and answer key.
+- Gemma's accuracy today (158) is not comparable with the shoot-out's 163: the skill is now v9 (the shoot-out used v8), and the owner's labels changed too (35 important emails then, 40 now).
+  Both models here used the same skill and answer key.
 - As in the shoot-out, the skill was tuned on these emails with gemma, which favours gemma; but missing important mail is the one thing the email sort must not do, and Qwen4 did it 4 to 5 times.
 - Held-out test set: not run.
   The plan was to run it only if Qwen4 was at least as good on dev with no extra important misses, and it had 3 to 4 more.
 
 ## Found along the way
 
-Hugo's worker has not reached its model since the PC started on 2026-12-17 at 07:24, and the 02:30 nightly sort on 2026-12-18 failed with a model error.
+Since the PC started on 2026-12-17 at 07:24, every worker run that needed the model has failed with a model error, including the 02:30 nightly sort on 2026-12-18; the runs logged as done in that time sorted 0 emails.
+After the owner's fix at about 10:53 on 2026-12-18, the worker was restarted, and it still failed the same way at 11:20; at 11:32 port 11434 still answered as the snap Ollama with no models.
 The WSL snap Ollama (0.40.21), which has no models and was inactive on 2026-12-12, now answers on 127.0.0.1:11434 ahead of the Windows Ollama that holds gemma4:12b.
 `hugo model check` with hugo.toml says "model 'gemma4:12b-it-q4_K_M' not found".
 This test did not touch that; the gemma baseline above is the Windows Ollama on a side port, which is what Hugo is configured to use.
