@@ -25,6 +25,8 @@ Pull the default model:
 ollama pull gemma4:12b-it-q4_K_M
 ```
 
+On WSL with mirrored networking, a second Ollama inside WSL (for example the snap) can take port 11434 first and shadow the Windows Ollama: `hugo model check` then says the model is not found, `curl -s 127.0.0.1:11434/api/tags` lists no models, and `ss -ltnp` or `snap services ollama` shows the WSL one; `sudo snap disable ollama` turns it off without deleting anything.
+
 ### First run: `hugo setup`
 
 Run the setup first, in a terminal:
