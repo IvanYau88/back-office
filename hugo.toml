@@ -46,7 +46,8 @@ lease_seconds = 90             # a worker silent this long can be taken over
 # own Discord bot, which needs DISCORD_BOT_TOKEN, DISCORD_OWNER_ID and DISCORD_CHANNEL_ID in
 # .env, and nothing is sent until all three are there. The bot adds a check mark (seen) and an
 # alarm clock (snooze) under each nudge; only the owner's own reactions count.
-channel = "discord"
+# Off at the owner's request on 2026-12-18; set back to "discord" to turn it on.
+channel = "none"
 quiet_hours = "22:00-07:00"  # local times when nothing is sent; held sends go out after
 max_per_day = 6              # sends in any 24 hours, reminders included
 timeout_s = 10.0
