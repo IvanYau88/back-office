@@ -98,9 +98,7 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
 .logo { width: 52px; height: 52px; display: grid; place-items: center; border-radius: 16px;
   margin-bottom: 20px; transition: background-color var(--quick) var(--ease); }
 .logo:hover { background: var(--surface); }
-.logo-mark { width: 36px; height: 36px; display: block; }
-.logo-mark .wire { fill: none; stroke: var(--accent); stroke-width: 1.4; stroke-linecap: round; opacity: .8; }
-.logo-mark .eye { fill: #f4f9fc; }
+.logo-mark { width: 42px; height: 42px; }
 .rail-nav { position: relative; display: flex; flex-direction: column; gap: 6px; }
 .ri { position: relative; width: 52px; height: 48px; display: grid; place-items: center;
   border-radius: 15px; color: var(--t3); background: none; border: 0; padding: 0;
@@ -247,6 +245,50 @@ h2 { font: 500 17px/24px var(--sans); margin: 0; }
 .k-move2, .k-step2 { fill: var(--g3); background: var(--g3); }
 .k-move9, .k-step9, .k-quiet { fill: var(--g4); background: var(--g4); }
 
+/* Hugo small (hugo_mark.py): the wire lantern, front lines bright and back ones faint, each eye
+   in a soft light. Its state is code's: idle blinks now and then, working looks along, waiting
+   on the owner turns its eyes amber. */
+.hm { display: block; fill: none; stroke-linecap: round; overflow: visible; }
+.hm-back { stroke: var(--accent); stroke-opacity: .3; stroke-width: 1; }
+.hm-front { stroke: #a9d8f4; stroke-width: 1.35; }
+.hm-light { fill: url(#hm-blue); }
+.hm-eye { fill: #f6fbff; transform-box: fill-box; transform-origin: center; }
+.hm.waiting .hm-light { fill: url(#hm-amber); }
+.hm.waiting .hm-eye { fill: #ffe9d1; }
+.hm.idle .hm-eye { animation: hm-blink 9s ease-in-out infinite; }
+.hm.working .hm-eyes { animation: hm-look 2.4s ease-in-out infinite alternate; }
+@keyframes hm-blink { 0%, 95%, 100% { transform: none; } 97% { transform: scaleY(.12); } }
+@keyframes hm-look { from { transform: translateX(-1.8px); } to { transform: translateX(1.8px); } }
+
+/* --- Hugo's workplace: a desk's header, "What needs you" and "What I did" (desk.py) -------- */
+.desk-hugo { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 11px 0 4px;
+  border-radius: 999px; background: var(--surface); color: var(--t2);
+  font: 500 12.5px/1 var(--sans); white-space: nowrap; }
+.desk-hugo .hm { width: 24px; height: 24px; }
+.desk-hugo.working { color: var(--accent); }
+.desk-hugo.waiting { color: var(--warn); }
+.desk-head { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 18px; margin: 8px 0 28px; }
+.desk-head .desk-hugo { height: 36px; padding-right: 14px; font-size: 13.5px; }
+.desk-head .desk-hugo .hm { width: 30px; height: 30px; }
+.desk-part { padding: var(--pad); border-radius: var(--r-card); background: var(--glass);
+  border: 1px solid var(--border); box-shadow: var(--highlight), var(--shadow); min-width: 0; }
+.desk-part h2 { display: flex; align-items: baseline; gap: 10px; margin: 0 0 10px; }
+.desk-part h2 .n { font: 13px/18px var(--mono); color: var(--t3); }
+.desk-part .meta { padding-top: 10px; }
+.did { list-style: none; margin: 0; padding: 0; }
+.did li { display: grid; grid-template-columns: 46px minmax(0, 1fr) auto; column-gap: 12px;
+  align-items: baseline; padding: 10px 0; border-top: 1px solid var(--hairline); }
+.did li:first-child { border-top: 0; }
+.did .tm { font: 12.5px/20px var(--mono); color: var(--t3); font-variant-numeric: tabular-nums; }
+.did-t { min-width: 0; color: var(--t2); font-size: 14.5px; line-height: 20px;
+  transition: color var(--quick) var(--ease); }
+.did-t:hover { color: var(--t1); }
+.did .about { max-width: 18ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--t3); font-size: 13px; }
+/* The last thing Hugo did, at the foot of a desk's card on Home. */
+.did.last { margin-top: auto; padding-top: 4px; }
+.did.last li { border-top: 1px solid var(--hairline); padding-bottom: 0; }
+
 /* --- Home --------------------------------------------------------------------------------- */
 .home { max-width: 1640px; }
 .hello { padding: 22px 0 40px; }
@@ -266,8 +308,8 @@ h2 { font: 500 17px/24px var(--sans); margin: 0; }
 .c-jobs { grid-column: 6 / 9; }
 .c-due { grid-column: 9 / 13; }
 .c-sys { grid-column: 1 / -1; }
-.card-h { display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
-  margin-bottom: 16px; }
+.card-h { display: flex; align-items: center; gap: 12px; min-height: 30px; margin-bottom: 16px; }
+.card-h .more-link { margin-left: auto; }
 .card-h h2 { font-size: 17px; }
 .more-link { font-size: 14px; color: var(--accent); white-space: nowrap;
   transition: color var(--quick) var(--ease); }
@@ -552,7 +594,7 @@ a.row:hover .t { color: var(--accent); }
 /* The page scrolls, not the thread: the composer (or a call's bar) stays at the bottom of the
    screen and keeps its own room, so it never covers the end of an answer. The status row, the
    bar above the thread, the thread, and the composer share one centred column (--col). */
-main:has(.chat) { --col: max(40px, calc(50% - 400px)); max-width: none;
+main:has(.chat) { --col: max(8px, calc(50% - 400px)); max-width: none;
   padding-bottom: 0; display: flex; flex-direction: column; }
 main:has(.chat) .top { padding: 0 var(--col); }
 .chat { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr);
@@ -567,43 +609,45 @@ main:has(.chat) .top { padding: 0 var(--col); }
 /* History at the left, a new conversation at the right, above the thread. */
 /* It stays at the top of the screen while the thread scrolls under it. */
 .askbar { display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  min-height: 36px; padding: 0 var(--col); position: sticky; top: 0; z-index: 2;
-  background: var(--bg); }
-.askbar::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 16px;
-  background: linear-gradient(to bottom, var(--bg), transparent); pointer-events: none; }
+  min-height: 40px; padding: 0 var(--col); position: relative; z-index: 2; }
 .hist { position: relative; }
-.hist summary { width: 36px; height: 36px; display: grid; place-items: center; list-style: none;
-  border-radius: 8px; color: var(--t2); cursor: pointer;
+.hist summary { width: 40px; height: 40px; display: grid; place-items: center; list-style: none;
+  border-radius: var(--r-ctl); color: var(--t2); cursor: pointer;
   transition: background-color 150ms var(--ease), color 150ms var(--ease); }
 .hist summary::-webkit-details-marker { display: none; }
-.hist summary:hover, .hist[open] summary { background: var(--raised); color: var(--t1); }
-.hist-list { position: absolute; top: 44px; left: 0; z-index: 5; width: 320px;
-  max-width: calc(100vw - 32px); max-height: min(420px, 60vh); overflow: auto;
-  display: flex; flex-direction: column; gap: 2px; padding: 8px; background: var(--card);
-  border: 1px solid var(--line2); border-radius: 12px; }
+.hist summary:hover, .hist[open] summary { background: var(--surface); color: var(--t1); }
+.hist-list { position: absolute; top: 48px; left: 0; z-index: 5; width: 340px;
+  max-width: calc(100vw - 32px); max-height: min(440px, 60vh); overflow: auto;
+  display: flex; flex-direction: column; gap: 2px; padding: 8px; background: var(--glass-float);
+  border: 1px solid var(--border); border-radius: 18px;
+  box-shadow: var(--highlight), 0 30px 80px rgba(0, 0, 0, .5);
+  backdrop-filter: var(--float-blur); -webkit-backdrop-filter: var(--float-blur); }
 .hist-list > .stamp { padding: 4px 8px 8px; }
-.hist-list .row { display: flex; flex-direction: column; gap: 2px; padding: 8px; border-radius: 8px;
-  color: var(--t1); }
-.hist-list .row:hover, .hist-list .row.on { background: var(--raised); }
+.hist-list .row { display: flex; flex-direction: column; gap: 2px; padding: 9px 10px;
+  border: 0; border-radius: 12px; color: var(--t1); }
+.hist-list .row:hover, .hist-list .row.on { background: var(--surface-2); }
 .hist-list .row .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hist-list .empty { margin: 0; padding: 4px 8px 8px; color: var(--t3); }
 /* A long word (an address, a link) wraps inside its line instead of widening the thread. */
-.msgs { flex: 1; padding: 32px var(--col); display: flex; flex-direction: column; gap: 20px;
+.msgs { flex: 1; padding: 32px var(--col); display: flex; flex-direction: column; gap: 24px;
   overflow-wrap: break-word; }
-.ask { align-self: flex-end; background: var(--raised); border-radius: 12px; padding: 8px 16px;
-  max-width: 70%; overflow-wrap: anywhere; scroll-margin-top: 56px; }
-.answer { max-width: 620px; }
-.answer > p { color: var(--t2); margin: 0 0 12px; }
-.box { background: var(--deep); border: 1px solid var(--edge); border-radius: 12px; padding: 16px; }
-.box.list { padding: 4px 16px; }
+.ask { align-self: flex-end; max-width: 75%; padding: 10px 17px; border-radius: 20px 20px 6px 20px;
+  background: rgba(255, 255, 255, .07); border: 1px solid var(--hairline);
+  box-shadow: var(--highlight); font-size: 16px; line-height: 24px; overflow-wrap: anywhere;
+  scroll-margin-top: 24px; }
+.answer { max-width: 680px; }
+.answer > p { color: var(--t1); margin: 0 0 14px; font-size: 17px; line-height: 27px; }
+.box { background: var(--glass); border: 1px solid var(--border); border-radius: 18px;
+  padding: 18px 20px; box-shadow: var(--highlight); }
+.box.list { padding: 4px 20px; }
 .box .bar { margin: 16px 0 12px; }
 .answer .src { display: block; margin-top: 8px; }
 .answer.wide { max-width: none; }
 .screen { display: flex; flex-direction: column; gap: 16px; }
 .screen.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .screen.grid .block.wide { grid-column: 1 / -1; }
-.block { background: var(--card); border: 1px solid var(--edge); border-radius: 12px;
-  padding: 16px; min-width: 0; }
+.block { background: var(--glass); border: 1px solid var(--border); border-radius: 18px;
+  padding: 18px 20px; min-width: 0; box-shadow: var(--highlight); }
 .block h3 { margin: 0 0 12px; }
 .block .tiles { margin-bottom: 0; grid-template-columns: repeat(12, minmax(0, 1fr)); }
 /* Columns follow the tile count, so every row is full: 5 is 3 over 2, 6 is 3 over 3. */
@@ -624,8 +668,8 @@ main:has(.chat) .top { padding: 0 var(--col); }
 .block .bar { margin: 4px 0 12px; }
 .block > .stamp { display: block; margin-top: 8px; }
 /* The reply leads an answer; the cards under it back it up. */
-.answer > p.reply { color: var(--t1); font-size: 16px; line-height: 24px; margin: 0 0 4px;
-  max-width: 620px; }
+.answer > p.reply { color: var(--t1); font-size: 17px; line-height: 27px; margin: 0 0 4px;
+  max-width: 680px; }
 .answer > p.reply + .stamp { display: block; margin-bottom: 16px; }
 .answer > p.reply + .screen, .answer > p.reply + .box { margin-top: 12px; }
 .pipeline { list-style: none; margin: 0; padding: 0; display: grid; grid-auto-flow: column;
@@ -639,34 +683,30 @@ main:has(.chat) .top { padding: 0 var(--col); }
 .box.can { margin-top: 4px; }
 .box.can ul { margin: 8px 0 0; padding-left: 18px; color: var(--t2); }
 .box.can li { margin: 4px 0; }
-.composer { position: sticky; bottom: 0; z-index: 1; background: var(--bg);
-  padding: 16px var(--col) 24px; }
-/* The thread fades out above the composer instead of ending on a cut edge. */
-.composer::before { content: ""; position: absolute; left: 0; right: 0; bottom: 100%;
-  height: 24px; background: linear-gradient(to bottom, transparent, var(--bg));
-  pointer-events: none; }
+/* The box floats over the end of the thread, which scrolls under its glass. */
+.composer { position: sticky; bottom: 0; z-index: 1; padding: 16px var(--col) 24px; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; justify-content: center; }
-.chips a { height: 28px; display: inline-flex; align-items: center; padding: 0 12px;
-  border-radius: 8px; border: 1px solid var(--line); color: var(--t2); font-size: 13px;
-  transition: background-color 150ms var(--ease), color 150ms var(--ease); }
-.chips a:hover, .chips a.on { background: var(--raised); color: var(--t1); }
-.input { height: 44px; display: flex; align-items: center; gap: 8px; padding: 0 6px 0 16px;
-  background: var(--deep); border: 1px solid var(--line2); border-radius: 12px; margin: 0; }
-.input:focus-within { border-color: var(--accent); }
+.input { height: 56px; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 20px;
+  margin: 0; border: 1px solid var(--border); border-radius: 18px; background: var(--glass-float);
+  box-shadow: var(--highlight), 0 20px 60px rgba(0, 0, 0, .45);
+  backdrop-filter: var(--float-blur); -webkit-backdrop-filter: var(--float-blur); }
+.input:focus-within { border-color: rgba(124, 196, 239, .45); }
 .input input { flex: 1; min-width: 0; height: 100%; border: 0; background: none; outline: 0; }
 .input input::placeholder { color: var(--t3); }
-.send { width: 32px; height: 32px; display: grid; place-items: center; border: 0;
-  border-radius: 8px; background: var(--primary); color: var(--primary-t); flex: none; }
+.send { width: 40px; height: 40px; display: grid; place-items: center; border: 0;
+  border-radius: 12px; background: var(--primary); color: var(--primary-t); flex: none; }
 /* A call: the phone button starts it (or, held, records one question), and the call bar
    takes the input's place while it is on. board.js sets data-state and the level class. */
-.call { width: 32px; height: 32px; display: grid; place-items: center; border: 0; flex: none;
-  border-radius: 8px; background: none; color: var(--t2); cursor: pointer;
+.call { width: 40px; height: 40px; display: grid; place-items: center; border: 0; flex: none;
+  border-radius: 12px; background: none; color: var(--t2); cursor: pointer;
   transition: background-color 150ms var(--ease), color 150ms var(--ease); }
-.call:hover { background: var(--raised); color: var(--t1); }
+.call:hover { background: var(--surface); color: var(--t1); }
 .call.held { background: var(--accent); color: var(--primary-t); }
 .composer.in-call .chips, .composer.in-call .input { display: none; }
-.callbar { height: 44px; display: flex; align-items: center; gap: 12px; padding: 0 6px 0 16px;
-  background: var(--deep); border: 1px solid var(--accent); border-radius: 12px; }
+.callbar { height: 56px; display: flex; align-items: center; gap: 12px; padding: 0 8px 0 20px;
+  border: 1px solid rgba(124, 196, 239, .45); border-radius: 18px; background: var(--glass-float);
+  box-shadow: var(--highlight), 0 20px 60px rgba(0, 0, 0, .45);
+  backdrop-filter: var(--float-blur); -webkit-backdrop-filter: var(--float-blur); }
 .callbar[hidden] { display: none; }
 .cdot { width: 8px; height: 8px; border-radius: 4px; background: var(--accent); flex: none; }
 .cword { font-weight: 500; flex: none; min-width: 72px; }
@@ -679,12 +719,12 @@ main:has(.chat) .top { padding: 0 var(--col); }
 .level.lv4 i:nth-child(-n+4), .level.lv5 i { background: var(--accent); }
 .chint { flex: 1; min-width: 0; color: var(--t3); font-size: 13px; white-space: nowrap;
   overflow: hidden; text-overflow: ellipsis; }
-.hangup { height: 32px; display: inline-flex; align-items: center; gap: 6px; padding: 0 12px;
-  border: 0; border-radius: 8px; background: var(--bad); color: #fff; font: 500 13px/1 var(--sans);
+.hangup { height: 40px; display: inline-flex; align-items: center; gap: 6px; padding: 0 14px;
+  border: 0; border-radius: 12px; background: var(--bad); color: #1c0d0d; font: 500 14px/1 var(--sans);
   cursor: pointer; flex: none; }
 .hangup svg.i { transform: rotate(135deg); }
 .callbar[data-state="hearing"] .cdot { background: var(--good); }
-.callbar[data-state="thinking"] { border-color: var(--line2); }
+.callbar[data-state="thinking"], .callbar[data-state="muted"] { border-color: var(--border); }
 .callbar[data-state="thinking"] .cdot { background: var(--t3); animation: breathe 1.2s ease-in-out infinite; }
 .callbar[data-state="thinking"] .level i { animation: wait 1.2s ease-in-out infinite; }
 .callbar[data-state="thinking"] .level i:nth-child(2) { animation-delay: .15s; }
@@ -702,123 +742,141 @@ main:has(.chat) .top { padding: 0 var(--col); }
 @keyframes talk { from { transform: scaleY(.45); } to { transform: scaleY(1); } }
 
 /* --- Ask Hugo: Hugo's own page ----------------------------------------------------------- */
-/* docs/design/ask-v2: Hugo large on a deep blue spotlight, the line on what it is doing, the
-   last two exchanges above the question box, and an answer's cards on a card over Hugo. The
-   glow needs the dark, so this page keeps the dark colours in every theme. On a desktop the
-   figure keeps its place as the mock-up has it, and the exchanges stack up from the box. */
-:root:has(.hv) { background: #040507; color-scheme: dark; }
-body:has(.hv) { background: #040507; }
-.hv { --deep: #0f0f10; --bg: #141415; --card: #19191b; --raised: #232325; --hover: #1c1c1f;
-  --btn-hover: #3a3a3e; --line: rgba(237, 237, 237, .08); --line2: rgba(237, 237, 237, .14);
-  --t1: #ededed; --t2: #a1a1a6; --t3: #85858b; --t4: #5f5f64;
-  --accent: #7cc4ef; --eyes: #ededed; --mark: #a1a1a6; --ember: #ffa060;
-  --s0: #6a6a70; --s1: #5a5a60; --s2: #4a4a50; --s3: #3d3d42; --s4: #333337; --s5: #2b2b2e;
-  --s45: #2f2f33; --s6: #232325; --good: #4cc38a; --bad: #e5484d;
-  --primary: #ededed; --primary-t: #141415; --primary-hover: #ffffff;
-  --primary-shine: inset 0 1px 0 rgba(255, 255, 255, .3);
-  /* The figure: 960 by 600 at 1440 by 900, smaller when the window is short or narrow. */
-  --fh: clamp(220px, calc(100dvh - 300px), 600px);
-  --vw: calc(100vw - var(--rail-space));
-  --fw: min(960px, var(--vw), calc(var(--fh) * 1.6));
-  position: relative; margin-left: var(--rail-space); height: 100dvh; min-height: 520px; overflow: hidden; color: var(--t1);
-  font: 400 15px/22px var(--sans); color-scheme: dark;
-  background: radial-gradient(circle at 50% 37%, #15283b 0%, #0b1520 22%, #070a10 52%,
-    #040507 100%); }
-.htop { position: relative; z-index: 2; height: 56px; display: flex; align-items: center;
-  justify-content: space-between; gap: 16px; padding: 0 28px; color: var(--t3);
-  font: 13px/20px var(--sans); }
-.htop .l { display: flex; align-items: center; gap: 18px; min-width: 0; }
-.htop .l > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.htop a { color: var(--t3); white-space: nowrap; transition: color 150ms var(--ease); }
-.htop a:hover { color: var(--t1); }
-.htop .hw { font: 500 14px/20px var(--sans); color: var(--t1); }
-.hist-link { display: grid; place-items: center; width: 28px; height: 28px; margin: 0 -5px;
-  border-radius: 8px; }
-.hist-link svg.i { width: 18px; height: 18px; stroke-width: 1.6; }
-.hv > .flash { position: absolute; z-index: 4; top: 56px; left: 50%; transform: translateX(-50%);
-  margin: 0; max-width: calc(var(--vw) - 32px); background: var(--glass-float); }
-.hv .hfig { position: absolute; top: 40px; left: 50%; width: var(--fw);
-  height: calc(var(--fw) * .625); transform: translateX(-50%); pointer-events: none; }
-.hv .hfig canvas { display: block; width: 100%; height: 100%; }
-.hstate { position: absolute; left: 16px; right: 16px; top: calc(12px + var(--fw) * .625);
-  margin: 0; text-align: center; font: 12px/16px var(--mono); color: var(--t3); }
-.hbottom { position: absolute; left: 50%; bottom: 44px; width: min(720px, calc(var(--vw) - 48px));
-  transform: translateX(-50%); display: flex; flex-direction: column; gap: 20px; }
-/* The last two exchanges, the older at half strength; an overlong one loses its top. */
-.strip { display: flex; flex-direction: column; justify-content: flex-end; gap: 10px;
-  max-height: calc(100dvh - var(--fw) * .625 - 150px); overflow: hidden;
-  overflow-wrap: anywhere; }
+/* The darker room with Hugo's blue light. Idle: Hugo large in the middle, the greeting, the
+   questions to ask, and a large box. Talking: Hugo small on top, the exchanges under it at a
+   reading width, and the box floating at the bottom. In a call Hugo comes back to the middle
+   and the newest exchange sits under it. board.js moves Hugo between the two in one short
+   step (under 400ms); the float and the blink are Hugo's own, and stop with reduced motion. */
+body:has(.hv)::before { background:
+    radial-gradient(ellipse 70% 60% at 54% 28%, rgba(22, 42, 60, .55) 0%, rgba(10, 16, 22, 0) 70%),
+    radial-gradient(ellipse 130% 110% at 50% 40%, rgba(0, 0, 0, 0) 45%, rgba(0, 0, 0, .65) 100%),
+    #080a0d; }
+main:has(.hv) { padding-top: 0; padding-bottom: 0; }
+.hv { --fig: min(640px, 54vw, calc((100dvh - 430px) * 1.6)); --read: 760px;
+  position: relative; min-height: 100dvh; display: flex; flex-direction: column;
+  align-items: center; overflow-x: clip; }
+.hv-tools { position: absolute; z-index: 3; top: 22px; right: 0; display: flex; gap: 4px; }
+.hv-tools form { margin: 0; }
+.hfig { position: relative; flex: none; width: var(--fig); aspect-ratio: 8 / 5;
+  pointer-events: none; transform-origin: 50% 50%; }
+/* Hugo's light: a soft blue room around the lantern, never a glow on the page. */
+.hfig::before { content: ""; position: absolute; inset: -18% -6%;
+  background: radial-gradient(closest-side, rgba(124, 196, 239, .12), rgba(124, 196, 239, .04) 55%,
+    rgba(124, 196, 239, 0)); }
+.hfloat { position: absolute; inset: 0; animation: float 7s ease-in-out infinite alternate; }
+.hfloat canvas { display: block; width: 100%; height: 100%; }
+@keyframes float { from { transform: translateY(-5px); } to { transform: translateY(5px); } }
+.hstate { margin: 0; text-align: center; font: 13.5px/20px var(--sans); color: var(--t3); }
+.hello-ask { display: flex; flex-direction: column; align-items: center; text-align: center;
+  margin-top: 26px; width: min(var(--read), 100%); }
+.hello-ask h1 { font: 500 clamp(34px, 2.6vw, 44px)/1.12 var(--sans); letter-spacing: -.025em; }
+.hello-ask p { margin: 12px 0 0; color: var(--t2); font-size: 17px; line-height: 26px; }
+.suggest { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin: 26px 0 0;
+  width: min(1000px, 100vw - var(--rail-space) - 48px); }
+.suggest button, .chips a { height: 38px; display: inline-flex; align-items: center; padding: 0 15px;
+  border-radius: var(--r-ctl); border: 1px solid var(--border); background: var(--surface);
+  color: var(--t2); font: 400 14px/20px var(--sans); white-space: nowrap;
+  transition: background-color var(--quick) var(--ease), color var(--quick) var(--ease),
+    transform 140ms var(--ease); }
+.suggest button:hover, .chips a:hover, .chips a.on { background: var(--surface-2); color: var(--t1); }
+.suggest button:active { transform: scale(.98); }
+.thread { width: min(var(--read), 100%); display: flex; flex-direction: column; }
+.hv .composer { position: static; width: min(var(--read), 100%); margin-top: 28px; padding: 0;
+  background: none; z-index: 4; }
+.hv .composer::before { content: none; }
+/* Idle: everything in the middle of the screen. */
+.hv[data-mode="idle"] { justify-content: center; padding: 40px 0 56px; }
+.hv[data-mode="idle"] .thread { display: none; }
+/* Talking: Hugo small on top, then the thread, and the box at the foot of the screen. */
+.hv[data-mode="talk"] { --fig: 232px; padding-top: 20px; }
+.hv[data-mode="talk"] .hello-ask { display: none; }
+.hv[data-mode="talk"] .hstate { margin-top: -6px; }
+.hv[data-mode="talk"] .thread { flex: 1; padding: 28px 0 8px; }
+.hv[data-mode="talk"] .composer { position: sticky; bottom: 24px; }
+/* A call: Hugo is the focus again, its state under it, and the newest exchange below. */
+.hv[data-call] { --fig: min(600px, 52vw, calc((100dvh - 400px) * 1.6)); justify-content: center;
+  padding: 40px 0 56px; }
+.hv[data-call] .hello-ask, .hv[data-call] .ex.old, .hv[data-call] .rslot,
+.hv[data-call] .show-card { display: none; }
+.hv[data-call] .hstate { margin-top: 6px; font-size: 20px; line-height: 28px; color: var(--t1); }
+.hv[data-call] .thread { flex: none; padding: 20px 0 0; }
+.hv[data-call] .composer { position: static; }
+.hv[data-call] .r.me { justify-content: center; }
+/* The last two exchanges, the older quieter; reply lines at a reading size. */
+.strip { display: flex; flex-direction: column; gap: 26px; overflow-wrap: anywhere; }
 .strip:empty { display: none; }
-.ex { display: flex; flex-direction: column; gap: 10px; flex: none; }
-.ex.old { opacity: .45; }
-.strip.tight .ex.old { display: none; }
-.r { display: flex; gap: 10px; align-items: flex-start; }
+.ex { display: flex; flex-direction: column; gap: 14px; }
+.ex.old { opacity: .55; }
+.r { display: flex; gap: 14px; align-items: flex-start; }
 .r.me { justify-content: flex-end; }
-.r.me span { background: rgba(237, 237, 237, .08); padding: 7px 14px; border-radius: 16px;
-  max-width: 70%; }
-.r.hu .mk { width: 16px; height: 16px; flex: none; margin-top: 3px; color: var(--accent);
-  transition: color 300ms var(--ease); }
-.r.hu.work .mk { color: var(--ember); animation: breathe 1.6s ease-in-out infinite; }
+.r.me span { max-width: 78%; padding: 10px 17px; border-radius: 20px 20px 6px 20px;
+  background: rgba(255, 255, 255, .07); border: 1px solid var(--hairline);
+  box-shadow: var(--highlight); font-size: 16px; line-height: 24px; }
+.r.hu .mk { width: 30px; height: 30px; flex: none; margin-top: -1px; }
 .r.hu.work .rl { color: var(--t2); }
-.r .tx { flex: 1; min-width: 0; margin: 0; }
-.r .tm { font: 11px/16px var(--mono); color: var(--t3); margin-left: 6px; white-space: nowrap; }
-.show-card { border: 0; background: none; padding: 0; margin-left: 10px; color: var(--accent);
-  font: 11px/16px var(--mono); }
+.r .tx { flex: 1; min-width: 0; margin: 0; font-size: 17px; line-height: 27px; color: var(--t1); }
+.r .tm { font: 12px/16px var(--mono); color: var(--t3); margin-left: 8px; white-space: nowrap; }
+.show-card { border: 0; background: none; padding: 0; margin-left: 12px; color: var(--accent);
+  font: 13px/20px var(--sans); }
 .show-card:hover { color: var(--t1); }
 .hv:has(#rcard:not([hidden])) .show-card { display: none; }
 /* A checked reply arrives word by word with a soft rise, then settles as plain text. */
 .rl .w { display: inline-block; opacity: 0; transform: translateY(5px);
   transition: opacity 320ms var(--ease), transform 320ms var(--ease); }
 .rl .w.on { opacity: 1; transform: none; }
-.hv .composer { position: static; padding: 0; background: none; }
-.hv .composer::before { content: none; }
-.hv .input { height: 56px; gap: 14px; padding: 0 9px 0 18px; border-radius: 16px;
-  border: 1px solid rgba(124, 196, 239, .25); background: rgba(10, 16, 24, .75);
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, .3); }
-.hv .input:focus-within { border-color: rgba(124, 196, 239, .6); }
-.hv .input input[name="text"] { font-size: 15px; }
-.hv .input svg.i { width: 18px; height: 18px; stroke-width: 1.6; }
-.hv .call { width: 38px; height: 38px; border-radius: 12px; margin-right: -10px; }
-.hv .talk, .hv .send { width: 38px; height: 38px; display: grid; place-items: center; border: 0;
-  border-radius: 12px; flex: none; background: rgba(124, 196, 239, .14); color: var(--accent);
-  transition: background-color 150ms var(--ease); }
-.hv .talk:hover, .hv .send:hover { background: rgba(124, 196, 239, .24); }
-.hv .talk { touch-action: none; user-select: none; -webkit-user-select: none; }
-.hv .talk.held { background: var(--accent); color: var(--primary-t); }
-/* The microphone while the box is empty, send once there is a question in it. */
+/* The box: large glass, floating. The microphone while it is empty, send once it is not. */
+.hv .input, .hv .callbar { height: 64px; gap: 10px; padding: 0 10px 0 22px; border-radius: 20px;
+  border: 1px solid var(--border); background: var(--glass-float);
+  box-shadow: var(--highlight), 0 20px 60px rgba(0, 0, 0, .45);
+  backdrop-filter: var(--float-blur); -webkit-backdrop-filter: var(--float-blur);
+  transition: border-color var(--quick) var(--ease); }
+.hv .input:focus-within { border-color: rgba(124, 196, 239, .45); }
+.hv .input input[name="text"] { font-size: 17px; }
+.hv .input svg.i, .hv .callbar svg.i { width: 19px; height: 19px; stroke-width: 1.6; }
+.hv .call, .hv .talk, .hv .send, .mute { width: 44px; height: 44px; display: grid;
+  place-items: center; border: 0; border-radius: 14px; flex: none;
+  transition: background-color var(--quick) var(--ease), color var(--quick) var(--ease); }
+.hv .call { background: none; color: var(--t2); }
+.hv .call:hover { background: var(--surface); color: var(--t1); }
+.hv .talk { background: var(--surface-2); color: var(--t1); touch-action: none; user-select: none;
+  -webkit-user-select: none; }
+.hv .talk:hover { background: var(--btn-hover); }
+.hv .send { background: var(--accent); color: var(--on-accent); }
+.hv .send:hover { background: var(--primary-hover); }
+.hv .talk.held, .hv .call.held { background: var(--accent); color: var(--on-accent); }
 .hv .input:has(input[name="text"]:placeholder-shown) .send { display: none; }
 .hv .input:not(:has(input[name="text"]:placeholder-shown)) .talk { display: none; }
-.hv .callbar { height: 56px; border-radius: 16px; padding: 0 9px 0 18px;
-  background: rgba(10, 16, 24, .75); }
-.hv .hangup { height: 38px; border-radius: 12px; }
-/* An answer's cards, over Hugo; the reply line stays above the box. */
-.rslot { position: absolute; z-index: 3; top: 110px; left: 50%; transform: translateX(-50%);
-  width: min(620px, calc(var(--vw) - 32px)); }
-.rcard { position: relative; max-height: calc(var(--fw) * .625 - 110px); min-height: 0; overflow: auto;
-  padding: 20px 22px; border-radius: 18px; border: 1px solid var(--line);
-  background: rgba(25, 25, 27, .92); backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px); box-shadow: 0 24px 64px rgba(0, 0, 0, .45);
-  animation: rise 420ms var(--ease) both; overscroll-behavior: contain; }
+.hv .callbar { padding-left: 20px; gap: 14px; }
+.mute { background: var(--surface-2); color: var(--t1); }
+.mute:hover { background: var(--btn-hover); }
+.mute[aria-pressed="true"] { background: var(--t1); color: var(--page); }
+.mute svg.i + svg.i, .mute[aria-pressed="true"] svg.i:first-child { display: none; }
+.mute[aria-pressed="true"] svg.i + svg.i { display: block; }
+.hv .hangup { height: 44px; padding: 0 16px; border-radius: 14px; }
+.callbar[data-state="muted"] .cdot { background: var(--t3); }
+/* An answer's cards, under its reply. */
+.rslot { padding-left: 44px; }
+.rcard { position: relative; margin-top: 18px; padding: 22px 24px; border-radius: var(--r-card);
+  background: var(--glass); border: 1px solid var(--border);
+  box-shadow: var(--highlight), var(--shadow); animation: rise 300ms var(--ease) both; }
 .rcard[hidden] { display: none; }
-.rcard h2 { font-size: 17px; line-height: 24px; margin: 0 36px 2px 0; }
-.rcard > .stamp { margin: 0 0 14px; }
-.rcard .x { position: absolute; right: 14px; top: 14px; width: 28px; height: 28px; border: 0;
-  border-radius: 8px; display: grid; place-items: center; background: none; color: var(--t3); }
-.rcard .x:hover { background: var(--raised); color: var(--t1); }
+.rcard h2 { font-size: 18px; line-height: 26px; margin: 0 40px 2px 0; }
+.rcard > .stamp { margin: 0 0 16px; }
+.rcard .x { position: absolute; right: 14px; top: 14px; width: 32px; height: 32px; border: 0;
+  border-radius: 10px; display: grid; place-items: center; background: none; color: var(--t3);
+  transition: background-color var(--quick) var(--ease), color var(--quick) var(--ease); }
+.rcard .x:hover { background: var(--surface); color: var(--t1); }
 .rcard .x svg.i { width: 18px; height: 18px; }
 .rcard .screen { gap: 20px; }
-.rcard .block .tiles > .tile { grid-column: span 6; }  /* two figures a row in the card */
-.rcard .block .tiles.n1 > .tile, .rcard .block .tiles.n3 > .tile:last-child,
-.rcard .block .tiles.n5 > .tile:last-child { grid-column: span 12; }
-.rcard .tile .figure { font-size: 22px; line-height: 28px; overflow-wrap: normal; }
 .rcard .block { background: none; border: 0; border-radius: 0; padding: 0; }
-.rcard .block .table { background: none; border: 0; border-top: 1px solid var(--line);
+.rcard .block .table { background: none; border: 0; border-top: 1px solid var(--hairline);
   border-radius: 0; }
 .rcard .block th, .rcard .block td { padding: 0; height: 44px; }
-.rcard .block td { white-space: normal; font-size: 14px; line-height: 20px; padding: 10px 0;
+.rcard .block td { white-space: normal; font-size: 14.5px; line-height: 20px; padding: 10px 0;
   overflow-wrap: break-word; }
 .rcard .block th + th, .rcard .block td + td { padding-left: 16px; }
-@keyframes rise { from { opacity: 0; transform: translateY(10px); } }
+.rcard .tile .figure { font-size: 24px; line-height: 30px; overflow-wrap: normal; }
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } }
 
 /* --- Email and Jobs ---------------------------------------------------------------------- */
 .filters { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 16px; }
@@ -1076,11 +1134,7 @@ table.lots td.mono { font-family: var(--mono); }
   .c-wait .big .num { font-size: 64px; }
   .big .num { font-size: 46px; }
   .card-h { margin-bottom: 12px; }
-  /* Ask Hugo's own page: the rail's mark and buttons give way to Hugo's top bar, and Hugo's
-     box keeps clear of the bar at the bottom. */
-  body:has(.hv) .rail { position: absolute; padding: 0; }
-  body:has(.hv) .logo, body:has(.hv) .rail-foot { display: none; }
-  .hv .hbottom { padding-bottom: calc(92px + env(safe-area-inset-bottom)); }
+  /* Ask Hugo: the box keeps clear of the bar at the bottom of the screen. */
   main:has(.chat) .composer { bottom: calc(80px + env(safe-area-inset-bottom)); }
 }
 @media (max-width: 480px) {
@@ -1108,24 +1162,31 @@ table.lots td.mono { font-family: var(--mono); }
   .c-wait .keys { grid-template-columns: minmax(0, 1fr); }
   .c-wait .keys li:nth-child(2) { border-top: 1px solid var(--hairline); }
 }
-/* Hugo's page on a phone: the same parts in one column, Hugo smaller on top, the last
-   exchange only, then the box (or a call's bar). */
+/* Hugo's page on a phone: the same parts in one column, the box above the bar at the bottom. */
 @media (max-width: 820px) {
-  /* The figure runs a little past the screen's edges, so the lantern is larger. */
-  .hv { --fw: min(100vw + 40px, 640px, calc((100dvh - 330px) * 1.6)); height: auto;
-    min-height: 100dvh; display: flex; flex-direction: column; overflow: clip visible; }
-  .htop { padding: 0 16px; gap: 12px; }
-  .htop .l { gap: 14px; }
-  .htop .l > span, .htop .waiting { display: none; }
-  .hv .hfig, .hstate, .hbottom { position: static; transform: none; }
-  .hv .hfig { margin: -8px 0 0 50%; transform: translateX(-50%); flex: none; }
-  .hstate { margin-top: -12px; }
-  .hbottom { width: auto; margin-top: auto; padding: 16px 16px max(16px, env(safe-area-inset-bottom));
-    gap: 14px; }
-  .strip { max-height: none; }
-  .ex.old { display: none; }
-  .rslot { top: 64px; width: calc(100vw - 24px); }
-  .rcard { max-height: calc(100dvh - 240px); padding: 16px; }
+  main:has(.hv) { padding: 0 16px; }
+  .hv { --fig: min(100vw - 24px, 440px, calc((100dvh - 520px) * 1.6));
+    min-height: calc(100dvh - 64px - env(safe-area-inset-top)); }
+  .hv-tools { position: static; align-self: stretch; justify-content: flex-end; margin: 0 -8px; }
+  .hv[data-mode="idle"], .hv[data-call] { justify-content: flex-start;
+    padding: 0 0 calc(96px + env(safe-area-inset-bottom)); }
+  .hello-ask { margin-top: 14px; }
+  .hello-ask h1 { font-size: 30px; line-height: 36px; }
+  .hello-ask p { font-size: 16px; line-height: 24px; }
+  .suggest { flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; width: 100vw;
+    margin: 20px -16px 0; padding: 0 16px; scrollbar-width: none; }
+  .hv .composer { margin-top: auto; padding-top: 20px; }
+  .hv[data-mode="idle"] .hfig, .hv[data-call] .hfig { margin-top: auto; }
+  .hv[data-mode="talk"] { --fig: 168px; padding-top: 0; }
+  .hv[data-mode="talk"] .thread { padding-top: 18px; }
+  .hv[data-mode="talk"] .composer, .hv[data-mode="idle"] .composer, .hv[data-call] .composer {
+    position: sticky; bottom: calc(84px + env(safe-area-inset-bottom)); }
+  .hv[data-call] { --fig: min(100vw - 24px, 440px, calc((100dvh - 470px) * 1.6)); }
+  .hv .input, .hv .callbar { height: 58px; padding-left: 18px; border-radius: 18px; }
+  .r .tx { font-size: 16px; line-height: 25px; }
+  .r.me span { max-width: 86%; }
+  .rslot { padding-left: 0; }
+  .rcard { padding: 18px; }
   .rcard .block td { white-space: nowrap; }  /* a wide table scrolls sideways in its card */
 }
 @media (prefers-reduced-motion: reduce) {

@@ -11,6 +11,7 @@ import tomllib
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from html import unescape
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
@@ -755,8 +756,9 @@ def test_the_sphere_counts_come_from_the_database(board: Board) -> None:
     _, _, page = board.request("GET", "/ask")
     waiting = int(re.search(r'data-waiting="(\d+)"', page).group(1))  # type: ignore[union-attr]
     assert 'data-running="0"' in page
-    assert f"{waiting} waiting on you</a>" in page  # the top bar
-    assert f"idle · {waiting} things need you" in page  # under Hugo, the same count
+    assert f"idle · {waiting} things need you" in page  # under Hugo
+    home = board.request("GET", "/")[2]
+    assert f'<span class="num">{waiting}</span>' in home  # Home's "Waiting on you", the same
     # 5 moves, 1 email, 1 stuck job, and 2 jobs: 1 overdue, 1 quiet.
     assert waiting == 9
     brain = Brain.open(board.db)
@@ -1052,3 +1054,89 @@ def test_the_stylesheet_has_no_stray_braces() -> None:
         if depth == 0 and line.strip():  # between rules: a selector, an at-rule, or an end
             assert line.rstrip().endswith(("}", ",", "{")), line
     assert depth == 0
+
+
+# --- the glass redesign, stage 2: Ask Hugo in the shell and Hugo at work ------------------------
+
+
+def test_ask_hugo_idle_greets_the_owner_and_offers_only_questions_it_answers(board: Board) -> None:
+    from hugo.screens.catalog import CAN_ANSWER  # noqa: PLC0415
+
+    board.sign_in()
+    _, _, page = board.request("GET", "/ask")
+    assert '<div class="hv" id="hv" data-mode="idle">' in page
+    assert '<header class="rail">' in page  # in the shell, with the rail
+    assert page.count('href="/settings"') == 1  # the rail's, no second Settings link
+    assert '<h1 id="hello-ask-h">Good morning, Owner.</h1>' in page  # 11:00 in Chicago
+    form = page[page.index('<form class="suggest"') :]
+    form = form[: form.index("</form>")]
+    assert 'method="post" action="/ask"' in form
+    assert f'name="csrf" value="{board.csrf}"' in form
+    offered = re.findall(r'<button type="submit" name="text" value="([^"]+)">', form)
+    assert offered
+    assert all(unescape(question) in CAN_ANSWER for question in offered)
+    status, headers, _ = board.post("/ask", text=unescape(offered[0]))
+    assert status == 303
+    assert headers["Location"].startswith("/ask?id=")  # a suggestion really asks
+
+
+def test_ask_hugo_without_a_name_greets_plainly(board: Board) -> None:
+    board.sign_in()
+    brain = Brain.open(board.db)
+    brain.conn.execute("UPDATE owner SET display_name = NULL")
+    brain.close()
+    _, _, page = board.request("GET", "/ask")
+    assert '<h1 id="hello-ask-h">Good morning.</h1>' in page
+    assert "the owner" not in page.lower().split('id="hello-ask-h"')[1][:80]
+
+
+def test_ask_hugo_talking_shows_hugo_small_the_thread_and_new_chat(board: Board) -> None:
+    board.sign_in()
+    _, headers, _ = board.post("/ask", text="Where do my applications stand?")
+    _, _, page = board.request("GET", headers["Location"])
+    assert '<div class="hv" id="hv" data-mode="talk">' in page
+    assert '<nav class="hv-tools" id="hv-tools"' in page
+    assert ">New chat</button>" in page
+    assert 'class="hm working mk"' in page  # Hugo at work on the reply
+    assert "Working…" in page
+    for path in (headers["Location"], "/ask?q=today", "/ask?all=1"):
+        _, _, shown = board.request("GET", path)
+        assert not re.search(r"\sstyle\s*=", shown, re.I), path
+        assert not re.search(r"<script(?![^>]*\bsrc=\"/board\.js\")", shown), path
+
+
+def test_the_today_answer_lists_rows_as_links_not_stray_table_rows(board: Board) -> None:
+    board.sign_in()
+    _, _, page = board.request("GET", "/ask?q=today")
+    answer = page[page.index('<div class="answer">') :]
+    answer = answer[: answer.index('<span class="stamp src">')]
+    assert "<tr" not in answer  # rows of a list, never table rows outside a table
+    assert answer.count('<a class="row" href="/decisions?d=') >= 1
+
+
+def test_the_rail_shows_hugo_and_each_desks_needs_you_count(board: Board) -> None:
+    home = board.sign_in()
+    rail = home[home.index('<header class="rail">') : home.index("</header>")]
+    assert '<svg class="hm idle logo-mark"' in rail  # Hugo itself, small
+    assert rail.count('class="hm-eye"') == 2
+    badges = {}
+    for item in rail.split('<a href="/')[1:]:
+        found = re.search(r'<span class="badge[^"]*" aria-hidden="true">(\d+)</span>', item)
+        if found:
+            badges[item.split('"')[0]] = found.group(1)
+    assert badges == {"decisions": "7", "email": "6", "jobs": "2"}
+
+
+def test_homes_desk_cards_show_hugo_at_work_and_what_it_did(board: Board) -> None:
+    home = board.sign_in()
+    mail = home[home.index('id="mail-h"') :]
+    mail = mail[: mail.index("</section>")]
+    assert '<span class="desk-hugo waiting"><svg class="hm waiting"' in mail
+    assert '<span class="dh-l">6 need you</span>' in mail
+    assert "I sorted 8 emails, nothing moved (dry run)</a>" in mail
+    jobs = home[home.index('id="jobs-h"') :]
+    jobs = jobs[: jobs.index("</section>")]
+    assert '<span class="dh-l">2 need you</span>' in jobs
+    money = home[home.index('id="money-h"') :]
+    money = money[: money.index("</section>")]
+    assert '<span class="desk-hugo idle">' in money

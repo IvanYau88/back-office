@@ -24,7 +24,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from http import HTTPStatus
 from http.cookies import CookieError, SimpleCookie
@@ -398,7 +398,11 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                 )
                 profile = brain.owner()
                 owner = profile.display_name if path == "/settings" else None
-                view = _ask_view(brain, args) if path == "/ask" else AskView()
+                view = (
+                    replace(_ask_view(brain, args), owner=profile.display_name)
+                    if path == "/ask"
+                    else AskView()
+                )
             if path == "/decisions":
                 return decisions_page(data, ctx, selected=args.get("d"), mailbox=mailbox(config))
             if path == "/ask":

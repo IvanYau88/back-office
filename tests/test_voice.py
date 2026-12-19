@@ -462,6 +462,9 @@ def test_the_ask_page_has_the_call_button_and_bar(call: Call) -> None:
     _, headers, page = call.board.request("GET", "/ask")
     assert 'id="call"' in page
     assert re.search(r'<div class="callbar" id="callbar" data-state="idle" hidden>', page)
+    # Mute lets go of the microphone; its icons are sprite symbols, never named like a part.
+    assert '<button type="button" class="mute" id="call-mute" aria-pressed="false"' in page
+    assert '<symbol id="mic-off"' in page
     assert "connect-src 'self'; media-src 'self'" in headers["Content-Security-Policy"]
 
 

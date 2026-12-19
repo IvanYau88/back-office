@@ -82,6 +82,8 @@
   const EMBER = { ac: "255,150,80", core: "255,230,200" };
   const RING = "rgba(160,170,185,.55)";
   const SPIN = { listening: 0.002, hearing: 0.002, thinking: 0.008, speaking: 0.002 };
+  // How loud the call is now, 0 to 1: the microphone while Hugo listens, the reply while it
+  // speaks. The call sets `canvas.hugoMeter`; Hugo's eyes and light follow it.
   const MARKS = 8; // orbit marks at most, as the mock-up draws them
   const finePointer = matchMedia("(pointer: fine)");
 
@@ -119,16 +121,21 @@
 
     let ang = 0.6;
     let eyeH = 48, look = [0, 0], aim = [0, 0];
-    let blinkAt = -1e9, twice = false, blinkTimer = 0, frame = 0;
+    let blinkAt = -1e9, twice = false, blinkTimer = 0, frame = 0, level = 0, holdUntil = 0;
     const call = () => canvas.dataset.call;
     const hot = () => call() === "thinking" || (!call() && canvas.dataset.mood === "thinking");
     const count = (name) => Math.max(0, parseInt(canvas.dataset[name], 10) || 0);
     const spin = () => SPIN[call()] ?? (hot() ? SPIN.thinking : count("running") > 0 ? 0.004 : 0);
+    const metered = () => (canvas.hugoMeter ? canvas.hugoMeter() : null);
     const eyeAim = (now) => {
       const state = call();
-      if (state === "hearing" || state === "listening") return 54;
+      if (state === "hearing" || state === "listening") return 54 + 8 * level;
+      if (state === "muted") return 24;
       if (hot()) return 22;
-      if (state === "speaking") return 30 + 18 * Math.abs(Math.sin(now / 140));
+      if (state === "speaking") {
+        // The reply's own loudness when this browser can read it, else a steady talk.
+        return metered() === null ? 30 + 18 * Math.abs(Math.sin(now / 140)) : 26 + 30 * level;
+      }
       return 48;
     };
     // A blink closes the eyes for 160 ms; a double one opens them once in between.
@@ -184,7 +191,8 @@
       }
       const h = Math.max(2, eyeH * blink(now));
       for (const d of [-34, 34]) {
-        const x = W / 2 + (d + look[0] * 7) * q, y = H / 2 + look[1] * 5 * q, r = 46 * q;
+        const x = W / 2 + (d + look[0] * 7) * q, y = H / 2 + look[1] * 5 * q;
+        const r = 46 * q * (1 + 0.45 * level);
         const halo = m.createRadialGradient(x, y, 0, x, y, r);
         halo.addColorStop(0, `rgba(${core},.95)`);
         halo.addColorStop(0.35, `rgba(${ac},.55)`);
@@ -214,6 +222,13 @@
         }
       }
       cx.clearRect(0, 0, W, H);
+      // The light inside the lantern, brighter while the call is loud.
+      const inner = cx.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, S * 1.05);
+      inner.addColorStop(0, `rgba(${ac},${(0.1 + 0.16 * level).toFixed(3)})`);
+      inner.addColorStop(1, "rgba(0,0,0,0)");
+      cx.globalCompositeOperation = "source-over";
+      cx.fillStyle = inner;
+      cx.fillRect(0, 0, W, H);
       if (blurs) {
         b.clearRect(0, 0, W, H);
         b.filter = `blur(${(6 * k).toFixed(2)}px)`;
@@ -233,13 +248,16 @@
       frame = 0;
       if (!canvas.isConnected || still()) return;
       ang += spin();
+      const heard = metered();
+      level += ((heard ?? 0) - level) * 0.35;
       const target = eyeAim(now);
       eyeH += (target - eyeH) * 0.2;
       look = look.map((v, i) => v + (aim[i] - v) * 0.12);
       draw(now);
       const easing =
         Math.abs(target - eyeH) > 0.3 || look.some((v, i) => Math.abs(aim[i] - v) > 0.01);
-      if (spin() > 0 || call() === "speaking" || easing || blinking(now)) {
+      const held = now < holdUntil || level > 0.01 || heard !== null;
+      if (spin() > 0 || call() === "speaking" || easing || blinking(now) || held) {
         frame = requestAnimationFrame(tick);
       }
     };
@@ -263,6 +281,7 @@
       canvas.dataset.turning = String(spin() > 0 && !reduced.matches);
       if (still()) {
         if (reduced.matches) ang = hot() ? 1.0 : 0.6; // the mock-up's still poses
+        level = 0;
         eyeH = eyeAim(0);
         look = [0, 0];
         clearTimeout(blinkTimer);
@@ -273,6 +292,17 @@
       nextBlink();
     };
     canvas.hugoRestart = start;
+    // Hugo moving between its places: draw every frame of the move, sharp at every size.
+    canvas.hugoHold = (ms) => {
+      holdUntil = performance.now() + ms;
+      if (still()) draw(0);
+      else kick();
+    };
+    if (window.ResizeObserver) {
+      new ResizeObserver(() => {
+        if (canvas.isConnected) (still() ? draw : kick)(0);
+      }).observe(canvas);
+    }
     reduced.addEventListener("change", start);
     document.addEventListener("visibilitychange", start);
     window.addEventListener("resize", () => {
@@ -295,6 +325,31 @@
       { passive: true },
     );
     start();
+  };
+
+  // Hugo moves between its places (idle in the middle, small on top while talking, the middle
+  // again in a call) in one short step: the figure is measured before and after the change,
+  // and slides and scales from the old place to the new one. Reduced motion: it just moves.
+  const MORPH_MS = 340;
+  const morph = (change) => {
+    const fig = document.getElementById("hfig");
+    if (!fig || reduced.matches) {
+      change();
+      return;
+    }
+    const was = fig.getBoundingClientRect();
+    change();
+    const now = fig.getBoundingClientRect();
+    if (!was.width || !now.width) return;
+    const dx = was.left + was.width / 2 - (now.left + now.width / 2);
+    const dy = was.top + was.height / 2 - (now.top + now.height / 2);
+    const k = was.width / now.width;
+    if (Math.abs(dx) < 1 && Math.abs(dy) < 1 && Math.abs(k - 1) < 0.01) return;
+    fig.animate(
+      [{ transform: `translate(${dx}px, ${dy}px) scale(${k})` }, { transform: "none" }],
+      { duration: MORPH_MS, easing: "cubic-bezier(.22, 1, .36, 1)" },
+    );
+    document.getElementById("hugo")?.hugoHold?.(MORPH_MS + 40);
   };
 
   // Hugo's page fetches itself again for a question and puts the new last exchanges, card,
@@ -323,17 +378,6 @@
       if (said.isConnected) said.textContent = text; // settled: plain text again
     }, words.length * step + 400);
   };
-  // The older exchange steps aside when both do not fit above the box, rather than show cut.
-  const fitStrip = () => {
-    const strip = document.getElementById("strip");
-    if (!strip) return;
-    strip.classList.remove("tight");
-    // The strip stacks up from the box, so what does not fit runs out of its top edge.
-    const first = strip.firstElementChild;
-    if (first && first.getBoundingClientRect().top < strip.getBoundingClientRect().top - 1) {
-      strip.classList.add("tight");
-    }
-  };
   const openCard = () => {
     const card = document.getElementById("rcard");
     if (!card) return;
@@ -355,13 +399,21 @@
   const refreshHugo = async (id) => {
     const page = await fetch(`/ask?id=${id}`, { credentials: "same-origin" });
     if (!page.ok) return;
-    const fresh = new DOMParser().parseFromString(await page.text(), "text/html");
-    if (!fresh.querySelector(".hv")) return;
+    showHugo(new DOMParser().parseFromString(await page.text(), "text/html"), id);
+  };
+  // Puts a fresh copy of Hugo's page in place: the exchanges, the card, the conversation's
+  // links, and Hugo's counts, moving Hugo to its new place when the page turns from idle.
+  const showHugo = (fresh, id) => {
+    const hv = document.getElementById("hv"), freshHv = fresh.getElementById("hv");
+    if (!hv || !freshHv) return;
     const was = document.getElementById("strip")?.dataset.pending;
-    for (const id of ["strip", "rcard-slot", "hist-link"]) {
-      const old = document.getElementById(id), now = fresh.getElementById(id);
-      if (old && now) old.replaceWith(document.adoptNode(now));
-    }
+    morph(() => {
+      for (const id of ["strip", "rcard-slot", "hv-tools"]) {
+        const old = document.getElementById(id), now = fresh.getElementById(id);
+        if (old && now) old.replaceWith(document.adoptNode(now));
+      }
+      hv.dataset.mode = freshHv.dataset.mode;
+    });
     const canvas = document.getElementById("hugo"), drawn = fresh.getElementById("hugo");
     const caption = document.getElementById("hugo-state");
     const words = fresh.getElementById("hugo-state")?.textContent ?? "";
@@ -380,8 +432,37 @@
     followForm(fresh);
     history.replaceState(null, "", `/ask?id=${id}`);
     wireCard();
-    fitStrip();
     if (was && !document.getElementById("strip")?.dataset.pending) reveal(was);
+  };
+  // On Hugo's page a question is asked in place, so Hugo can move rather than the page
+  // reload: the same form, posted by fetch, and the page the board answers with shown. A
+  // refusal (an empty or overlong question) shows the board's own line on it.
+  const askInPlace = (form) => {
+    if (new URL(form.action).pathname !== "/ask") return;
+    form.addEventListener("submit", async (e) => {
+      if (e.defaultPrevented || !document.getElementById("hv")) return;
+      e.preventDefault();
+      const body = new URLSearchParams(new FormData(form, e.submitter));
+      let r;
+      try {
+        r = await fetch("/ask", { method: "POST", body, credentials: "same-origin" });
+      } catch {
+        form.submit();
+        return;
+      }
+      const fresh = new DOMParser().parseFromString(await r.text(), "text/html");
+      const id = new URL(r.url).searchParams.get("id");
+      if (!r.ok || !id || !fresh.getElementById("hv")) {
+        const said = fresh.querySelector(".flash");
+        document.querySelector("#main > .flash")?.remove();
+        if (said) document.getElementById("main")?.prepend(document.adoptNode(said));
+        return;
+      }
+      document.querySelector("#main > .flash")?.remove();
+      form.reset();
+      showHugo(fresh, id);
+      watchHugo();
+    });
   };
   // The conversation this page asks in, as the board drew it now.
   const followForm = (fresh) => {
@@ -428,14 +509,16 @@
     hearing: ["Hearing you", "Pause when you are done"],
     thinking: ["Thinking", "Working on your question"],
     speaking: ["Speaking", "I listen again when I'm done"],
+    muted: ["Muted", "Your microphone is off. Unmute to ask"],
     ended: ["Call ended", ""],
   };
   // What the sphere's caption says while a call is on; the page's own words come back after.
   const STAGE = {
-    listening: "listening",
-    hearing: "hearing you",
-    thinking: "thinking · writing the reply",
-    speaking: "speaking",
+    listening: "Listening",
+    hearing: "Hearing you",
+    thinking: "Thinking",
+    speaking: "Speaking",
+    muted: "Muted",
   };
   const followCall = (state) => {
     const canvas = document.getElementById("hugo");
@@ -448,6 +531,16 @@
     if (STAGE[state]) canvas.dataset.call = state;
     else delete canvas.dataset.call;
     canvas.hugoRestart?.();
+    // On Hugo's page a call brings Hugo to the middle, and hanging up puts it back.
+    const hv = document.getElementById("hv");
+    if (!hv) return;
+    const on = Boolean(STAGE[state]);
+    if (on !== "call" in hv.dataset) {
+      morph(() => {
+        if (on) hv.dataset.call = state;
+        else delete hv.dataset.call;
+      });
+    } else if (on) hv.dataset.call = state;
   };
   const TYPES = ["audio/webm;codecs=opus", "audio/mp4", "audio/ogg;codecs=opus", "audio/webm"];
   const TICK = 50, SILENCE = 900, MIN_SPEECH = 250, MAX_TURN = 20000, MAX_QUIET = 10000;
@@ -462,6 +555,7 @@
     const level = document.getElementById("call-level");
     const hangup = document.getElementById("hangup");
     const hangupWord = hangup.querySelector("span");
+    const mute = document.getElementById("call-mute");
     const input = composer.querySelector('input[name="text"]');
     const csrf = composer.querySelector('input[name="csrf"]').value;
     const player = new Audio();
@@ -470,6 +564,37 @@
     let stream = null, audio = null, meter = null, recorder = null, chunks = [];
     let timer = 0, holdTimer = 0, skipClick = false, released = false;
     let started = 0, firstLoud = 0, lastLoud = 0, loudMs = 0, floor = 0.01;
+    let muted = false, heard = 0;
+    // Hugo follows the call's loudness: the microphone's while it listens, and the reply's
+    // while it speaks, read from a copy of what the player plays (the reply itself still
+    // plays from the player, untouched). A browser that cannot copy it gets a steady talk.
+    let replyCtx = null, replyMeter = null;
+    const hugo = () => document.getElementById("hugo");
+    const meterOn = (read) => {
+      const canvas = hugo();
+      if (canvas) canvas.hugoMeter = read;
+    };
+    const rmsOf = (analyser) => {
+      const samples = new Float32Array(analyser.fftSize);
+      analyser.getFloatTimeDomainData(samples);
+      let sum = 0;
+      for (const x of samples) sum += x * x;
+      return Math.sqrt(sum / samples.length);
+    };
+    const followReply = () => {
+      if (!replyCtx || typeof player.captureStream !== "function") return;
+      try {
+        const copy = player.captureStream();
+        if (!copy.getAudioTracks().length) return;
+        replyCtx.resume().catch(() => {});
+        replyMeter = replyCtx.createAnalyser();
+        replyMeter.fftSize = 1024;
+        replyCtx.createMediaStreamSource(copy).connect(replyMeter);
+        meterOn(() => Math.min(1, rmsOf(replyMeter) * 6));
+      } catch {
+        replyMeter = null;
+      }
+    };
 
     const show = (state, text) => {
       bar.dataset.state = state;
@@ -506,10 +631,20 @@
       stream = null;
       if (audio) audio.close().catch(() => {});
       audio = meter = null;
+      heard = 0;
+      meterOn(null);
+    };
+    const showMuted = (on) => {
+      muted = on;
+      mute.setAttribute("aria-pressed", String(on));
+      mute.setAttribute("aria-label", on ? "Unmute" : "Mute");
+      mute.title = on ? "Unmute" : "Mute";
     };
     const end = (why) => {
       turn += 1;
       mode = null;
+      showMuted(false);
+      meterOn(null);
       release();
       player.pause();
       player.removeAttribute("src");
@@ -573,6 +708,7 @@
       const loud = rms > gate;
       if (!loud) floor = floor * 0.95 + rms * 0.05;
       level.className = `level lv${Math.min(5, Math.floor((rms / gate) * 2))}`;
+      heard = Math.min(1, Math.max(0, (rms / gate - 0.6) / 2.4));
       if (mode !== "call") {
         if (now - started > MAX_TURN) letGo();
         return;
@@ -601,6 +737,8 @@
     const listen = () => {
       show("listening");
       record();
+      heard = 0;
+      meterOn(() => heard);
       timer = setInterval(tick, TICK);
     };
 
@@ -608,10 +746,13 @@
       new Promise((done) => {
         const finish = () => {
           player.onended = player.onerror = player.onplaying = null;
+          meterOn(null);
           done();
         };
         player.onplaying = () => {
-          if (mine === turn) show("speaking");
+          if (mine !== turn) return;
+          show("speaking");
+          followReply();
         };
         player.onended = player.onerror = finish;
         player.src = url;
@@ -649,6 +790,10 @@
       if (mine !== turn) return;
       if (mode !== "call") {
         end();
+        return;
+      }
+      if (muted) {
+        show("muted");
         return;
       }
       try {
@@ -741,6 +886,14 @@
     const prime = () => {
       player.src = "/ask/voice/hush";
       player.play().catch(() => {});
+      if (!replyCtx && window.AudioContext && typeof player.captureStream === "function") {
+        try {
+          replyCtx = new AudioContext(); // only listens to a copy; plays nothing
+        } catch {
+          replyCtx = null;
+        }
+      }
+      replyCtx?.resume().catch(() => {});
     };
     button.addEventListener("pointerdown", () => {
       if (mode) return;
@@ -804,6 +957,20 @@
       }
     });
     hangup.addEventListener("click", () => end());
+    // Mute lets go of the microphone and drops what was half said; nothing is sent. Unmute
+    // opens it again and listens. While Hugo thinks or speaks, it holds until then.
+    mute.addEventListener("click", () => {
+      if (mode !== "call") return;
+      showMuted(!muted);
+      const state = bar.dataset.state;
+      if (muted && (state === "listening" || state === "hearing")) {
+        turn += 1;
+        release();
+        show("muted");
+      } else if (!muted && state === "muted") {
+        next(turn);
+      }
+    });
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && !e.defaultPrevented && !bar.hidden) end();
     });
@@ -921,9 +1088,7 @@
       if (e.key === "Escape" && closeCard()) e.preventDefault();
     });
     wireCard();
-    fitStrip();
-    document.fonts?.ready.then(fitStrip);
-    window.addEventListener("resize", fitStrip);
+    document.querySelectorAll(".hv form.input, .hv form.suggest").forEach(askInPlace);
     const call = document.getElementById("call");
     if (call) wireCall(call);
     toNewest(document.querySelector(".convo"));

@@ -12,6 +12,7 @@ from html import escape
 from zoneinfo import ZoneInfo
 
 from hugo.board import money
+from hugo.board.hugo_mark import LIGHTS, hugo_mark
 from hugo.board.views import (
     JOB_NAMES,
     RESCUED,
@@ -26,7 +27,7 @@ from hugo.board.views import (
     sender_parts,
 )
 from hugo.runtime.clock import parse_iso
-from hugo.screens.catalog import MAX_QUESTION
+from hugo.screens.catalog import CAN_ANSWER, MAX_QUESTION
 from hugo.screens.render import answer_html, card_html, card_title, reply_text
 from hugo.screens.store import Conversation, Question
 from hugo.voice.files import DEFAULT_VOICE, Voice
@@ -104,6 +105,8 @@ ICONS = {
     "lines": '<path d="M4 7h16M4 12h16M4 17h10"/>',
     "mic": '<rect x="9" y="3" width="6" height="11" rx="3"/>'
     '<path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
+    "mic-off": '<path d="M3 3l18 18M9 9v2a3 3 0 0 0 5.1 2.1M15 9.3V6a3 3 0 0 0-5.7-1.3"/>'
+    '<path d="M5 11a7 7 0 0 0 11.5 5.4M19 11a7 7 0 0 1-.6 2.8M12 18v3"/>',
     "x": '<path d="M6 6l12 12M18 6 6 18"/>',
     "status": '<circle cx="12" cy="12" r="2.5"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 '
     '1 0 8.4M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14"/>',
@@ -204,22 +207,15 @@ RAIL = (
     ("jobs", "/jobs", "brief", "Jobs"),
     ("money", "/money", "wallet", "Money"),
 )
-# Hugo's mark in the rail: the wireframe character, drawn flat, with its two eyes.
-LOGO = (
-    '<svg class="logo-mark" viewBox="0 0 40 40" aria-hidden="true">'
-    '<g class="wire"><circle cx="20" cy="20" r="15"/>'
-    '<path d="M7.6 12c6.6 2.6 18.2 2.6 24.8 0M7.6 28c6.6-2.6 18.2-2.6 24.8 0"/>'
-    '<path d="M20 5v6.8M20 28.2V35"/></g>'
-    '<rect class="eye" x="14.6" y="15.4" width="3.8" height="9.2" rx="1.9"/>'
-    '<rect class="eye" x="21.6" y="15.4" width="3.8" height="9.2" rx="1.9"/></svg>'
-)
+# Hugo's mark in the rail and on the sign-in page: the wire lantern with its two eyes, small.
+LOGO = hugo_mark("idle", cls="logo-mark")
 
 
 def _sprite() -> str:
     symbols = "".join(
         f'<symbol id="{name}" viewBox="0 0 24 24">{path}</symbol>' for name, path in ICONS.items()
     )
-    return f'<svg class="sprite" aria-hidden="true">{symbols}</svg>'
+    return f'<svg class="sprite" aria-hidden="true"><defs>{LIGHTS}</defs>{symbols}</svg>'
 
 
 def document(
@@ -248,11 +244,7 @@ def document(
 def rail(data: Hub, ctx: Context, active: str) -> str:
     """The floating rail: Hugo's mark, the six areas with their counts, Settings, and the
     status button. On a phone the areas become a bar at the bottom of the screen."""
-    counts = {
-        "decisions": (len(data.decisions), "waiting"),
-        "email": (data.needs_you, "to label"),
-        "jobs": (len(data.jobs.attention), "to look at"),
-    }
+    counts = {desk: (data.needs(desk), "waiting") for desk in ("decisions", "email", "jobs")}
     at = next((n for n, (key, *_) in enumerate(RAIL) if key == active), -1)
     items = []
     for key, href, icon, name in RAIL:
@@ -365,10 +357,12 @@ def shell(
     main: str,
     *,
     refresh: int | None = None,
+    scripted: bool = False,
     status: str = "",
 ) -> str:
     """A page in the frame: the rail, the page, and the command bar. `status` is a page's own
-    line on where its figures come from, escaped by the caller."""
+    line on where its figures come from, escaped by the caller; `refresh` and `scripted` are
+    `document`'s."""
     meta = f'<p class="pmeta">{status}</p>' if status else ""
     # Decisions and Email end their card with its actions, where the button would sit on them.
     fab = "" if active in ("home", "ask", "decisions", "email") else _fab()
@@ -379,6 +373,7 @@ def shell(
         f"{fab}{command_bar(ctx)}",
         page=active,
         refresh=refresh,
+        scripted=scripted,
     )
 
 
@@ -479,13 +474,9 @@ def sort_figure(run: TriageRun, ctx: Context) -> str:
 
 def _waiting_row(item: Waiting, ctx: Context) -> str:
     return (
-        "<tr>"
-        f'<td class="what"><span class="t">{_e(item.title)}</span>'
-        f'<span class="s">{_e(item.detail)}</span></td>'
-        f'<td class="sub minor">{_e(item.area.capitalize())}</td>'
-        f'<td class="stamp minor">{_e(clock(item.at, ctx))}</td>'
-        f'<td class="go"><a class="btn small" href="{_e(item.href)}">Open</a></td>'
-        "</tr>"
+        f'<a class="row" href="{_e(item.href)}"><span class="stamp">'
+        f"{_e(clock(item.at, ctx))} · {_e(item.area)}</span>"
+        f'<span class="t">{_e(item.title)}</span><span class="s">{_e(item.detail)}</span></a>'
     )
 
 
@@ -778,6 +769,7 @@ class AskView:
     thread: Sequence[Question] = ()
     history: Sequence[Conversation] = ()
     full: bool = False
+    owner: str | None = None  # the owner's name, for the greeting; None until `hugo setup`
 
 
 def ask_page(data: Hub, ctx: Context, *, question: str | None, view: AskView) -> str:
@@ -842,11 +834,27 @@ def _input(view: AskView, ctx: Context, *, talk: bool = False) -> str:
     )
 
 
+def greeting(hour: int) -> str:
+    if 5 <= hour < 12:
+        return "Good morning"
+    if 12 <= hour < 18:
+        return "Good afternoon"
+    return "Good evening"
+
+
+# What Hugo's idle page offers to ask: questions from the catalog's own list of what Ask Hugo
+# answers (`catalog.CAN_ANSWER`), one per area.
+SUGGESTED = tuple(CAN_ANSWER[i] for i in (0, 2, 3, 4))
+
+
 def _hugo_page(data: Hub, ctx: Context, view: AskView) -> str:
-    """Ask Hugo: Hugo large in the middle with a line on what it is doing, the last two
-    exchanges above the question box, and an answer's cards on a card over Hugo. While the
-    worker answers, the reply line says so; board.js looks for the checked reply and shows it
-    only once it is stored (with scripts off, the page reloads instead)."""
+    """Ask Hugo, in the shell. Idle, with nothing asked in this conversation: Hugo large in
+    the middle, a greeting, questions to ask, and the box. Talking: Hugo small on top, the
+    last two exchanges under it at a reading width, an answer's cards under its reply, and
+    the box floating at the bottom. While the worker answers, the reply line says so;
+    board.js looks for the checked reply and shows it only once it is stored (with scripts
+    off, the page reloads instead). A call (board.js, `data-call`) brings Hugo back to the
+    middle; it only asks."""
     last = view.thread[-1] if view.thread else None
     working = last is not None and last.status == "pending" and last.event_status != "needs_owner"
     mood = ""
@@ -861,23 +869,42 @@ def _hugo_page(data: Hub, ctx: Context, view: AskView) -> str:
     shown = view.thread[-2:]
     strip = "".join(_exchange(q, ctx, old=n < len(shown) - 1) for n, q in enumerate(shown))
     card = _result_card(last, ctx) if last is not None and not working else ""
-    body = (
-        f'{rail(data, ctx, "ask")}<div class="hv">'
-        f"{_hugo_top(data, ctx, view)}{_flash(ctx)}"
-        '<div class="hfig">'
+    hello = greeting(ctx.now.astimezone(ctx.zone).hour)
+    hello += f", {view.owner}." if view.owner else "."
+    waiting = len(data.waiting)
+    sub = "Ask me about your mail, your job search, or your money."
+    suggest = "".join(
+        f'<button type="submit" name="text" value="{_e(q)}">{_e(q)}</button>' for q in SUGGESTED
+    )
+    here = (
+        f'<input type="hidden" name="conversation" value="{view.conversation}">'
+        if view.conversation
+        else ""
+    )
+    main = (
+        f'<div class="hv" id="hv" data-mode="{"talk" if view.thread else "idle"}">'
+        f"{_hugo_tools(view, ctx)}"
+        '<div class="hfig" id="hfig"><div class="hfloat">'
         f'<canvas id="hugo" width="960" height="600" role="img" aria-label="Hugo, {_e(words)}" '
-        f'data-running="{data.running}" data-waiting="{len(data.waiting)}"{mood}></canvas></div>'
+        f'data-running="{data.running}" data-waiting="{waiting}"{mood}></canvas></div></div>'
         f'<p class="hstate" id="hugo-state">{_e(words)}</p>'
-        f'<div class="rslot" id="rcard-slot">{card}</div>'
-        '<div class="hbottom">'
+        '<section class="hello-ask" aria-labelledby="hello-ask-h">'
+        f'<h1 id="hello-ask-h">{_e(hello)}</h1><p>{_e(sub)}</p>'
+        '<form class="suggest" method="post" action="/ask" aria-label="Questions to ask">'
+        f'<input type="hidden" name="csrf" value="{_e(ctx.csrf)}">{here}{suggest}</form>'
+        "</section>"
+        '<div class="thread">'
         f'<section class="strip" id="strip" aria-label="The last exchanges" aria-live="polite"'
         f"{pending}>{strip}</section>"
-        f'<div class="composer">{_input(view, ctx, talk=True)}{CALL_BAR}</div></div></div>'
+        f'<div class="rslot" id="rcard-slot">{card}</div></div>'
+        f'<div class="composer">{_input(view, ctx, talk=True)}{CALL_BAR}</div></div>'
     )
-    return document(
+    return shell(
         "Ask Hugo - The Hub",
-        body,
-        page="ask",
+        "ask",
+        data,
+        ctx,
+        main,
         refresh=ASK_REFRESH if working else None,
         scripted=True,
     )
@@ -885,36 +912,35 @@ def _hugo_page(data: Hub, ctx: Context, view: AskView) -> str:
 
 def hugo_words(data: Hub) -> str:
     """The line under Hugo when nothing is being asked: what it is running, what needs you.
-    It counts what the top bar's "waiting on you" counts, so the two never disagree."""
+    It counts what Home's "Waiting on you" counts, so the two never disagree."""
     if data.running:
         return f"working · {data.running} running"
     n = len(data.waiting)
     return f"idle · {_plural(n, 'thing')} need{'s' if n == 1 else ''} you" if n else "idle"
 
 
-def _hugo_top(data: Hub, ctx: Context, view: AskView) -> str:
-    """Hugo's own top bar: the name (home), the run mode, History, what waits, and Settings."""
-    mode = "moves on approval" if ctx.allow_moves else "dry run"
-    nxt = f" · next {_e(soon(data.next_triage, ctx))}" if data.next_triage else ""
-    worker = "worker running" if data.worker_alive else "worker stopped"
+def _hugo_tools(view: AskView, ctx: Context) -> str:
+    """History (this conversation in full, and past ones) and a fresh conversation."""
     where = f"&amp;c={view.conversation}" if view.conversation else ""
-    waiting = len(data.waiting)
+    fresh = (
+        '<form method="post" action="/ask/new">'
+        f'<input type="hidden" name="csrf" value="{_e(ctx.csrf)}">'
+        f'<button type="submit" class="btn quiet small">{_icon("plus")}New chat</button></form>'
+        if view.thread
+        else ""
+    )
     return (
-        '<header class="htop">'
-        f'<div class="l"><a class="hw" href="/">Hugo</a>'
-        f"<span>{worker} · {mode}{nxt}</span>{_model_off(data)}</div>"
-        f'<div class="l"><a class="hist-link" id="hist-link" href="/ask?all=1{where}" '
-        'aria-label="History" title="This conversation in full, and past ones">'
-        f"{_icon('lines')}</a>"
-        f'<a class="waiting" href="/">{waiting} waiting on you</a>'
-        '<a href="/settings">Settings</a></div></header>'
+        '<nav class="hv-tools" id="hv-tools" aria-label="Conversations">'
+        f'<a class="btn quiet small" id="hist-link" href="/ask?all=1{where}" '
+        'title="This conversation in full, and past ones">'
+        f"{_icon('lines')}History</a>{fresh}</nav>"
     )
 
 
 def _exchange(asked: Question, ctx: Context, *, old: bool) -> str:
-    """One question and Hugo's reply line, as the strip above the question box shows them.
-    Only a stored reply shows: checked by code, or written by it. While the worker answers,
-    the line says so, and nothing the model wrote is shown until its checks pass."""
+    """One question and Hugo's reply line. Only a stored reply shows: checked by code, or
+    written by it. While the worker answers, the line says so, and nothing the model wrote is
+    shown until its checks pass."""
     me = f'<div class="r me"><span>{_e(asked.text)}</span></div>'
     work = ""
     if asked.status == "pending":
@@ -935,15 +961,17 @@ def _exchange(asked: Question, ctx: Context, *, old: bool) -> str:
         if not old and card_html(asked) is not None
         else ""
     )
+    face = hugo_mark("working" if work else "idle", cls="mk")
     return (
         f'<div class="ex{" old" if old else ""}" data-q="{asked.id}">{me}'
-        f'<div class="r hu{work}">{MARK}<p class="tx"><span class="rl">{_e(said)}</span>'
+        f'<div class="r hu{work}">{face}<p class="tx"><span class="rl">{_e(said)}</span>'
         f"{when}{more}</p></div></div>"
     )
 
 
 def _result_card(asked: Question, ctx: Context) -> str:
-    """The newest answer's blocks on a card over Hugo; an answer without blocks has none."""
+    """The newest answer's blocks on a card under its reply; an answer without blocks has
+    none. Its line says where the figures came from."""
     blocks = card_html(asked)
     if blocks is None:
         return ""
@@ -985,8 +1013,9 @@ def _askbar(view: AskView, ctx: Context) -> str:
     )
 
 
-# A call's controls, shown by board.js in place of the input while a call is on. Its words
-# are fixed; board.js only switches `data-state` and the level meter's class.
+# A call's controls, shown by board.js in place of the input while a call is on: its state,
+# the microphone's level, mute (which lets go of the microphone), and hang up. Its words are
+# fixed; board.js only switches `data-state`, the level meter's class, and mute's state.
 CALL_BAR = (
     '<div class="callbar" id="callbar" data-state="idle" hidden>'
     '<span class="cdot" aria-hidden="true"></span>'
@@ -994,6 +1023,8 @@ CALL_BAR = (
     '<span class="level" id="call-level" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i>'
     "</span>"
     '<span class="chint" id="call-hint">Ask a question, then pause</span>'
+    '<button type="button" class="mute" id="call-mute" aria-pressed="false" aria-label="Mute" '
+    f'title="Mute">{_icon("mic")}{_icon("mic-off")}</button>'
     '<button type="button" class="hangup" id="hangup">'
     f"{_icon('phone')}<span>Hang up</span></button>"
     "</div>"
