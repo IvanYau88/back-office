@@ -1,60 +1,40 @@
-// The Hub's only script, served from this PC. It talks only to this board: it applies the
-// appearance kept in this browser, remembers the Money tab's account in this browser, draws
-// Hugo, and runs a call on Ask Hugo, which sends each recorded question to this board alone.
+// The Hub's only script, served from this PC. It talks only to this board: it moves the rail's
+// selection, opens the command bar, keeps the hidden-balances choice and the Money tab's
+// account in this browser, draws Hugo, and runs a call on Ask Hugo, which sends each
+// recorded question to this board alone.
 "use strict";
 
 (() => {
-  const KEY = "hub-theme";
-  const THEMES = ["dark", "light", "system"];
   const root = document.documentElement;
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
 
-  const stored = () => {
+  // What this browser keeps, and nothing else: a choice of the owner's, never page data.
+  const kept = (key) => {
     try {
-      const value = localStorage.getItem(KEY);
-      return THEMES.includes(value) ? value : "dark";
-    } catch {
-      return "dark";
-    }
-  };
-  // Runs in <head>, before the page paints, so a light page never flashes dark.
-  root.dataset.theme = stored();
-
-  const listeners = [];
-  const setTheme = (theme, save) => {
-    root.dataset.theme = theme;
-    if (save) {
-      try {
-        localStorage.setItem(KEY, theme);
-      } catch {
-        // A browser that keeps nothing still switches for this page.
-      }
-    }
-    document.querySelectorAll("[data-theme]").forEach((option) => {
-      if (option === root) return;
-      const on = option.dataset.theme === theme;
-      option.classList.toggle("on", on);
-      option.setAttribute("aria-pressed", String(on));
-    });
-    listeners.forEach((fn) => fn());
-  };
-
-  // The Money tab's account picker. The choice lives in the URL (`?account=`), which the
-  // server reads, and in this browser, so /money opens on the account picked last.
-  const PICK = "hub-money-account";
-  const remembered = () => {
-    try {
-      return localStorage.getItem(PICK);
+      return localStorage.getItem(key);
     } catch {
       return null;
     }
   };
-  const remember = (value) => {
+  const keep = (key, value) => {
     try {
-      localStorage.setItem(PICK, value);
+      localStorage.setItem(key, value);
     } catch {
-      // A browser that keeps nothing still shows the account in the URL.
+      // A browser that keeps nothing still switches for this page.
     }
   };
+
+  // Runs in <head>, before the page paints: the page enters with one short fade and rise
+  // (board.css), and hidden balances never flash.
+  if (!reduced.matches) root.classList.add("enter");
+  const HIDE = "hub-hide-balances";
+  if (kept(HIDE) === "1") root.classList.add("hide-money");
+
+  // The Money tab's account picker. The choice lives in the URL (`?account=`), which the
+  // server reads, and in this browser, so /money opens on the account picked last.
+  const PICK = "hub-money-account";
+  const remembered = () => kept(PICK);
+  const remember = (value) => keep(PICK, value);
   // Runs in <head>, before the page paints, so the remembered account shows without a flash.
   if (location.pathname === "/money" && !new URLSearchParams(location.search).has("account")) {
     const last = remembered();
@@ -103,7 +83,6 @@
   const RING = "rgba(160,170,185,.55)";
   const SPIN = { listening: 0.002, hearing: 0.002, thinking: 0.008, speaking: 0.002 };
   const MARKS = 8; // orbit marks at most, as the mock-up draws them
-  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   const finePointer = matchMedia("(pointer: fine)");
 
   const drawHugo = (canvas) => {
@@ -840,20 +819,101 @@
     window.scrollTo({ top: window.scrollY + asked.getBoundingClientRect().top - margin });
   };
 
-  document.addEventListener("DOMContentLoaded", () => {
-    setTheme(stored(), false);
-    document.querySelectorAll("button[data-theme]").forEach((option) => {
-      option.addEventListener("click", () => setTheme(option.dataset.theme, true));
-    });
-    document.querySelectorAll('select[data-pick="money"]').forEach(wirePicker);
-    // On the narrowest phones the top bar scrolls sideways: start with this page's link in
-    // view. Only the bar itself scrolls, never the page, so the sidebar is never shifted.
-    const bar = document.querySelector('nav[aria-label="The Hub"]');
-    const here = bar?.querySelector("a.on");
-    if (bar && here && bar.scrollWidth > bar.clientWidth) {
-      const right = here.getBoundingClientRect().right - bar.getBoundingClientRect().left;
-      if (right > bar.clientWidth) bar.scrollLeft += right - bar.clientWidth;
+  // The rail's selected surface slides from the item picked on the last page to this one.
+  const RAIL = "hub-rail-at";
+  const slideRail = () => {
+    const nav = document.querySelector(".rail-nav");
+    if (!nav) return;
+    const here = nav.dataset.at;
+    let was = null;
+    try {
+      was = sessionStorage.getItem(RAIL);
+      sessionStorage.setItem(RAIL, here);
+    } catch {
+      // Without storage the surface simply starts where it is.
     }
+    if (reduced.matches || was === null || was === here || was === "-1" || here === "-1") return;
+    nav.classList.add("still");
+    nav.dataset.at = was;
+    void nav.offsetWidth; // lay out the old place before moving
+    nav.classList.remove("still");
+    requestAnimationFrame(() => {
+      nav.dataset.at = here;
+    });
+  };
+
+  // Ctrl+K (or Cmd+K) asks Hugo from any page: Ask Hugo's own box or Home's bar when the page
+  // has one, else the command bar, which posts to /ask like they do. The floating button opens
+  // it too; without this script it is a link to Ask Hugo.
+  const wireAsk = () => {
+    const dialog = document.getElementById("cmdk");
+    const open = () => {
+      const box = document.querySelector('.hv input[name="text"], .dock input[name="text"]');
+      if (box) {
+        box.focus();
+        return;
+      }
+      if (!dialog || dialog.open) return;
+      dialog.showModal();
+      dialog.querySelector('input[name="text"]')?.focus();
+    };
+    document.addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        open();
+      }
+    });
+    document.getElementById("ask-open")?.addEventListener("click", (e) => {
+      if (!dialog) return;
+      e.preventDefault();
+      open();
+    });
+    // A press on the dimmed page around the bar closes it.
+    dialog?.addEventListener("click", (e) => {
+      if (e.target === dialog) dialog.close();
+    });
+  };
+
+  // The status panel closes on a press elsewhere, or Escape.
+  const wireStatus = () => {
+    const status = document.getElementById("hub-status");
+    if (!status) return;
+    document.addEventListener("pointerdown", (e) => {
+      if (status.open && !status.contains(e.target)) status.open = false;
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && status.open) {
+        status.open = false;
+        status.querySelector("summary")?.focus();
+      }
+    });
+  };
+
+  // Home's hide-balances toggle, kept in this browser. It needs this script, so it stays
+  // hidden without it.
+  const wireHide = () => {
+    const button = document.getElementById("hide-balances");
+    if (!button) return;
+    const show = () => {
+      const hidden = root.classList.contains("hide-money");
+      button.setAttribute("aria-pressed", String(hidden));
+      button.setAttribute("aria-label", hidden ? "Show balances" : "Hide balances");
+    };
+    button.hidden = false;
+    show();
+    button.addEventListener("click", () => {
+      root.classList.toggle("hide-money");
+      keep(HIDE, root.classList.contains("hide-money") ? "1" : "0");
+      show();
+    });
+  };
+
+  document.addEventListener("DOMContentLoaded", () => {
+    document.querySelectorAll('select[data-pick="money"]').forEach(wirePicker);
+    slideRail();
+    wireAsk();
+    wireStatus();
+    wireHide();
     const canvas = document.getElementById("hugo");
     if (canvas) drawHugo(canvas);
     // Escape closes an answer's card first; only with no card open does it end a call.

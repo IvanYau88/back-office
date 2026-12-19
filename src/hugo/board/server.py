@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs
 
+from hugo.board.home import home_page
 from hugo.board.page import (
     FIXED_QUESTIONS,
     LABEL_NAMES,
@@ -42,7 +43,6 @@ from hugo.board.page import (
     ask_page,
     decisions_page,
     email_page,
-    home_page,
     jobs_page,
     login_page,
     money_page,

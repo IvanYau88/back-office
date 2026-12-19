@@ -69,8 +69,6 @@ LATER_AREAS = (
     ("house", "House", "Bills and repairs"),
     ("pulse", "Health", "Appointments"),
 )
-WAITING_ON_HOME = 4
-DUE_ON_HOME = 5
 ASK_REFRESH = 2  # seconds between looks while the worker answers a free question
 
 ICONS = {
@@ -107,6 +105,13 @@ ICONS = {
     "mic": '<rect x="9" y="3" width="6" height="11" rx="3"/>'
     '<path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
     "x": '<path d="M6 6l12 12M18 6 6 18"/>',
+    "status": '<circle cx="12" cy="12" r="2.5"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 '
+    '1 0 8.4M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14"/>',
+    "eye": '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/>'
+    '<circle cx="12" cy="12" r="3"/>',
+    "eye-off": '<path d="M3 3l18 18M10.6 6a9.6 9.6 0 0 1 1.4-.1c6 0 9.5 6.1 9.5 6.1a17 17 0 0 '
+    "1-2.7 3.4M6.6 6.7C4 8.4 2.5 12 2.5 12S6 18.1 12 18.1a9 9 0 0 0 4.4-1.1"
+    'M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
 }
 # Hugo's small mark beside a reply: the lantern's outline and its two eyes.
 MARK = (
@@ -189,6 +194,27 @@ def _duration(seconds: int) -> str:
 
 # --- the frame --------------------------------------------------------------------------------
 
+# The rail, top to bottom: (key, path, icon, name). Car, House and Health (`LATER_AREAS`) keep
+# their code but stay out of it until their stage.
+RAIL = (
+    ("home", "/", "home", "Home"),
+    ("decisions", "/decisions", "cards", "Decisions"),
+    ("ask", "/ask", "chat", "Ask Hugo"),
+    ("email", "/email", "mail", "Email"),
+    ("jobs", "/jobs", "brief", "Jobs"),
+    ("money", "/money", "wallet", "Money"),
+)
+# Hugo's mark in the rail: the wireframe character, drawn flat, with its two eyes.
+LOGO = (
+    '<svg class="logo-mark" viewBox="0 0 40 40" aria-hidden="true">'
+    '<g class="wire"><circle cx="20" cy="20" r="14"/>'
+    '<ellipse cx="20" cy="20" rx="14" ry="5"/>'
+    '<ellipse cx="20" cy="20" rx="6" ry="14"/>'
+    '<path d="M9 11.5c5.5 2.4 16.5 2.4 22 0M9 28.5c5.5-2.4 16.5-2.4 22 0"/></g>'
+    '<rect class="eye" x="15.2" y="16" width="3.2" height="8" rx="1.6"/>'
+    '<rect class="eye" x="21.6" y="16" width="3.2" height="8" rx="1.6"/></svg>'
+)
+
 
 def _sprite() -> str:
     symbols = "".join(
@@ -207,11 +233,11 @@ def document(
         again = f"<noscript>{again}</noscript>"
     return (
         "<!doctype html>\n"
-        '<html lang="en" data-theme="dark"><head><meta charset="utf-8">'
+        '<html lang="en"><head><meta charset="utf-8">'
         f"{again}"
-        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">'
         '<meta name="referrer" content="same-origin">'
-        '<meta name="color-scheme" content="dark light">'
+        '<meta name="color-scheme" content="dark">'
         f"<title>{_e(title)}</title>"
         '<link rel="icon" href="/favicon.svg" type="image/svg+xml">'
         '<link rel="stylesheet" href="/board.css">'
@@ -220,18 +246,116 @@ def document(
     )
 
 
-def _nav_link(href: str, icon: str, text: str, *, on: bool, count: str = "") -> str:
-    current = ' aria-current="page"' if on else ""
+def rail(data: Hub, ctx: Context, active: str) -> str:
+    """The floating rail: Hugo's mark, the six areas with their counts, Settings, and the
+    status button. On a phone the areas become a bar at the bottom of the screen."""
+    counts = {
+        "decisions": (len(data.decisions), "waiting"),
+        "email": (data.needs_you, "to label"),
+        "jobs": (len(data.jobs.attention), "to look at"),
+    }
+    at = next((n for n, (key, *_) in enumerate(RAIL) if key == active), -1)
+    items = []
+    for key, href, icon, name in RAIL:
+        on = key == active
+        n, words = counts.get(key, (0, ""))
+        badge = (
+            f'<span class="badge{" hot" if key == "decisions" else ""}" aria-hidden="true">'
+            f'{n}</span><span class="sr">, {n} {words}</span>'
+            if n
+            else ""
+        )
+        items.append(
+            f'<a href="{href}" class="ri{" on" if on else ""}"'
+            f"{' aria-current="page"' if on else ''}>"
+            f'{_icon(icon)}<span class="label">{name}</span>{badge}</a>'
+        )
+    settings = active == "settings"
     return (
-        f'<a href="{href}" class="{"on" if on else ""}"{current}>'
-        f'{_icon(icon)}<span class="label">{text}</span>{count}</a>'
+        '<header class="rail">'
+        f'<a class="logo" href="/" aria-label="Hugo, Home">{LOGO}</a>'
+        f'<nav class="rail-nav" aria-label="The Hub" data-at="{at}">'
+        f'<span class="sel" aria-hidden="true"></span>{"".join(items)}</nav>'
+        '<div class="rail-foot">'
+        f'<a href="/settings" class="ri{" on" if settings else ""}"'
+        f"{' aria-current="page"' if settings else ''}>"
+        f'{_icon("gear")}<span class="label">Settings</span></a>'
+        f"{status_panel(data, ctx)}</div></header>"
     )
 
 
-def _count(n: int, *, hot: bool = False) -> str:
-    if not n:
+def status_panel(data: Hub, ctx: Context) -> str:
+    """The status button and its panel: the worker, the model and whether it answers, the next
+    sort, and whether moves are live. It opens without a script (`details`)."""
+    model_down = data.model is not None and not data.model.ok
+    tone = "off" if model_down else ("on" if data.worker_alive else "idle")
+    worker = "running" if data.worker_alive else "stopped"
+    said = "model unavailable" if model_down else f"worker {worker}"
+    model = _model_off(data) or (
+        '<dd><span class="dot on"></span><span>available</span></dd>'
+        if data.model is not None
+        else '<dd><span class="dot idle"></span><span>not checked yet</span></dd>'
+    )
+    nxt = _e(soon(data.next_triage, ctx)) if data.next_triage else "not scheduled"
+    mode = (
+        "Live: Hugo moves what you approve"
+        if ctx.allow_moves
+        else "Dry run: nothing moves, Approve is refused"
+    )
+    return (
+        '<details class="status" id="hub-status">'
+        f'<summary class="ri" aria-label="Status: {said}">{_icon("status")}'
+        f'<span class="dot {tone}"></span><span class="label">Status</span></summary>'
+        '<div class="status-panel">'
+        '<p class="sp-h">Hugo on this PC</p><dl>'
+        f'<div><dt>Worker</dt><dd><span class="dot {"on" if data.worker_alive else "idle"}">'
+        f"</span><span>{worker}</span></dd></div>"
+        f'<div><dt>Model</dt><dd class="mono-v">{_e(ctx.model)}</dd></div>'
+        f"<div><dt>Answers</dt>{model}</div>"
+        f'<div><dt>Next sort</dt><dd class="mono-v">{nxt}</dd></div>'
+        f"<div><dt>Mail</dt><dd>{_e(mode)}</dd></div></dl>"
+        '<form method="post" action="/logout" class="sp-foot">'
+        f'<input type="hidden" name="csrf" value="{_e(ctx.csrf)}">'
+        f'<span class="local">{_icon("lock")}Runs on this PC only</span>'
+        f'<button type="submit" class="btn quiet small">{_icon("out")}Sign out</button></form>'
+        "</div></details>"
+    )
+
+
+def _model_off(data: Hub) -> str:
+    """While the last model check failed: "model unavailable", with its code-built cause."""
+    if data.model is None or data.model.ok:
         return ""
-    return f'<span class="count{" hot" if hot else ""}">{n}</span>'
+    cause = data.model.cause or "the model server failed its check"
+    return (
+        f'<dd class="model-off" title="{_e(cause)}">'
+        '<span class="dot off"></span><span>model unavailable</span>'
+        f'<small class="cause">{_e(cause)}</small></dd>'
+    )
+
+
+def command_bar(ctx: Context) -> str:
+    """Ctrl+K: a question for Hugo from any page. It posts to /ask, the same path as Ask
+    Hugo's own box, and the answer opens there. board.js opens it; without a script the
+    floating button is a plain link to Ask Hugo."""
+    return (
+        '<dialog class="cmdk" id="cmdk" aria-labelledby="cmdk-h">'
+        '<h2 class="sr" id="cmdk-h">Ask Hugo</h2>'
+        '<form class="cmd-form" method="post" action="/ask">'
+        f'<input type="hidden" name="csrf" value="{_e(ctx.csrf)}">{MARK}'
+        '<input name="text" placeholder="Ask Hugo" aria-label="Ask Hugo" '
+        f'maxlength="{MAX_QUESTION}" autocomplete="off" required>'
+        f'<button class="cmd-send" type="submit" aria-label="Ask">{_icon("up")}</button></form>'
+        '<p class="cmd-hint"><span><kbd>Enter</kbd> asks</span><span><kbd>Esc</kbd> closes</span>'
+        "<span>The answer opens in Ask Hugo</span></p></dialog>"
+    )
+
+
+def _fab() -> str:
+    return (
+        f'<a class="fab" id="ask-open" href="/ask">{_icon("chat")}<span>Ask Hugo</span>'
+        '<kbd aria-hidden="true">Ctrl K</kbd></a>'
+    )
 
 
 def shell(
@@ -244,72 +368,17 @@ def shell(
     refresh: int | None = None,
     status: str = "",
 ) -> str:
-    nav = (
-        '<nav aria-label="The Hub">'
-        f'<a class="word" href="/">{MARK}The Hub</a>'
-        '<div class="nav">'
-        + _nav_link("/", "home", "Home", on=active == "home")
-        + _nav_link(
-            "/decisions",
-            "cards",
-            "Decisions",
-            on=active == "decisions",
-            count=_count(len(data.decisions), hot=True),
-        )
-        + _nav_link("/ask", "chat", "Ask Hugo", on=active == "ask")
-        + '</div><div class="group">Areas</div><div class="nav">'
-        + _nav_link("/email", "mail", "Email", on=active == "email", count=_count(data.needs_you))
-        + _nav_link(
-            "/jobs", "brief", "Jobs", on=active == "jobs", count=_count(len(data.jobs.attention))
-        )
-        + _nav_link("/money", "wallet", "Money", on=active == "money")
-        + '</div><div class="group">Later</div><div class="nav later-areas">'
-        + "".join(
-            f'<span class="off" aria-disabled="true">{_icon(icon)}{name}</span>'
-            for icon, name, _ in LATER_AREAS
-        )
-        + '</div><div class="nav settings">'
-        + _nav_link("/settings", "gear", "Settings", on=active == "settings")
-        + "</div>"
-        f'<div class="foot">{_icon("lock")}Runs on this PC only</div>'
-        "</nav>"
-    )
+    """A page in the frame: the rail, the page, and the command bar. `status` is a page's own
+    line on where its figures come from, escaped by the caller."""
+    meta = f'<p class="pmeta">{status}</p>' if status else ""
+    fab = "" if active in ("home", "ask") else _fab()
     return document(
         title,
-        f'<div class="app">{nav}<main id="main">{_top(data, ctx, status)}{_flash(ctx)}{main}'
-        "</main></div>",
+        f'<div class="app">{rail(data, ctx, active)}'
+        f'<main id="main" class="page">{_flash(ctx)}{meta}{main}</main></div>'
+        f"{fab}{command_bar(ctx)}",
         page=active,
         refresh=refresh,
-    )
-
-
-def _top(data: Hub, ctx: Context, status: str = "") -> str:
-    """The top bar: a page's own status (escaped by the caller), the worker, and sign out."""
-    mode = "moves on approval" if ctx.allow_moves else "dry run"
-    nxt = f" · next {_e(soon(data.next_triage, ctx))}" if data.next_triage else ""
-    worker = "worker running" if data.worker_alive else "worker stopped"
-    return (
-        '<div class="top">'
-        + (f'<div class="local"><span>{status}</span></div>' if status else "")
-        + _model_off(data)
-        + f'<div class="local" title="{worker}">'
-        f'<span class="dot{" on" if data.worker_alive else ""}">'
-        f"</span><span>{worker} · {mode}{nxt}</span></div>"
-        '<form method="post" action="/logout">'
-        f'<input type="hidden" name="csrf" value="{_e(ctx.csrf)}">'
-        f'<button type="submit" class="btn quiet small">{_icon("out")}Sign out</button></form>'
-        "</div>"
-    )
-
-
-def _model_off(data: Hub) -> str:
-    """While the last model check failed: "model unavailable", with its code-built cause."""
-    if data.model is None or data.model.ok:
-        return ""
-    cause = data.model.cause or "the model server failed its check"
-    return (
-        f'<div class="local model-off" title="{_e(cause)}">'
-        '<span class="dot off"></span><span>model unavailable</span></div>'
     )
 
 
@@ -325,7 +394,7 @@ def login_page(*, error: str | None) -> str:
     problem = f'<p class="flash bad" role="alert">{_e(error)}</p>' if error else ""
     body = (
         '<main class="login"><div class="panel">'
-        f'<div class="word">{MARK}The Hub</div>'
+        f'<div class="word">{LOGO}The Hub</div>'
         "<h1>Sign in</h1>"
         '<p class="lead">Enter the board token. It is <code>HUGO_BOARD_TOKEN</code> in '
         "Hugo's <code>.env</code> file.</p>"
@@ -341,80 +410,7 @@ def login_page(*, error: str | None) -> str:
     return document("Sign in - The Hub", body, page="login")
 
 
-# --- Home -------------------------------------------------------------------------------------
-
-
-def home_page(data: Hub, ctx: Context) -> str:
-    """The morning brief: a header with the day's numbers, what waits and what is due on the
-    left, last night's sort and money on the right. Every figure is counted by code."""
-    main = (
-        f"{_brief_head(data, ctx)}"
-        '<div class="home">'
-        f'<div class="col">{_waiting_panel(data, ctx)}{_due_panel(data, ctx)}</div>'
-        f'<div class="col">{_last_night(data.run, ctx)}'
-        f"{money.brief_card(data.money.brief, stale=data.money.stale)}</div>"
-        "</div>"
-    )
-    return shell("The Hub", "home", data, ctx, main)
-
-
-def _stat(label: str, figure: str, line: str, *, tone: str = "") -> str:
-    """One number in the header strip; the caller escapes `figure` and `line`."""
-    return (
-        f'<div class="stat"><span class="k">{label}</span>'
-        f'<span class="v{" " + tone if tone else ""}">{figure}</span>'
-        f'<span class="s">{line}</span></div>'
-    )
-
-
-def _brief_head(data: Hub, ctx: Context) -> str:
-    today = ctx.now.astimezone(ctx.zone).strftime("%A, %B %-d")
-    decisions = data.decisions
-    oldest = min((d.at for d in decisions), default=None)
-    week = [j for j in data.jobs.upcoming if (j.days_to_next or 0) <= 6]
-    overdue = data.jobs.overdue
-    if week:
-        first = week[0]
-        what = "interview" if first.stage == "interviewing" else "next step"
-        week_line = f"next {_due(first)}, {what}"
-    else:
-        week_line = "nothing this week"
-    stats = (
-        _stat(
-            "Decisions",
-            str(len(decisions)),
-            f"oldest {_e(clock(oldest, ctx))}" if oldest else "none waiting",
-        )
-        + _stat("Due this week", str(len(week)), _e(week_line))
-        + _stat(
-            "Overdue",
-            str(len(overdue)),
-            _e(_plural(len(overdue), "job step")) if overdue else "nothing late",
-            tone="bad" if overdue else "",
-        )
-        + money.portfolio_stat(data.money)
-    )
-    button = '<a class="btn primary" href="/decisions">Open decisions</a>' if decisions else ""
-    return (
-        '<section class="sheet head" aria-labelledby="day-h"><div class="head-row"><div>'
-        f'<p class="eyebrow">Morning brief</p><h1 id="day-h">{_e(today)}</h1>'
-        f'<p class="lead">{_e(summary(data))}</p></div>{button}</div>'
-        f'<div class="numbers">{stats}</div></section>'
-    )
-
-
-def summary(data: Hub) -> str:
-    n = len(data.decisions)
-    parts = [_plural(n, "decision") + " waiting" if n else "Nothing to decide"]
-    week = [j for j in data.jobs.upcoming if (j.days_to_next or 0) <= 6]
-    interviews = [j for j in week if j.stage == "interviewing"]
-    if interviews:
-        parts.append(_plural(len(interviews), "interview") + " this week")
-    elif week:
-        parts.append(_plural(len(week), "job step") + " this week")
-    if data.jobs.overdue:
-        parts.append(_plural(len(data.jobs.overdue), "job step") + " overdue")
-    return ", ".join(parts)
+# --- the last sort and what waits, for Home and Ask Hugo ----------------------------------------
 
 
 def _run_title(run: TriageRun, ctx: Context) -> str:
@@ -481,30 +477,6 @@ def sort_figure(run: TriageRun, ctx: Context) -> str:
     )
 
 
-def _sheet_head(heading_id: str, title: str, links: str = "") -> str:
-    """A section's title row; `links` are the caller's own anchors."""
-    return (
-        f'<div class="sheet-head"><h2 id="{heading_id}">{title}</h2>'
-        f'<div class="links">{links}</div></div>'
-    )
-
-
-def _last_night(run: TriageRun | None, ctx: Context) -> str:
-    if run is None:
-        body = (
-            '<p class="empty">Hugo has not sorted any mail yet. The nightly run fills this in.</p>'
-        )
-        title = "Last night"
-    else:
-        title = _run_title(run, ctx)
-        body = f'<p class="stamp">{_e(_run_stamp(run, ctx))}</p>{sort_figure(run, ctx)}'
-    return (
-        '<section class="sheet" aria-labelledby="run-h">'
-        f"{_sheet_head('run-h', title, '<a href="/email">Email</a>')}"
-        f'<div class="sheet-body">{body}</div></section>'
-    )
-
-
 def _waiting_row(item: Waiting, ctx: Context) -> str:
     return (
         "<tr>"
@@ -515,90 +487,6 @@ def _waiting_row(item: Waiting, ctx: Context) -> str:
         f'<td class="go"><a class="btn small" href="{_e(item.href)}">Open</a></td>'
         "</tr>"
     )
-
-
-def _waiting_panel(data: Hub, ctx: Context) -> str:
-    shown = data.waiting[:WAITING_ON_HOME]
-    if shown:
-        rows = "".join(_waiting_row(item, ctx) for item in shown)
-        body = (
-            '<table><thead><tr><th>What</th><th class="minor">Area</th><th class="minor">Since</th>'
-            "<th></th></tr></thead>"
-            f"<tbody>{rows}</tbody></table>"
-        )
-    else:
-        body = '<p class="empty pad">Nothing is waiting on you.</p>'
-    more = len(data.waiting) - WAITING_ON_HOME
-    foot = f'<span class="note">and {more} more</span>' if more > 0 else ""
-    if data.unseen:
-        foot += (
-            '<form method="post" action="/outbox/seen" class="unseen">'
-            f'<input type="hidden" name="csrf" value="{_e(ctx.csrf)}">'
-            f'<span class="note">{_plural(data.unseen, "notification")} unseen</span>'
-            '<button type="submit" class="btn quiet small">Mark seen</button></form>'
-        )
-    links = '<a href="/decisions">Decisions</a>' if data.decisions else ""
-    return (
-        '<section class="sheet" aria-labelledby="wait-h">'
-        f"{_sheet_head('wait-h', 'Waiting on you', links)}{body}"
-        + (f'<div class="sheet-foot">{foot}</div>' if foot else "")
-        + "</section>"
-    )
-
-
-def _in_days(days: int) -> tuple[str, str]:
-    """When a due date falls, in words, and its tone."""
-    if days < 0:
-        return f"{_plural(-days, 'day')} late", "bad"
-    if days == 0:
-        return "today", "key"
-    if days == 1:
-        return "tomorrow", ""
-    return f"in {days} days", ""
-
-
-def _due_panel(data: Hub, ctx: Context) -> str:
-    """Everything with a due date, late first. Jobs are the only area with dates so far."""
-    jobs = data.jobs
-    items = (jobs.overdue + jobs.upcoming)[:DUE_ON_HOME]
-    rows = []
-    for job in items:
-        if job.next_step_due is None or job.days_to_next is None:
-            continue
-        what = "Interview" if job.stage == "interviewing" else "Next step"
-        when, tone = _in_days(job.days_to_next)
-        due_on = datetime.fromisoformat(job.next_step_due).strftime("%b %-d")
-        rows.append(
-            "<tr>"
-            f'<td class="what"><span class="t">{_e(job.company)}</span>'
-            f'<span class="s">{what}{", " + _e(job.role) if job.role else ""}</span></td>'
-            '<td class="sub minor">Jobs</td>'
-            f'<td class="stamp">{_e(due_on)}</td>'
-            f'<td class="num"><span class="tag {tone}">{_e(when)}</span></td>'
-            "</tr>"
-        )
-    if rows:
-        body = (
-            '<table><thead><tr><th>Item</th><th class="minor">Area</th><th>Due</th>'
-            f'<th class="num">When</th></tr></thead><tbody>{"".join(rows)}</tbody></table>'
-        )
-    else:
-        body = '<p class="empty pad">Nothing has a due date yet.</p>'
-    return (
-        '<section class="sheet" aria-labelledby="due-h">'
-        f"{_sheet_head('due-h', 'Due soon', '<a href="/jobs">Jobs</a>')}{body}</section>"
-    )
-
-
-def _jobs_line(jobs: Jobs) -> str:
-    if not jobs.open:
-        return "open, none yet"
-    upcoming = jobs.upcoming
-    if upcoming:
-        job = upcoming[0]
-        what = "interview" if job.stage == "interviewing" else "next step"
-        return f"open, {what} {_due(job)}"
-    return "open, no next step set"
 
 
 def _due(job: Job) -> str:
@@ -974,7 +862,7 @@ def _hugo_page(data: Hub, ctx: Context, view: AskView) -> str:
     strip = "".join(_exchange(q, ctx, old=n < len(shown) - 1) for n, q in enumerate(shown))
     card = _result_card(last, ctx) if last is not None and not working else ""
     body = (
-        '<div class="hv">'
+        f'{rail(data, ctx, "ask")}<div class="hv">'
         f"{_hugo_top(data, ctx, view)}{_flash(ctx)}"
         '<div class="hfig">'
         f'<canvas id="hugo" width="960" height="600" role="img" aria-label="Hugo, {_e(words)}" '
@@ -1477,17 +1365,6 @@ def _prices_status(data: Hub, ctx: Context) -> str:
 
 # --- Settings ---------------------------------------------------------------------------------
 
-THEMES = (
-    ("dark", "Dark", '<span class="pv pv-dark"><i></i><b></b><b></b><em></em></span>'),
-    ("light", "Light", '<span class="pv pv-light"><i></i><b></b><b></b><em></em></span>'),
-    (
-        "system",
-        "Match system",
-        '<span class="pv split"><span class="half pv-dark"><b></b></span>'
-        '<span class="half pv-light"><b></b></span></span>',
-    ),
-)
-
 
 def settings_page(
     data: Hub,
@@ -1500,11 +1377,6 @@ def settings_page(
 ) -> str:
     name = _e(owner) if owner else '<span class="muted">Not set: run hugo setup</span>'
     access = "moves you approve" if ctx.allow_moves else "read-only"
-    options = "".join(
-        f'<button type="button" class="opt{" on" if key == "dark" else ""}" data-theme="{key}" '
-        f'aria-pressed="{"true" if key == "dark" else "false"}">{preview}{text}</button>'
-        for key, text, preview in THEMES
-    )
     main = (
         "<h1>Settings</h1>"
         '<p class="lead">Stored on this PC</p>'
@@ -1513,9 +1385,6 @@ def settings_page(
         f'<div class="field">Name<b>{name}</b></div>'
         f'<div class="field">Mailbox<b>{_e(mailbox)}, {access}</b></div>'
         f'<div class="field">Time zone<b>{_e(ctx.zone.key)}</b></div></section>'
-        '<section class="panel" aria-labelledby="look-h"><h2 id="look-h">Appearance</h2>'
-        '<p class="s">How The Hub looks in this browser</p>'
-        f'<div class="opts" role="group" aria-label="Appearance">{options}</div></section>'
         f"{_voice_panel(ctx, voices, voice)}"
         "</div>"
     )

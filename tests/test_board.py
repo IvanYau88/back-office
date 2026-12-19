@@ -14,11 +14,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
+from zoneinfo import ZoneInfo
 
 import pytest
 
 from hugo.board.commands import write_env_value
-from hugo.board.page import _segments
+from hugo.board.home import headline
+from hugo.board.page import Context, _segments
 from hugo.board.server import (
     FAILURES_ALLOWED,
     PAGES,
@@ -27,7 +29,7 @@ from hugo.board.server import (
     check_token,
     serve,
 )
-from hugo.board.views import MailRow, TriageRun
+from hugo.board.views import RESCUED, Decision, Hub, Job, Jobs, MailRow, TriageRun
 from hugo.brain.health import record_model_health
 from hugo.brain.store import Brain
 from hugo.cli import main
@@ -40,6 +42,7 @@ from hugo.config import (
     parse_config,
 )
 from hugo.model.client import ModelClient
+from hugo.money.view import Brief, MoneyPage
 from hugo.runtime.scheduler import ensure_timers
 from hugo.secret import Secret
 from hugo.secrets_env import read_env
@@ -630,24 +633,30 @@ def test_the_jobs_page_shows_stage_next_step_and_quiet_ones(board: Board) -> Non
 
 def test_home_shows_last_night_waiting_and_areas(board: Board) -> None:
     home = board.sign_in()
-    assert "02:30 · dry run · 4 min 12 s" in home
-    assert '<div class="figure">8<small>emails sorted, none moved' in home
-    assert 'class="c-important"' in home  # the bar's important segment, in the accent
-    assert "Unsure, sent to you" in home
-    assert re.search(r'<td class="stamp minor">02:3\d</td>', home)  # a waiting row's time
+    mail = home[home.index('id="mail-h"') :]
+    mail = mail[: mail.index("</section>")]
+    assert '<span class="num">8</span><span class="unit">emails sorted</span>' in mail
+    assert '<span class="pill">dry run</span>' in mail
+    assert 'class="k-important"' in mail  # the bar's important segment, in Hugo's blue
+    assert "Unsure" in mail
+    wait = home[home.index('id="wait-h"') :]
+    wait = wait[: wait.index("</section>")]
+    assert re.search(r'<span class="tm">02:3\d</span>', wait)  # a waiting item's time
+    assert wait.index('class="chip warn">Rescue<') < wait.index("Alex Moreno")  # rescues first
     assert "Contoso has been quiet for 18 days" in board.request("GET", "/ask?q=overdue")[2]
 
 
-def test_home_header_counts_from_code(board: Board) -> None:
+def test_home_counts_come_from_code(board: Board) -> None:
     home = board.sign_in()
-    strip = home[home.index('<div class="numbers">') :]
-    strip = strip[: strip.index("</section>")]
-    stats = dict(re.findall(r'<span class="k">([^<]+)</span><span class="v[^"]*">([^<]+)<', strip))
-    assert stats["Decisions"] == "7"
-    assert stats["Overdue"] == "1"  # Fabrikam
-    assert "Portfolio" in stats
-    assert '<span class="v bad">1</span>' in strip
-    assert 'href="/decisions">Open decisions</a>' in home
+    assert "Good " in home
+    assert "1 email may need rescuing from spam.</h1>" in home  # the rescue leads
+    rest = home.split('<p class="rest">')[1].split("</p>")[0]
+    assert rest.startswith("4 other proposed moves, 1 to label, 1 stuck job, 1 overdue")
+    wait = home[home.index('id="wait-h"') : home.index('id="money-h"')]
+    assert '<span class="num">9</span>' in wait  # 7 decisions and 2 job follow-ups
+    assert "7 decisions and 2 job follow-ups" in wait
+    assert 'href="/decisions">Review all 7</a>' in wait
+    assert 'href="/decisions">Review decisions</a>' in home
 
 
 def test_home_due_soon_lists_late_steps_first(board: Board) -> None:
@@ -658,15 +667,24 @@ def test_home_due_soon_lists_late_steps_first(board: Board) -> None:
     assert due.index("Fabrikam") < due.index("Woodgrove Bank")
 
 
-def test_later_areas_never_show_a_number(board: Board) -> None:
+def test_later_areas_are_hidden_from_the_rail(board: Board) -> None:
     home = board.sign_in()
-    nav = home[home.index("<nav") : home.index("</nav>")]
-    later = nav[nav.index('<div class="group">Later</div>') :]
-    later = later[: later.index('<div class="nav settings">')]
+    rail = home[home.index('<header class="rail">') : home.index("</header>")]
     for name in ("Car", "House", "Health"):
-        assert name in later
-    assert not re.search(r">[^<]*\d", later), later
-    assert 'href="/money"' in nav  # Money is live
+        assert name not in rail
+    names = re.findall(r'<span class="label">([^<]+)</span>', rail)
+    assert names == [
+        "Home",
+        "Decisions",
+        "Ask Hugo",
+        "Email",
+        "Jobs",
+        "Money",
+        "Settings",
+        "Status",
+    ]
+    assert 'href="/money"' in rail  # Money is live
+    assert 'data-at="0"' in rail  # Home is selected
     assert 'data-later="Car"' not in home  # no Later tiles on Home
 
 
@@ -724,8 +742,9 @@ def test_the_fixed_questions_never_call_the_model(
 
 
 def test_the_board_never_imports_the_model() -> None:
-    for name in ("server.py", "views.py", "page.py", "commands.py", "voice.py"):
-        tree = ast.parse((Path(__file__).parents[1] / "src/hugo/board" / name).read_text())
+    for path in (Path(__file__).parents[1] / "src/hugo/board").glob("*.py"):
+        name = path.name
+        tree = ast.parse(path.read_text())
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom) and node.module:
                 assert not node.module.startswith("hugo.model"), (name, node.module)
@@ -755,18 +774,18 @@ def test_the_sphere_counts_come_from_the_database(board: Board) -> None:
     assert "working · 2 running" in page
 
 
-def test_appearance_choices_are_offered_and_default_to_dark(board: Board) -> None:
+def test_the_hub_is_dark_only(board: Board) -> None:
+    """The glass redesign dropped the light theme: no switch that does nothing is offered."""
     board.sign_in()
     _, _, page = board.request("GET", "/settings")
-    assert '<html lang="en" data-theme="dark">' in page
-    for key in ("dark", "light", "system"):
-        assert f'data-theme="{key}"' in page
-    assert 'class="opt on" data-theme="dark" aria-pressed="true"' in page
+    assert '<html lang="en">' in page
+    assert "data-theme" not in page
+    assert "Appearance" not in page
     _, _, css = board.request("GET", "/board.css")
-    assert ':root[data-theme="light"]' in css
-    assert ':root[data-theme="system"]' in css
+    assert 'data-theme="light"' not in css
+    assert "prefers-color-scheme" not in css
     _, _, script = board.request("GET", "/board.js")
-    assert "localStorage" in script
+    assert "localStorage" in script  # hidden balances and the Money account stay in the browser
 
 
 def deck_keys(board: Board) -> list[str]:
@@ -803,7 +822,7 @@ def test_a_money_entry_returns_to_the_account_it_was_sent_from(board: Board) -> 
         assert headers["Location"] == "/money"
 
 
-def test_only_the_money_top_bar_says_when_prices_are_from_and_next_update(board: Board) -> None:
+def test_only_the_money_page_says_when_prices_are_from_and_next_update(board: Board) -> None:
     config = replace(
         board.config,
         money=MoneyConfig(dir=Path(__file__).resolve().parents[1] / "money"),
@@ -819,13 +838,21 @@ def test_only_the_money_top_bar_says_when_prices_are_from_and_next_update(board:
         brain.close()
     board.sign_in()
     _, _, page = board.request("GET", "/money")
-    top = page.split('<div class="top">')[1].split("</form>")[0]
-    assert re.search(r"prices at the Jun \d+ close · next update 17:00</span>", top)
+    meta = page.split('<p class="pmeta">')[1].split("</p>")[0]
+    assert re.search(r"prices at the Jun \d+ close · next update 17:00$", meta)
     lead = page.split('<p class="lead">')[1].split("</p>")[0]
-    assert "close" not in lead  # said once, in the top bar
+    assert "close" not in lead  # said once, in the page's own line
     for path in ("/", "/ask", "/settings"):
         _, _, other = board.request("GET", path)
         assert "next update" not in other, path
+    # Home's portfolio: the balance behind the hide toggle, which needs board.js, so it
+    # starts hidden.
+    _, _, home = board.request("GET", "/")
+    assert re.search(
+        r'<span class="secret"><span class="real"><span class="num">\$[\d,]+\.\d\d</span>', home
+    )
+    assert 'id="hide-balances" aria-pressed="false" aria-label="Hide balances" hidden>' in home
+    assert '<svg class="spark"' in home
 
 
 def test_last_night_with_no_important_mail_draws_a_zero() -> None:
@@ -882,3 +909,133 @@ def test_the_top_bar_says_model_unavailable_while_the_last_check_failed(board: B
     brain.close()
     _, _, page = board.request("GET", "/")
     assert "model unavailable" not in page
+
+
+# --- the glass shell and Home ---------------------------------------------------------------
+
+
+def _ctx(hour: int = 19) -> Context:
+    return Context(
+        zone=ZoneInfo("America/Chicago"),
+        now=datetime(2026, 12, 18, hour, 0, tzinfo=ZoneInfo("America/Chicago")),
+        csrf="x",
+        allow_moves=False,
+        model="fake-model",
+    )
+
+
+def _hub(decisions: list[Decision], jobs: list[Job] | None = None, **money: Any) -> Hub:
+    found = Jobs(open=jobs or [])
+    return Hub(
+        run=None,
+        decisions=decisions,
+        jobs=found,
+        waiting=[],
+        running=0,
+        worker_alive=True,
+        next_triage=None,
+        unseen=0,
+        money=MoneyPage(**money),
+    )
+
+
+def _move(key: str, target: str) -> Decision:
+    return Decision(key=key, kind="move", at="2026-12-18T08:00:00Z", target=target)
+
+
+def _job(stage: str, days: int | None) -> Job:
+    return Job(1, "Initech", "Analyst", stage, "2026-12-01", "2026-12-17T00:00:00Z", None, 1, days)
+
+
+def _brief(day_return: float) -> Brief:
+    return Brief("2026-12-18", -500.0, day_return, 10000.0, [], [])
+
+
+def test_the_headline_leads_with_rescues_then_overdue_then_interviews_then_money() -> None:
+    rescue, move = _move("a1", RESCUED), _move("a2", "Hugo/Promo")
+    late, today = _job("applied", -2), _job("interviewing", 0)
+    big: dict[str, Any] = {
+        "accounts": [object()],
+        "brief": _brief(-0.031),
+        "prices_day": "2026-12-18",
+    }
+    cases = [
+        (
+            _hub([rescue, rescue, move], [late, today], **big),
+            "2 emails may need rescuing from spam.",
+        ),
+        (_hub([move], [late, today], **big), "1 job step is overdue."),
+        (_hub([move], [today], **big), "You have an interview today."),
+        (_hub([move], **big), "Your portfolio fell 3.1% at the close."),
+        (_hub([move, move]), "2 decisions are waiting on you."),
+        (_hub([]), "Nothing needs you right now."),
+    ]
+    for data, fact in cases:
+        assert headline(data, _ctx()).fact == fact
+    said = headline(cases[0][0], _ctx())
+    assert said.greeting == "Good evening."
+    assert said.day == "Friday, December 18"
+    assert said.rest == (
+        "1 other proposed move, 1 overdue, an interview today, portfolio at the Dec 18 close"
+    )
+    small = _hub([move], **{**big, "brief": _brief(0.004)})
+    assert headline(small, _ctx(9)).fact == "1 decision is waiting on you."  # a calm move
+    assert headline(small, _ctx(9)).greeting == "Good morning."
+    assert headline(small, _ctx(9)).rest.endswith("portfolio at the Dec 18 close")
+
+
+def test_the_headline_never_repeats_text_from_email() -> None:
+    """A company and a sender came from email: Hugo's line carries counts and code's words."""
+    named = replace(_move("a1", RESCUED), sender_name="<b>Prize Desk</b>", subject="You won")
+    data = _hub([named], [replace(_job("interviewing", 0), company="<b>Initech</b>")])
+    said = headline(data, _ctx())
+    for text in (said.fact, said.rest):
+        assert "Prize" not in text
+        assert "Initech" not in text
+        assert "won" not in text
+
+
+def test_the_status_panel_says_worker_model_next_run_and_mode(board: Board) -> None:
+    for path in ("/", "/decisions", "/email", "/jobs", "/money", "/settings", "/ask"):
+        page = board.sign_in() if path == "/" else board.request("GET", path)[2]
+        panel = page[page.index('<details class="status"') :]
+        panel = panel[: panel.index("</details>")]
+        assert '<summary class="ri" aria-label="Status: worker stopped">' in panel, path
+        assert '<dt>Worker</dt><dd><span class="dot idle"></span><span>stopped</span>' in panel
+        assert '<dd class="mono-v">fake-model</dd>' in panel
+        assert "<dt>Next sort</dt>" in panel
+        assert "Dry run: nothing moves, Approve is refused" in panel
+        assert 'action="/logout"' in panel  # sign out lives here now
+
+
+def test_the_command_bar_asks_through_the_ask_path(board: Board) -> None:
+    board.sign_in()
+    _, _, page = board.request("GET", "/jobs")
+    bar = page[page.index('<dialog class="cmdk"') : page.index("</dialog>")]
+    assert '<form class="cmd-form" method="post" action="/ask">' in bar
+    assert f'name="csrf" value="{board.csrf}"' in bar
+    assert 'href="/ask"' in page  # the floating button works as a link without a script
+    status, headers, _ = board.post("/ask", text="What needs me today?")
+    assert status == 303
+    assert headers["Location"].startswith("/ask?id=")
+    assert board.query("SELECT text FROM questions")[-1][0] == "What needs me today?"
+
+
+def test_no_page_carries_inline_style_script_or_handlers(board: Board) -> None:
+    board.sign_in()
+    for path in ("/login", *PAGES, "/ask?all=1", "/ask?q=sort", "/email?m=1"):
+        _, _, page = board.request("GET", path)
+        assert not re.search(r"\sstyle\s*=", page, re.I), path
+        assert "<style" not in page, path
+        assert not re.search(r"\son[a-z]+\s*=", page, re.I), path
+        assert not re.search(r"<script(?![^>]*\bsrc=\"/board\.js\")", page), path
+        assert "javascript:" not in page, path
+
+
+def test_every_id_on_a_page_is_unique(board: Board) -> None:
+    """board.js finds parts by id: a sprite symbol named like a part would shadow it."""
+    board.sign_in()
+    for path in ("/login", *PAGES, "/ask?all=1", "/email?m=1"):
+        _, _, page = board.request("GET", path)
+        ids = re.findall(r'\sid="([^"]+)"', page)
+        assert len(ids) == len(set(ids)), (path, sorted(i for i in set(ids) if ids.count(i) > 1))

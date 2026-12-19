@@ -1,5 +1,5 @@
-"""The Hub in a real browser: the appearance switch, kept in the browser and nowhere else, and
-the sphere standing still unless the worker is running something. Skips itself without
+"""The Hub in a real browser: the shell's command bar and status panel, and the sphere standing
+still unless the worker is running something. Skips itself without
 Playwright for Python or a Chrome or Chromium to drive; run it with
 `uv run --with playwright pytest tests/integration/test_board_browser.py`."""
 
@@ -56,34 +56,31 @@ def page(hub: Board) -> Iterator[Any]:
         browser.close()
 
 
-def theme(tab: Any) -> str:
-    return str(tab.evaluate("document.documentElement.dataset.theme"))
-
-
-def background(tab: Any) -> str:
-    return str(tab.evaluate("getComputedStyle(document.body).backgroundColor"))
-
-
-def test_appearance_switches_and_is_kept_in_the_browser(page: Any, hub: Board) -> None:
+def test_the_shell_opens_the_command_bar_and_the_status_panel(page: Any, hub: Board) -> None:
+    """Ctrl+K opens the command bar wherever the page has no Ask box of its own, the status
+    panel opens and closes, and the rail's selection follows the page."""
     base = f"http://127.0.0.1:{hub.port}"
-    assert theme(page) == "dark"
-    dark = background(page)
-    page.goto(f"{base}/settings")
-    page.click('button[data-theme="light"]')
-    assert theme(page) == "light"
-    assert background(page) != dark
-    assert page.get_attribute('button[data-theme="light"]', "aria-pressed") == "true"
-    page.goto(f"{base}/jobs")  # another page, the same choice
-    assert theme(page) == "light"
-    assert page.evaluate("localStorage.getItem('hub-theme')") == "light"
-    page.goto(f"{base}/settings")
-    page.emulate_media(color_scheme="dark")
-    page.click('button[data-theme="system"]')
-    assert background(page) == dark
-    page.emulate_media(color_scheme="light")
-    assert background(page) != dark
-    page.click('button[data-theme="dark"]')
-    assert background(page) == dark
+    page.goto(f"{base}/jobs")
+    assert page.get_attribute(".rail-nav", "data-at") == "4"
+    assert page.is_hidden("#cmdk")
+    page.keyboard.press("Control+k")
+    assert page.is_visible("#cmdk")
+    assert page.evaluate("document.activeElement.closest('#cmdk') !== null")
+    page.keyboard.press("Escape")
+    assert page.is_hidden("#cmdk")
+    page.click("#ask-open")  # the floating button opens it too, instead of leaving the page
+    assert page.is_visible("#cmdk")
+    assert page.url == f"{base}/jobs"
+    page.keyboard.press("Escape")
+    page.click("#hub-status > summary")
+    assert page.is_visible(".status-panel")
+    page.mouse.click(700, 400)  # a press elsewhere closes it
+    assert page.is_hidden(".status-panel")
+    page.goto(f"{base}/")
+    assert page.get_attribute(".rail-nav", "data-at") == "0"
+    page.keyboard.press("Control+k")  # Home has its own Ask bar
+    assert page.evaluate("document.activeElement.closest('.dock') !== null")
+    assert page.evaluate("localStorage.getItem('hub-theme')") is None
 
 
 def test_the_sphere_is_still_while_nothing_runs(page: Any, hub: Board) -> None:
