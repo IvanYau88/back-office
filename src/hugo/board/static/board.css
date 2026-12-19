@@ -315,8 +315,8 @@ h2 { font: 500 17px/24px var(--sans); margin: 0; }
 .card-h .desk-hugo { margin-left: auto; }
 .desk-link { display: inline-flex; align-items: center; gap: 4px; color: inherit;
   transition: color var(--quick) var(--ease); }
-.desk-link::after { content: "\203A"; color: var(--t3); font-weight: 400; }
-.desk-link:hover, .desk-link:hover::after { color: var(--accent); }
+.desk-link .go { color: var(--t3); font-weight: 400; }
+.desk-link:hover, .desk-link:hover .go { color: var(--accent); }
 .more-link { font-size: 14px; color: var(--accent); white-space: nowrap;
   transition: color var(--quick) var(--ease); }
 .more-link:hover { color: var(--t1); }

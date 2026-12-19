@@ -163,6 +163,9 @@ def home_page(data: Hub, ctx: Context) -> str:
     return shell("The Hub", "home", data, ctx, f'<div class="home">{hello}{grid}</div>{_dock(ctx)}')
 
 
+GO = "\N{SINGLE RIGHT-POINTING ANGLE QUOTATION MARK}"  # a desk name's "open" arrow
+
+
 def _card(
     key: str,
     title: str,
@@ -182,7 +185,10 @@ def _card(
         badge = state_badge(desk_state(data, name))
         foot = last_done(data, name, ctx)
         if link:  # a desk's name opens it, so the header has room for Hugo
-            heading = f'<a class="desk-link" href="{link[0]}" title="{link[1]}">{title}</a>'
+            heading = (
+                f'<a class="desk-link" href="{link[0]}" title="{link[1]}">'
+                f'{title}<span class="go" aria-hidden="true">{GO}</span></a>'
+            )
             more = ""
     return (
         f'<section class="card c-{key}" aria-labelledby="{key}-h">'
@@ -392,9 +398,17 @@ def _email_card(data: Hub, ctx: Context) -> str:
     ]
     segments += [("k-step9", others, "Other labels"), ("k-unsure", run.sent_to_owner, "Unsure")]
     mode = "dry run" if run.dry_run else "live"
-    state = {"running": "still running", "failed": "failed"}.get(run.status, "")
-    # When it ran is the foot's "What I did" line; only a run that is not done says more.
-    note = f'<p class="meta">{_e(_run_title(run, ctx))} · {_e(state)}</p>' if state else ""
+    state = {"running": " · still running", "failed": " · failed"}.get(run.status, "")
+    # The foot's "What I did" line says when this run happened; say it here only when the foot
+    # is about something else.
+    last = next((e for e in data.done if e.desk == "email"), None)
+    told = last is not None and last.at == (run.finished_at or run.started_at)
+    note = (
+        ""
+        if told and not state
+        else f'<p class="meta">{_e(_run_title(run, ctx))} at '
+        f'<span class="mono-v">{_e(clock(run.started_at, ctx))}</span>{_e(state)}</p>'
+    )
     body = (
         f'<div class="big">{_count(str(total))}'
         f'<span class="unit">{"email" if total == 1 else "emails"} sorted</span>'

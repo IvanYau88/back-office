@@ -1105,6 +1105,18 @@ def test_ask_hugo_talking_shows_hugo_small_the_thread_and_new_chat(board: Board)
         assert not re.search(r"<script(?![^>]*\bsrc=\"/board\.js\")", shown), path
 
 
+def test_every_id_on_a_page_is_its_own_and_no_icon_shares_one(board: Board) -> None:
+    home = board.sign_in()
+    _, headers, _ = board.post("/ask", text="Where do my applications stand?")
+    pages = {"/": home}
+    for path in (headers["Location"], "/ask", "/ask?all=1", "/ask?q=today", "/decisions", "/email"):
+        pages[path] = board.request("GET", path)[2]
+    for path, page in pages.items():
+        ids = re.findall(r'\sid="([^"]+)"', page)  # the sprite's symbols and every element
+        assert ids, path
+        assert len(ids) == len(set(ids)), (path, sorted({i for i in ids if ids.count(i) > 1}))
+
+
 def test_the_today_answer_lists_rows_as_links_not_stray_table_rows(board: Board) -> None:
     board.sign_in()
     _, _, page = board.request("GET", "/ask?q=today")
