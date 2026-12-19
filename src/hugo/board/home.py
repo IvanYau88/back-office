@@ -12,6 +12,7 @@ from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
 
+from hugo.board.desk import desk_state, last_done, needs_list, state_badge
 from hugo.board.money import _thin
 from hugo.board.page import (
     LABEL_NAMES,
@@ -27,7 +28,7 @@ from hugo.board.page import (
     shell,
     soon,
 )
-from hugo.board.views import RESCUED, Decision, Hub, Job, TriageRun, Waiting, sender_parts
+from hugo.board.views import RESCUED, Decision, Hub, Job
 from hugo.money.view import ALL, MoneyPage, dollars, percent
 from hugo.screens.catalog import MAX_QUESTION
 
@@ -156,18 +157,33 @@ def home_page(data: Hub, ctx: Context) -> str:
     )
     grid = (
         '<div class="bento">'
-        f"{_waiting_card(data, ctx)}{_portfolio_card(data.money)}{_email_card(data.run, ctx)}"
+        f"{_waiting_card(data, ctx)}{_portfolio_card(data, ctx)}{_email_card(data, ctx)}"
         f"{_jobs_card(data, ctx)}{_due_card(data, ctx)}{_system_card(data, ctx)}</div>"
     )
     return shell("The Hub", "home", data, ctx, f'<div class="home">{hello}{grid}</div>{_dock(ctx)}')
 
 
-def _card(key: str, title: str, body: str, *, link: tuple[str, str] | None = None) -> str:
-    """One glass card: a title row with at most one quiet link, then the body."""
+def _card(
+    key: str,
+    title: str,
+    body: str,
+    *,
+    link: tuple[str, str] | None = None,
+    desk: tuple[Hub, str, Context] | None = None,
+) -> str:
+    """One glass card: a title row with at most one quiet link, then the body. A desk's card
+    (`desk`: the data, the desk, the page's context) shows Hugo at work there beside its title,
+    and the last thing Hugo did there at its foot."""
     more = f'<a class="more-link" href="{link[0]}">{link[1]}</a>' if link else ""
+    badge = foot = ""
+    if desk is not None:
+        data, name, ctx = desk
+        badge = state_badge(desk_state(data, name))
+        foot = last_done(data, name, ctx)
     return (
         f'<section class="card c-{key}" aria-labelledby="{key}-h">'
-        f'<div class="card-h"><h2 id="{key}-h">{title}</h2>{more}</div>{body}</section>'
+        f'<div class="card-h"><h2 id="{key}-h">{title}</h2>{badge}{more}</div>{body}{foot}'
+        "</section>"
     )
 
 
@@ -209,48 +225,6 @@ def _keys(segments: list[tuple[str, int, str]]) -> str:
 
 # --- Waiting on you ----------------------------------------------------------------------------
 
-# Most pressing first: what may be lost, what only the owner can answer, what broke, what is
-# late, then what can wait.
-PRIORITY = ("rescue", "label", "stuck", "late", "move", "quiet")
-CHIPS = {
-    "rescue": ("Rescue", "warn"),
-    "label": ("Label", "key"),
-    "stuck": ("Stuck", "bad"),
-    "late": ("Overdue", "bad"),
-    "move": ("Move", ""),
-    "quiet": ("Quiet", ""),
-}
-
-
-def _waiting_kind(item: Waiting, cards: dict[str, Decision]) -> str:
-    if item.area == "jobs":
-        return "late" if "overdue" in item.action else "quiet"
-    card = cards.get(item.href.partition("d=")[2])
-    if card is None:
-        return "move"
-    return ("rescue" if card.target == RESCUED else "move") if card.kind == "move" else card.kind
-
-
-def _preview(item: Waiting, kind: str, card: Decision | None, ctx: Context) -> str:
-    word, tone = CHIPS[kind]
-    if card is not None and card.kind == "move":
-        who = sender_parts(card.sender_name, card.sender)[0] or card.sender
-        what = card.subject or "(no subject)"
-        word = "Rescue" if kind == "rescue" else f"To {card.target.removeprefix('Hugo/')}"
-    elif card is not None and card.kind == "label":
-        who = sender_parts(card.sender_name, card.sender)[0] or card.sender
-        what = card.subject or "(no subject)"
-    elif item.area == "jobs":
-        who, what = item.company, item.action[:1].upper() + item.action[1:]
-    else:
-        who, what = item.title, item.detail
-    return (
-        f'<li><a class="pv" href="{_e(item.href)}">'
-        f'<span class="chip {tone}">{_e(word)}</span>'
-        f'<span class="t">{_e(who)}</span><span class="tm">{_e(clock(item.at, ctx))}</span>'
-        f'<span class="s">{_e(what)}</span></a></li>'
-    )
-
 
 def _waiting_card(data: Hub, ctx: Context) -> str:
     total = len(data.waiting)
@@ -280,14 +254,7 @@ def _waiting_card(data: Hub, ctx: Context) -> str:
         ("k-late", late, "Overdue job steps"),
         ("k-quiet", quiet, "Quiet applications"),
     ]
-    cards = {d.key: d for d in data.decisions}
-    ranked = sorted(
-        data.waiting, key=lambda w: PRIORITY.index(_waiting_kind(w, cards))
-    )  # stable: newest first within a kind
-    previews = "".join(
-        _preview(w, _waiting_kind(w, cards), cards.get(w.href.partition("d=")[2]), ctx)
-        for w in ranked[:PREVIEWS]
-    )
+    previews = needs_list(data, ctx, limit=PREVIEWS)
     unseen = ""
     if data.unseen:
         unseen = (
@@ -306,7 +273,7 @@ def _waiting_card(data: Hub, ctx: Context) -> str:
         f'<span class="unit">{"thing" if total == 1 else "things"}</span></div>'
         f'<p class="note">{_e(" and ".join(split))}</p>'
         f"{_bar(segments, f'{total} things waiting, by kind')}{_keys(segments)}"
-        f'<h3 class="sub-h">First up</h3><ul class="previews">{previews}</ul>'
+        f'<h3 class="sub-h">First up</h3>{previews}'
         f'<div class="card-f">{unseen}{review}</div>'
     )
     return _card("wait", "Waiting on you", body)
@@ -354,17 +321,19 @@ def spark(series: list[tuple[str, float, float]]) -> str:
     )
 
 
-def _portfolio_card(page: MoneyPage) -> str:
+def _portfolio_card(data: Hub, ctx: Context) -> str:
+    page = data.money
+    desk = (data, "money", ctx)
     toggle = (
         '<button type="button" class="icon-btn" id="hide-balances" aria-pressed="false" '
         f'aria-label="Hide balances" hidden>{_icon("eye")}{_icon("eye-off")}</button>'
     )
     if page.empty:
         body = '<p class="calm">No accounts yet. Add one on the Money page to start.</p>'
-        return _card("money", "Portfolio", body, link=("/money", "Open Money"))
+        return _card("money", "Portfolio", body, link=("/money", "Open Money"), desk=desk)
     if page.value is None:
         body = '<p class="calm">The accounts are in. Values show after the first close.</p>'
-        return _card("money", "Portfolio", body, link=("/money", "Open Money"))
+        return _card("money", "Portfolio", body, link=("/money", "Open Money"), desk=desk)
     scope = page.scopes.get(ALL)
     big = _secret(_count(dollars(page.value)))
     change = ""
@@ -393,16 +362,18 @@ def _portfolio_card(page: MoneyPage) -> str:
         f"{spark(scope.series if scope is not None else page.series)}"
         f'<p class="meta">{_e(when)}</p>'
     )
-    return _card("money", "Portfolio", body, link=("/money", "Open Money"))
+    return _card("money", "Portfolio", body, link=("/money", "Open Money"), desk=desk)
 
 
 # --- Email ------------------------------------------------------------------------------------
 
 
-def _email_card(run: TriageRun | None, ctx: Context) -> str:
+def _email_card(data: Hub, ctx: Context) -> str:
+    run = data.run
+    desk = (data, "email", ctx)
     if run is None:
         body = '<p class="calm">I have not sorted any mail yet. The nightly run fills this in.</p>'
-        return _card("mail", "Email", body, link=("/email", "Open Email"))
+        return _card("mail", "Email", body, link=("/email", "Open Email"), desk=desk)
     labels = run.labels
     total = len(run.rows)
     ranked = sorted(
@@ -429,7 +400,7 @@ def _email_card(run: TriageRun | None, ctx: Context) -> str:
         f'<p class="meta">{_e(_run_title(run, ctx))} at '
         f'<span class="mono-v">{_e(clock(run.started_at, ctx))}</span>{_e(state)}</p>'
     )
-    return _card("mail", "Email", body, link=("/email", "Open Email"))
+    return _card("mail", "Email", body, link=("/email", "Open Email"), desk=desk)
 
 
 # --- Jobs -------------------------------------------------------------------------------------
@@ -444,13 +415,14 @@ STAGE_CLASSES = {
 
 def _jobs_card(data: Hub, ctx: Context) -> str:
     jobs = data.jobs
+    desk = (data, "jobs", ctx)
     if not jobs.open:
         ended = f" {_plural(jobs.ended, 'application')} ended." if jobs.ended else ""
         body = (
             f'<p class="calm">No active applications.{_e(ended)} Hugo adds them from recruiting '
             "mail.</p>"
         )
-        return _card("jobs", "Jobs", body, link=("/jobs", "Open Jobs"))
+        return _card("jobs", "Jobs", body, link=("/jobs", "Open Jobs"), desk=desk)
     stages = Counter(j.stage for j in jobs.open)
     recent = sum(1 for j in jobs.open if j.days_quiet <= RECENT_DAYS)
     segments = [
@@ -467,7 +439,7 @@ def _jobs_card(data: Hub, ctx: Context) -> str:
         f"{_bar(segments, f'{len(jobs.open)} active applications by stage')}{_keys(segments)}"
         f"{nxt}"
     )
-    return _card("jobs", "Jobs", body, link=("/jobs", "Open Jobs"))
+    return _card("jobs", "Jobs", body, link=("/jobs", "Open Jobs"), desk=desk)
 
 
 def _next_step(job: Job) -> str:

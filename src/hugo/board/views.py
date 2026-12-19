@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from hugo.board.worklog import Done, work_log
 from hugo.brain.health import ModelHealth, model_health
 from hugo.brain.mailstate import ACCOUNT
 from hugo.brain.store import Brain
@@ -187,11 +188,20 @@ class Hub:
     money: MoneyPage = field(default_factory=MoneyPage)
     next_money: str | None = None  # the money-daily timer's next run, when it is active
     model: ModelHealth | None = None  # the last model check, as the model client recorded it
+    busy: tuple[str, ...] = ()  # the kinds of the events the worker is running now
+    done: list[Done] = field(default_factory=list)  # Hugo's recent work, newest first
 
-    @property
-    def needs_you(self) -> int:
-        """Emails on the deck: the ones Hugo could not decide."""
-        return sum(1 for d in self.decisions if d.kind == "label")
+    def needs(self, desk: str) -> int:
+        """What waits on the owner at a desk: Email's decisions on mail, Jobs' follow-ups, and
+        on Decisions everything; Money asks nothing of the owner yet. The rail's badge, the
+        desk's header, and Home's card all show this one number, so they never disagree."""
+        if desk == "email":
+            return sum(1 for d in self.decisions if d.kind in ("move", "label"))
+        if desk == "jobs":
+            return len(self.jobs.attention)
+        if desk == "decisions":
+            return len(self.decisions)
+        return 0
 
 
 def sender_parts(name: str, address: str) -> tuple[str, str]:
@@ -223,7 +233,7 @@ def hub(
     decks = decisions(brain, now=now, later=later or [])
     jobs = job_search(brain, zone=zone, now=now, quiet_days=quiet_days)
     conn = brain.conn
-    running = conn.execute("SELECT count(*) FROM events WHERE status = 'running'").fetchone()[0]
+    busy = tuple(row[0] for row in conn.execute("SELECT kind FROM events WHERE status = 'running'"))
     current = lease(brain)
     nightly = timer(brain, NIGHTLY_TIMER)
     prices = timer(brain, MONEY_DAILY_TIMER)
@@ -235,7 +245,7 @@ def hub(
         decisions=decks,
         jobs=jobs,
         waiting=waiting(decks, jobs),
-        running=int(running),
+        running=len(busy),
         worker_alive=current is not None and lease_is_dead(current, now=now) is None,
         next_triage=nightly.next_due
         if nightly is not None and nightly.status == "active"
@@ -244,6 +254,8 @@ def hub(
         money=money_view(brain, zone=zone, now=now, settings=money_settings),
         next_money=prices.next_due if prices is not None and prices.status == "active" else None,
         model=model_health(conn),
+        busy=busy,
+        done=work_log(conn),
     )
 
 
