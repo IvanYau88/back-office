@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from hugo.brain.health import ModelHealth, model_health
 from hugo.brain.mailstate import ACCOUNT
 from hugo.brain.store import Brain
 from hugo.config import MoneyConfig
@@ -185,6 +186,7 @@ class Hub:
     unseen: int  # notifications the owner has not acknowledged
     money: MoneyPage = field(default_factory=MoneyPage)
     next_money: str | None = None  # the money-daily timer's next run, when it is active
+    model: ModelHealth | None = None  # the last model check, as the model client recorded it
 
     @property
     def needs_you(self) -> int:
@@ -241,6 +243,7 @@ def hub(
         unseen=int(unseen),
         money=money_view(brain, zone=zone, now=now, settings=money_settings),
         next_money=prices.next_due if prices is not None and prices.status == "active" else None,
+        model=model_health(conn),
     )
 
 

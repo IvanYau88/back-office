@@ -291,6 +291,50 @@ def release_failed(
         return EventStatus.PENDING
 
 
+# Kinds the owner may send back to the worker after fixing what made them fail. A retried one
+# only reads, decides in a dry run, or answers: an approved move or a Discord reaction is never
+# run again from here.
+RETRYABLE = frozenset(
+    {
+        EventKind.TRIAGE_NIGHTLY,
+        EventKind.NEW_MAIL,
+        EventKind.ASK_QUESTION,
+        EventKind.MONEY_DAILY,
+        EventKind.MONEY_BRIEF,
+    }
+)
+
+
+def retry_event(brain: Brain, run: Run, event_id: int, *, now: datetime) -> Event:
+    """Send an event that needs the owner back to the worker, at the owner's word.
+
+    Its attempts are kept, so its history stays whole and the next claim is a new attempt:
+    a retried event gets exactly one more try, and needs the owner again if that fails."""
+    with brain.transaction():
+        current = event(brain, event_id)
+        if current.status is not EventStatus.NEEDS_OWNER:
+            raise BrainError(f"event {event_id} is {current.status}, not needs_owner")
+        if current.kind not in RETRYABLE:
+            raise BrainError(f"event {event_id} is {current.kind}, which is never retried")
+        brain.conn.execute(
+            "UPDATE events SET status = 'pending', done_at = NULL, not_before = ?, "
+            "updated_at = ? WHERE id = ? AND status = 'needs_owner'",
+            (iso(now), iso(now), event_id),
+        )
+        brain.log(
+            run,
+            LogKind.MEMORY_CHANGE,
+            Actor.OWNER,
+            item_ref=f"event:{event_id}",
+            data={
+                "change": "event_retried",
+                "attempts": current.attempts,
+                "error": current.last_error,
+            },
+        )
+        return event(brain, event_id)
+
+
 RETRY_MINUTES = (5, 15, 60)
 
 

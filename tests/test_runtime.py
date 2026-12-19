@@ -16,6 +16,8 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from hugo.brain.db import BrainError
+from hugo.brain.health import model_health
 from hugo.brain.mailstate import MessageRecord, messages, record_message
 from hugo.brain.store import Brain, Run, UnsafeLogDataError
 from hugo.cli import main
@@ -401,6 +403,85 @@ def test_a_failing_event_is_retried_up_to_the_cap_then_needs_the_owner(
     )
 
 
+def test_an_owner_retry_gives_one_more_attempt_and_keeps_the_history(
+    brain: Brain, config: AppConfig
+) -> None:
+    clock = FakeClock()
+    with brain.run("runtime", dry_run=True) as run:
+        event_id = _add(brain, run, clock, source_id="INBOX:7:501") or 0
+    job = RecordingJob(fail=RuntimeError("the server is down"))
+    worker = make_worker(brain, config, job, clock, holder="w", pid=os.getpid())
+    worker.start()
+    for _ in range(3):
+        assert worker.run_once() is not None
+        clock.advance(minutes=61)
+    assert store.event(brain, event_id).status is EventStatus.NEEDS_OWNER
+
+    with brain.run("runtime", dry_run=True) as run:
+        again = store.retry_event(brain, run, event_id, now=clock())
+    assert (again.status, again.attempts, again.last_error) == (
+        EventStatus.PENDING,
+        3,
+        "RuntimeError",
+    )
+    (entry,) = log_changes(brain, "event_retried")
+    assert entry == {
+        "change": "event_retried",
+        "attempts": 3,
+        "error": "RuntimeError",
+        "item_ref": f"event:{event_id}",
+    }
+    assert (
+        brain.conn.execute(
+            "SELECT actor FROM raw_log WHERE data LIKE '%event_retried%'"
+        ).fetchone()[0]
+        == "owner"
+    )
+
+    report = worker.run_once()  # one more try, and a failure goes straight back to the owner
+    assert report is not None
+    assert report.needs_owner_events == [event_id]
+    assert store.event(brain, event_id).attempts == 4
+    with brain.run("runtime", dry_run=True) as run:
+        store.retry_event(brain, run, event_id, now=clock())
+    job.fail = None
+    report = worker.run_once()
+    assert report is not None
+    assert report.status == "done"
+    assert store.event(brain, event_id).status is EventStatus.DONE
+    attempts = brain.conn.execute(
+        "SELECT attempt FROM event_runs WHERE event_id = ? ORDER BY attempt", (event_id,)
+    ).fetchall()
+    assert [row[0] for row in attempts] == [1, 2, 3, 4, 5]
+
+
+def test_only_a_stuck_event_of_a_safe_kind_can_be_retried(brain: Brain) -> None:
+    clock = FakeClock()
+    with brain.run("runtime", dry_run=True) as run:
+        pending = _add(brain, run, clock, source_id="INBOX:7:501") or 0
+        approved = (
+            store.add_event(
+                brain,
+                run,
+                source="owner",
+                source_id="action:1",
+                kind=EventKind.ACTION_APPROVED,
+                payload={"action": 1},
+                now=clock(),
+            )
+            or 0
+        )
+        brain.conn.execute(
+            "UPDATE events SET status = 'needs_owner', attempts = 3, done_at = ? WHERE id = ?",
+            (iso(clock()), approved),
+        )
+        with pytest.raises(BrainError, match="not needs_owner"):
+            store.retry_event(brain, run, pending, now=clock())
+        with pytest.raises(BrainError, match="never retried"):
+            store.retry_event(brain, run, approved, now=clock())
+    assert store.event(brain, approved).status is EventStatus.NEEDS_OWNER
+
+
 def test_an_event_that_kills_the_worker_every_time_still_reaches_the_owner(
     brain: Brain, config: AppConfig
 ) -> None:
@@ -677,6 +758,42 @@ def test_model_errors_fail_the_attempt_so_the_event_is_retried(
     assert store.event(world.brain, event_id).status is EventStatus.PENDING
 
 
+def test_a_server_without_the_model_is_named_in_the_log_and_the_health(
+    tmp_path: Path, config: AppConfig
+) -> None:
+    """The outage of 2026-12-17: an empty Ollama held the port, and every run said only
+    "ModelError". Now the event, the worker's report and the model's health name the cause,
+    and the next run that finds the model clears it."""
+    world = triage_world(tmp_path, config)
+    event_id = nightly(world)
+    world.ollama.listed = ()
+    worker = world.worker("w")
+    worker.start()
+    report = worker.run_once()
+    assert report is not None
+    assert report.error is not None
+    assert report.error.startswith("ModelMissingError: the server on 127.0.0.1:")
+    assert report.error.endswith(
+        "has no model gemma4:12b-it-q4_K_M (it lists no models); another Ollama may hold the "
+        "port, or run `ollama pull gemma4:12b-it-q4_K_M`"
+    )
+    assert store.event(world.brain, event_id).last_error == report.error
+    health = model_health(world.brain.conn)
+    assert health is not None
+    assert not health.ok
+    assert health.cause == report.error
+    assert [e["change"] for e in log_changes(world.brain, "event_retry")] == ["event_retry"]
+
+    world.ollama.listed = None
+    world.clock.advance(minutes=6)
+    report = worker.run_once()
+    assert report is not None
+    assert report.status == "done"
+    health = model_health(world.brain.conn)
+    assert health is not None
+    assert health.ok
+
+
 def test_instructions_are_loaded_every_run_and_only_their_size_logged(
     tmp_path: Path, config: AppConfig
 ) -> None:
@@ -843,6 +960,31 @@ def test_status_and_outbox_commands(tmp_path: Path, config: AppConfig) -> None:
     assert "1 email needs you, check Hugo" in hugo("outbox")
     assert hugo("outbox") == "nothing to show\n"
     assert "[shown]" in hugo("outbox", "--all")
+
+
+def test_the_retry_command_gives_stuck_events_one_more_try(
+    tmp_path: Path, config: AppConfig, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "hugo.toml"
+    path.write_text(CONFIG)
+    brain = Brain.open(tmp_path / "data" / "state.db")
+    clock = FakeClock()
+    with brain.run("runtime", dry_run=True) as run:
+        stuck = [_add(brain, run, clock, source_id=f"INBOX:7:{uid}") or 0 for uid in (501, 503)]
+        brain.conn.execute(
+            "UPDATE events SET status = 'needs_owner', attempts = 3, last_error = 'ModelError', "
+            "done_at = ? WHERE id IN (?, ?)",
+            (iso(clock()), *stuck),
+        )
+    brain.close()
+    out = io.StringIO()
+    assert main(["--config", str(path), "runtime", "retry", "1", "--all"], out=out) == 1
+    assert "name event ids, or --all, not both" in capsys.readouterr().err
+    assert main(["--config", str(path), "runtime", "retry", "--all"], out=out) == 0
+    assert out.getvalue() == "2 event(s) go back to the worker, one more try each\n"
+    brain = Brain.open(tmp_path / "data" / "state.db")
+    assert [store.event(brain, i).status for i in stuck] == [EventStatus.PENDING] * 2
+    brain.close()
 
 
 def test_names_and_excerpts_never_reach_raw_log_the_outbox_or_discord(

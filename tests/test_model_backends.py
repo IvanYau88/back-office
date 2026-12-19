@@ -11,7 +11,13 @@ from hugo.model.backends import (
     local_file,
     make_backend,
 )
-from hugo.model.http import ContextOverflowError, LocalModelError, ModelError
+from hugo.model.http import (
+    ContextOverflowError,
+    LocalModelError,
+    ModelError,
+    ModelMissingError,
+    ModelUnreachableError,
+)
 from tests.fakes import FakeLlamaServer, FakeOllama, model_config
 
 SCHEMA: dict[str, Any] = {
@@ -82,6 +88,49 @@ def test_a_model_that_is_not_downloaded_is_refused() -> None:
         backend.verify_local()
 
 
+def test_an_ollama_with_no_models_names_the_cause() -> None:
+    """The outage of 2026-12-17: a second, empty Ollama held the port."""
+    fake = FakeOllama(listed=())
+    backend = ollama(fake)
+    with pytest.raises(ModelMissingError) as caught:
+        backend.verify_local()
+    where = backend.config.base_url.removeprefix("http://")
+    assert str(caught.value) == (
+        f"the server on {where} has no model gemma4:12b-it-q4_K_M "
+        "(it lists no models); another Ollama may hold the port, "
+        "or run `ollama pull gemma4:12b-it-q4_K_M`"
+    )
+    assert [path for _, path, _ in fake.requests] == ["/api/tags"]
+
+
+def test_an_ollama_with_other_models_names_how_many() -> None:
+    fake = FakeOllama(listed=("gemma4:26b-a4b-it-qat", "qwen4:35b"))
+    with pytest.raises(ModelMissingError, match=r"\(it lists 2 other models\); another Ollama"):
+        ollama(fake).verify_local()
+
+
+def test_a_server_that_is_not_ollama_is_named(tmp_path: Path) -> None:
+    fake = FakeLlamaServer(model_path=str(model_file(tmp_path)))
+    backend = make_backend(model_config(fake, name="gemma4:12b-it-q4_K_M"))
+    with pytest.raises(ModelMissingError, match="does not answer as Ollama does; another server"):
+        backend.verify_local()
+
+
+def test_a_llama_server_address_held_by_ollama_is_named() -> None:
+    fake = FakeOllama()
+    backend = make_backend(model_config(fake, backend=Backend.LLAMA_SERVER, name="gemma"))
+    with pytest.raises(ModelMissingError, match="does not answer as llama-server does"):
+        backend.verify_local()
+
+
+def test_no_server_at_all_is_unreachable_not_missing() -> None:
+    def refused(method: str, path: str, body: dict[str, Any] | None) -> dict[str, Any]:
+        raise ConnectionRefusedError(111, "Connection refused")
+
+    with pytest.raises(ModelUnreachableError, match="cannot reach the model server"):
+        make_backend(model_config(refused)).verify_local()
+
+
 def test_the_ollama_chat_request_constrains_output_to_the_schema() -> None:
     fake = FakeOllama(answers=['{"label": "promo"}'])
     reply = ollama(fake).chat([{"role": "user", "content": "hi"}], SCHEMA, think=True)
@@ -124,7 +173,7 @@ def test_the_configured_name_may_be_the_file_name_or_the_alias(tmp_path: Path) -
 
 def test_a_llama_server_serving_another_model_is_refused(tmp_path: Path) -> None:
     path = model_file(tmp_path)
-    with pytest.raises(LocalModelError, match="not the configured"):
+    with pytest.raises(ModelMissingError, match=r"has no model qwen4 \(it serves gemma-4-12b"):
         llama(FakeLlamaServer(str(path)), "qwen4").verify_local()
 
 

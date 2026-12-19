@@ -35,6 +35,13 @@ class FakeDiscord:
     requests: list[dict[str, Any]] = field(default_factory=list)
     messages: dict[str, dict[str, Any]] = field(default_factory=dict)
     next_id: int = 900000000000000001
+    # Discord's limit on listing reactions, as a bucket: `get_bucket` GETs per `get_window`
+    # seconds of `seconds`, the fake's clock, which only the bot's sleep moves. None: no limit.
+    get_bucket: int | None = None
+    get_window: float = 1.0
+    seconds: float = 0.0
+    bucket_used: int = 0
+    bucket_reset: float = 0.0
 
     # --- what tests do, as the owner in the Discord app ---------------------------------
 
@@ -116,6 +123,24 @@ class FakeDiscord:
             {"id": message_id, "content": content, "author": {"id": BOT, "bot": True}}
         ).encode()
 
+    def _limited(self) -> tuple[int, bytes] | None:
+        """A 429 with Discord's retry_after when the GET bucket is spent, else None."""
+        if self.get_bucket is None:
+            return None
+        if self.seconds >= self.bucket_reset:
+            self.bucket_used, self.bucket_reset = 0, self.seconds + self.get_window
+        if self.bucket_used >= self.get_bucket:
+            wait = round(self.bucket_reset - self.seconds, 3)
+            return 429, json.dumps({"retry_after": wait, "global": False}).encode()
+        self.bucket_used += 1
+        return None
+
+    def _listed(self, message_id: str, emoji: str) -> tuple[int, bytes]:
+        if self.get_status != 200:
+            return self.get_status, json.dumps({"retry_after": 1.0}).encode()
+        users = self.messages[message_id]["reactions"].get(emoji, [])
+        return 200, json.dumps(users).encode()
+
     def _reaction(self, method: str, path: str) -> tuple[int, bytes]:
         rest = path.removeprefix(PREFIX + "/")
         message_id, _, tail = rest.partition("/reactions/")
@@ -129,10 +154,7 @@ class FakeDiscord:
             self.react(message_id, emoji, BOT, bot=True)
             return 204, b""
         if method == "GET":
-            if self.get_status != 200:
-                return self.get_status, json.dumps({"retry_after": 1.0}).encode()
-            users = self.messages[message_id]["reactions"].get(emoji, [])
-            return 200, json.dumps(users).encode()
+            return self._limited() or self._listed(message_id, emoji)
         return 405, b""
 
 

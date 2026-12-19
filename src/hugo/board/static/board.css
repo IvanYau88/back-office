@@ -109,6 +109,8 @@ main { padding: 24px 32px 48px; max-width: 1440px; width: 100%; }
 .local { display: flex; align-items: center; gap: 8px; color: var(--t3); font-size: 12px; }
 .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--t4); }
 .dot.on { background: var(--good); }
+.dot.off { background: var(--bad); }
+.local.model-off { color: var(--bad); white-space: nowrap; }
 .top form { margin: 0; }
 h1 { font-size: 28px; line-height: 32px; font-weight: 500; margin: 0; }
 .lead { color: var(--t2); margin: 8px 0 32px; }

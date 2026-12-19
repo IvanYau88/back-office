@@ -25,7 +25,7 @@ Pull the default model:
 ollama pull gemma4:12b-it-q4_K_M
 ```
 
-On WSL with mirrored networking, a second Ollama inside WSL (for example the snap) can take port 11434 first and shadow the Windows Ollama: `hugo model check` then says the model is not found, `curl -s 127.0.0.1:11434/api/tags` lists no models, and `ss -ltnp` or `snap services ollama` shows the WSL one; `sudo snap disable ollama` turns it off without deleting anything.
+On WSL with mirrored networking, a second Ollama inside WSL (for example the snap) can take port 11434 first and shadow the Windows Ollama: `hugo model check` then says "the server on 127.0.0.1:11434 has no model gemma4:12b-it-q4_K_M (it lists no models); another Ollama may hold the port", `curl -s 127.0.0.1:11434/api/tags` lists no models, and `ss -ltnp` or `snap services ollama` shows the WSL one; `sudo snap disable ollama` turns it off without deleting anything.
 
 ### First run: `hugo setup`
 
@@ -133,6 +133,8 @@ Hugo talks to one local model server, chosen in `hugo.toml` under `[model]`:
   Set `name` to the served file name (or its `--alias`), and start the server with a context (`-c`) of at least `num_ctx`.
 
 Before the first request of every run, Hugo proves the model is a model file on this machine, and stops with an error if it is not.
+When a server answers but does not serve the configured model (it lists none or others, or it is not the server the config names), the error says so and names the address, so a second server holding the port is plain in `hugo model check` and the worker's log.
+Each run records whether that check passed when it changed, in `raw_log`, and The Hub's top bar says "model unavailable" while the last check failed; the next run or `hugo model check` that finds the model clears it.
 A loopback URL alone is not enough, because Ollama can serve cloud models whose names end in `cloud` from 127.0.0.1.
 Those are refused, as is a model that is not downloaded, an Ollama entry too small to be a model, and a llama-server whose model file is not on this machine or is not the configured model.
 
@@ -344,6 +346,7 @@ Stage 6a is the core, and it only ever triages in a dry run.
 uv run hugo runtime scheduler   # every minute: due timers become events
 uv run hugo runtime worker      # runs pending events; one worker at a time
 uv run hugo runtime status      # the lease, open events, the next timers, and the outbox
+uv run hugo runtime retry --all # after fixing a cause: one more try for events that need you
 uv run hugo outbox              # what Hugo has for you, shown here only
 ```
 
@@ -353,6 +356,8 @@ uv run hugo outbox              # what Hugo has for you, shown here only
 - The poll only lists folders and opens the inbox read-only, then compares its UIDNEXT with the message ledger; new mail becomes one event per batch, triaged on its own.
 - The worker holds a lease with a heartbeat. It batches events into one run and marks them done in the same commit that finishes the run, so a crash means a retry, and the retry skips mail the ledger shows was already decided.
   An event that fails three times (`max_retries` plus one) needs the owner.
+  Once you have fixed the cause, `uv run hugo runtime retry ID ...` (or `--all`) gives such an event one more try; its attempts and history are kept, and if it fails again it needs you again.
+  Only triage, Ask Hugo, and the money jobs can be retried this way, never an approved move or a Discord reaction.
 - The outbox is quiet: a run adds to it only when something newly needs the owner, in words with no sender, subject, or content; otherwise it logs "nothing to send".
   `reported` remembers what was told, by pointer, so nothing is told twice.
 - `data/instructions.md`, if present, is read by every run; only its size and hash are logged, and nothing puts it in a prompt yet.
@@ -368,6 +373,7 @@ No sender, subject, amount, or content is ever in it, and `allowed_mentions` is 
   Tap ✅ to mark what it was about as seen, which stops its reminders, or ⏰ to have it come back at `snooze_until` (09:00) the next day in your time zone.
   With no reaction, Hugo reminds you at most once a day, for a week, and only about what still needs you.
 - The worker reads reactions every `reaction_poll_minutes` over Discord's REST API, only on the bot's own recent messages.
+  It reads the newest messages first; when Discord rate-limits it, it waits out a short `retry_after` (up to 3 seconds) once per request, and a longer one ends the poll until the next.
   It needs no gateway connection and no message-content intent, and it never reads message text.
   Only your own user id counts; the bot's own reactions and anyone else's are ignored.
   Discord does not say when a reaction was made, so the one Hugo saw last wins, and if both are new in one check, ⏰ wins.

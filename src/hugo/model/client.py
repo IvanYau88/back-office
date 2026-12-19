@@ -27,10 +27,11 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
+from hugo.brain.health import record_model_health
 from hugo.brain.retrieval import Recall
 from hugo.brain.store import Actor, Brain, LogKind, Run, UnsafeLogDataError, check_log_data
 from hugo.model.backends import LocalModelInfo, Message, ModelBackend, RawReply
-from hugo.model.http import LocalModelError, ModelError
+from hugo.model.http import LocalModelError, ModelError, failure_cause
 from hugo.model.prompt import (
     boundary,
     build_messages,
@@ -92,15 +93,27 @@ class ModelClient:
         self._brain = brain
         self._traces = traces
         self._info: LocalModelInfo | None = None
+        self._health_told = False
 
     @property
     def backend(self) -> ModelBackend:
         return self._backend
 
-    def verify_local(self) -> LocalModelInfo:
-        """Prove the model is local, once per client. Raises `LocalModelError` if it is not."""
+    def verify_local(self, run: Run | None = None) -> LocalModelInfo:
+        """Prove the model is local, once per client. Raises `LocalModelError` if it is not.
+
+        Given the run it is for, the result is recorded as the model's health when that
+        changed (`brain/health.py`), so The Hub can say "model unavailable" while it lasts."""
         if self._info is None:
-            self._info = self._backend.verify_local()
+            try:
+                self._info = self._backend.verify_local()
+            except ModelError as exc:
+                if run is not None and self._brain is not None:
+                    record_model_health(self._brain, run, ok=False, cause=failure_cause(exc))
+                raise
+        if run is not None and self._brain is not None and not self._health_told:
+            record_model_health(self._brain, run, ok=True)
+            self._health_told = True
         return self._info
 
     def decide(
@@ -120,7 +133,7 @@ class ModelClient:
         so a caller can rerun an input under other keys to see how stable its answer is.
         With `log_output` false, raw_log gets the answer's keys only, never its values: for an
         answer that may quote what the owner typed."""
-        info = self.verify_local()
+        info = self.verify_local(run)
         thinking = skill.thinking if think is None else think
         if thinking and info.supports_thinking is False:
             raise LocalModelError(

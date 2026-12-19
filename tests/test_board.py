@@ -28,6 +28,7 @@ from hugo.board.server import (
     serve,
 )
 from hugo.board.views import MailRow, TriageRun
+from hugo.brain.health import record_model_health
 from hugo.brain.store import Brain
 from hugo.cli import main
 from hugo.config import (
@@ -854,3 +855,30 @@ def test_last_night_with_no_important_mail_draws_a_zero() -> None:
     segments = _segments(run)
     assert ("important", "c-important", 0) in segments
     assert ("newsletter", "c-newsletter", 1) in segments
+
+
+def test_the_top_bar_says_model_unavailable_while_the_last_check_failed(board: Board) -> None:
+    """The model client records a failed check; the board shows it, code-built and escaped,
+    on every page's top bar and Hugo's own, and drops it once a check passes again."""
+    brain = Brain.open(board.db)
+    with brain.run("yahoo-triage", dry_run=True) as run:
+        assert record_model_health(
+            brain,
+            run,
+            ok=False,
+            cause="ModelMissingError: the server on 127.0.0.1:11434 has no model "
+            "gemma4:12b-it-q4_K_M (it lists no models); another Ollama may hold the port",
+        )
+    brain.close()
+    board.sign_in()
+    for path in ("/", "/decisions", "/email", "/ask"):
+        _, _, page = board.request("GET", path)
+        assert '<span class="dot off"></span><span>model unavailable</span>' in page, path
+        assert 'title="ModelMissingError: the server on 127.0.0.1:11434 has no model' in page
+    brain = Brain.open(board.db)
+    with brain.run("yahoo-triage", dry_run=True) as run:
+        assert record_model_health(brain, run, ok=True)
+        assert not record_model_health(brain, run, ok=True)  # a steady state logs nothing
+    brain.close()
+    _, _, page = board.request("GET", "/")
+    assert "model unavailable" not in page

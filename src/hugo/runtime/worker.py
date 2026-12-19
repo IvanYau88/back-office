@@ -30,6 +30,7 @@ from pathlib import Path
 
 from hugo.brain.store import Brain, Run, RunStatus
 from hugo.config import AppConfig
+from hugo.model.http import failure_cause
 from hugo.runtime.base import (
     ACTION_WAITING,
     APPLICATION_QUIET,
@@ -233,7 +234,7 @@ class Worker:
 
     def _fail(self, run: Run, claimed: list[Event], exc: Exception, report: BatchReport) -> None:
         brain, now = self._brain, self._clock()
-        report.status, report.error = "failed", type(exc).__name__
+        report.status, report.error = "failed", failure_cause(exc)
         needs: list[int] = []
         with brain.transaction():
             for item in claimed:
@@ -241,7 +242,7 @@ class Worker:
                     brain,
                     run,
                     item,
-                    error=type(exc).__name__,
+                    error=report.error,
                     max_attempts=self.max_attempts,
                     now=now,
                 )

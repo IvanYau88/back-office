@@ -155,9 +155,9 @@ def run_selfcheck(
     client: ModelClient, brain: Brain, *, think: bool, trace_dir: Path | None = None
 ) -> SelfCheck:
     skill = check_skill()
-    info = client.verify_local()
     results: list[ProbeResult] = []
     with brain.run(skill.name, dry_run=True) as run:
+        info = client.verify_local(run)
         for index, (expected, email) in enumerate(PROBES, 1):
             decision = client.decide(run, skill, email, item_ref=f"probe:{index}", think=think)
             results.append(ProbeResult(expected, decision))

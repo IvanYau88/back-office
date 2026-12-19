@@ -24,6 +24,7 @@ from hugo.runtime.clock import iso, parse_iso, system_clock
 from hugo.runtime.jobs import TriageJob
 from hugo.runtime.scheduler import TickReport, mail_poll, run_scheduler
 from hugo.runtime.store import (
+    RETRYABLE,
     RUNTIME_SKILL,
     EventKind,
     EventStatus,
@@ -32,9 +33,10 @@ from hugo.runtime.store import (
     lease_is_dead,
     mark_shown,
     outbox,
+    retry_event,
     timers,
 )
-from hugo.runtime.wake import wake_path
+from hugo.runtime.wake import wake, wake_path
 from hugo.runtime.worker import BatchReport, Worker
 from hugo.screens.job import AskJob
 from hugo.secrets_env import SecretsError, yahoo_account
@@ -56,6 +58,14 @@ def add_runtime_commands(groups: Any) -> None:
     runtime.add_parser("status", help="the lease, events, timers, and the outbox").set_defaults(
         handler=_status
     )
+    retry = runtime.add_parser(
+        "retry", help="give events that need you one more try, after fixing what failed"
+    )
+    retry.add_argument("ids", nargs="*", type=int)
+    retry.add_argument(
+        "--all", action="store_true", help="every event that needs you, of a kind that may retry"
+    )
+    retry.set_defaults(handler=_retry)
     notify = groups.add_parser("notify", help="notifications to your channel").add_subparsers(
         dest="action", required=True
     )
@@ -318,6 +328,27 @@ def _actions_reject(args: argparse.Namespace, config: AppConfig, out: TextIO) ->
     finally:
         brain.close()
     print(f"rejected {len(ids)} move(s)", file=out)
+    return 0
+
+
+def _retry(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
+    """Send events that need the owner back to the worker. Each gets one more attempt."""
+    if bool(args.ids) == args.all:
+        raise BrainError("name event ids, or --all, not both")
+    brain = _open_mirrored(config)
+    try:
+        ids = args.ids or [
+            item.id
+            for item in events(brain, statuses=(EventStatus.NEEDS_OWNER,))
+            if item.kind in RETRYABLE
+        ]
+        with brain.run(RUNTIME_SKILL, dry_run=True) as run:
+            for event_id in ids:
+                retry_event(brain, run, event_id, now=system_clock())
+    finally:
+        brain.close()
+    wake(wake_path(config.paths.state_db))
+    print(f"{len(ids)} event(s) go back to the worker, one more try each", file=out)
     return 0
 
 

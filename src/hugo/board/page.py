@@ -291,6 +291,7 @@ def _top(data: Hub, ctx: Context, status: str = "") -> str:
     return (
         '<div class="top">'
         + (f'<div class="local"><span>{status}</span></div>' if status else "")
+        + _model_off(data)
         + f'<div class="local" title="{worker}">'
         f'<span class="dot{" on" if data.worker_alive else ""}">'
         f"</span><span>{worker} · {mode}{nxt}</span></div>"
@@ -298,6 +299,17 @@ def _top(data: Hub, ctx: Context, status: str = "") -> str:
         f'<input type="hidden" name="csrf" value="{_e(ctx.csrf)}">'
         f'<button type="submit" class="btn quiet small">{_icon("out")}Sign out</button></form>'
         "</div>"
+    )
+
+
+def _model_off(data: Hub) -> str:
+    """While the last model check failed: "model unavailable", with its code-built cause."""
+    if data.model is None or data.model.ok:
+        return ""
+    cause = data.model.cause or "the model server failed its check"
+    return (
+        f'<div class="local model-off" title="{_e(cause)}">'
+        '<span class="dot off"></span><span>model unavailable</span></div>'
     )
 
 
@@ -1002,7 +1014,7 @@ def _hugo_top(data: Hub, ctx: Context, view: AskView) -> str:
     return (
         '<header class="htop">'
         f'<div class="l"><a class="hw" href="/">Hugo</a>'
-        f"<span>{worker} · {mode}{nxt}</span></div>"
+        f"<span>{worker} · {mode}{nxt}</span>{_model_off(data)}</div>"
         f'<div class="l"><a class="hist-link" id="hist-link" href="/ask?all=1{where}" '
         'aria-label="History" title="This conversation in full, and past ones">'
         f"{_icon('lines')}</a>"
