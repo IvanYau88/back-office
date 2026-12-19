@@ -694,7 +694,7 @@ def test_job_tracking_logs_in_afresh_after_a_long_triage(tmp_path: Path, config:
     batch failed with MailError after all its triage. Tracking now opens its own login."""
     world = triage_world(tmp_path, config)
     nightly(world)
-    opened: list[MailClient] = []
+    opened: list[ClosingMail] = []
 
     def open_mail() -> MailClient:
         assert all(client.closed for client in opened), "the triage's login is still open"
