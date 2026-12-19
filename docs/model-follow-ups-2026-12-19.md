@@ -29,7 +29,7 @@ Nothing in Hugo was changed: no hugo.toml, skill, prompt, rule, or service.
 - Builds:
   - Vulkan: official llama.cpp b13171 (commit 88405c1af), `win-vulkan-x64`, already on this PC since the 2026-12-12 benchmark, on device `Vulkan0` (the 7800 XT).
   - ROCm llama-server: Unsloth's b13146 (commit 963971fd8), the build of the shoot-out and the 2026-12-18 test, on `ROCm0`.
-  - The two llama.cpp builds are 25 commits apart, so a small part of any difference may be the build, not the backend.
+  - The two are build 13171 and Unsloth's own mix build of 13146, so a small part of any difference may be the build, not the backend.
   - Ollama: the Windows Ollama app 0.40.23 (ROCm), what Hugo runs today; it runs gemma4:12b with its own MTP draft, which is why it writes faster.
 - Models on llama-server were Ollama's own files, served directly: gemma4:12b is `sha256-bb722270...` (7,381,383,680 bytes) and qwen3.5:4b is `sha256-a9d0a3e1...` (2,648,593,216 bytes).
   The best small model from the small-model test was qwen3.5:4b (thinking off, as Hugo runs it: 143/168, against Gemma 4 E4B's 136).
@@ -55,6 +55,7 @@ Nothing in Hugo was changed: no hugo.toml, skill, prompt, rule, or service.
 - Load time was about the same: 13 s (Vulkan) against 12 s (ROCm) for gemma4:12b, 7 s against 7 s for qwen3.5:4b.
 - With its default memory-mapped loading, the Vulkan build kept a second copy of gemma4:12b in system RAM: Windows available RAM fell by 7.3 GB on loading (ROCm: 1.3 GB) and reached 2.9 GB during the runs, under the 4 GB line the shoot-out set.
   `--load-mode none` fixed that with no loss of speed (8.9 GB free, the same as ROCm), so any Vulkan setup for Hugo should use it.
+  Its higher shared memory (2.1 GiB) is not the driver moving model data: the 787 MiB of tensors that stay on the host move from mapped file pages into pinned shared memory (`CPU_Mapped` becomes `Vulkan_Host` in the log).
 - Ollama is faster than llama-server at writing gemma4:12b (85.8 against 52.7 tokens per second) because of its MTP draft, and holds about 2 GB more RAM for its prompt cache.
 
 ### Hugo's answers (dev email sort)
@@ -70,6 +71,7 @@ Nothing in Hugo was changed: no hugo.toml, skill, prompt, rule, or service.
 | Seconds per email, warm median | 2.28 | 2.67 | 0.84 | 0.81 | 0.90 |
 | Run | `run-20261218-162216-6fc344` | `run-20261219-074434-f2983d` | `run-20261219-051522-618e8e` | `run-20261219-074147-9e540c` | `run-20261219-073844-4d0043` |
 
+- Both Vulkan dev evals used `--load-mode none`; the ROCm llama-server eval used the default.
 - gemma4:12b gives Hugo's answers on Vulkan: one email changed, and it was the one important email the baseline had missed, now right.
 - qwen3.5:4b is less stable: it changed 3 answers when moved from Ollama to llama-server (ROCm), and its ROCm and Vulkan llama-server runs agree on 166 of 168.
   So the change comes mostly from the runtime (Ollama's prompt template against the file's own), not from Vulkan, and the small model sits close to the line on a few emails.
@@ -123,7 +125,7 @@ Reading the 34 replies side by side:
 Speed and memory: Ollama put 13.6 of the model's 14.1 GiB on the card and kept the rest in system RAM, and its process grew from 13.6 to about 17 GiB as its prompt cache filled.
 Windows available RAM stayed between 0.6 and 1.2 GB for most of the run, well under the 4 GB line; nothing failed, but this is not safe on this PC.
 gemma4:12b on Ollama also went down to 1.7 GB in its run, as its prompt cache grew (the small-model test explains this), but it spent most of the run at 3 to 4 GB.
-The partial offload is the likely reason it is slower here than in the shoot-out, where an IQ4_XS file fit fully on the card through llama-server.
+The partial offload may be part of why it is slow here; the shoot-out ran a different file (IQ4_XS) fully on the card through llama-server, and measured emails, not questions.
 
 ### Swap cost
 
@@ -136,7 +138,7 @@ Each round asked one Ask Hugo question (an email lookup) with one model straight
 | gemma4:12b right after Gemma 26B | 14.9 s | 17.0 s | 4.5 to 4.9 s |
 
 So a swap adds about 20 s when moving to Gemma 26B and about 10 to 12 s when moving back.
-Only 2 rounds were run instead of 3, because each load of Gemma 26B took Windows available RAM down to about 2 GB.
+Only 2 rounds were run, to limit the time spent with Windows available RAM under 4 GB; it reached 2.0 GB.
 A split setup (26B for Ask Hugo, 12B for the sort) would pay one of these swaps every time the owner asks a question after a sort, or the reverse.
 
 ## 3. Qwen4 coding distill
