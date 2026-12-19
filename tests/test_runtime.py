@@ -689,6 +689,40 @@ def test_job_tracking_runs_after_the_nightly_triage_and_sets_a_followup(
     assert world.ollama.answers == []
 
 
+def test_job_tracking_logs_in_afresh_after_a_long_triage(tmp_path: Path, config: AppConfig) -> None:
+    """2026-12-18: the server dropped a login that sat idle through 148 model answers, so a
+    batch failed with MailError after all its triage. Tracking now opens its own login."""
+    world = triage_world(tmp_path, config)
+    nightly(world)
+    opened: list[MailClient] = []
+
+    def open_mail() -> MailClient:
+        assert all(client.closed for client in opened), "the triage's login is still open"
+        opened.append(ClosingMail(world.imap, live=False))
+        return opened[-1]
+
+    job = TriageJob(
+        world.config,
+        open_mail=open_mail,
+        open_model=world.job()._open_model,
+    )
+    worker = world.worker("w", job=job)
+    worker.start()
+    report = worker.run_once()
+    assert report is not None
+    assert report.status == "done", report
+    assert len(opened) == 2
+    assert all(client.closed for client in opened)
+
+
+class ClosingMail(MailClient):
+    closed = False
+
+    def close(self) -> None:
+        self.closed = True
+        super().close()
+
+
 def test_a_worker_killed_after_the_work_but_before_the_commit_repeats_nothing(
     tmp_path: Path, config: AppConfig
 ) -> None:
