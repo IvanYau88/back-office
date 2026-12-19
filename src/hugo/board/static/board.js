@@ -327,9 +327,10 @@
     start();
   };
 
-  // Hugo moves between its places (idle in the middle, small on top while talking, the middle
-  // again in a call) in one short step: the figure is measured before and after the change,
-  // and slides and scales from the old place to the new one. Reduced motion: it just moves.
+  // Hugo stays large in the middle in every state; when the exchanges under it grow or a call
+  // starts, it settles into its new size in one short step: the figure is measured before
+  // and after the change, and slides and scales from one to the other. Reduced motion: it
+  // just moves.
   const MORPH_MS = 340;
   const morph = (change) => {
     const fig = document.getElementById("hfig");
@@ -402,7 +403,7 @@
     showHugo(new DOMParser().parseFromString(await page.text(), "text/html"), id);
   };
   // Puts a fresh copy of Hugo's page in place: the exchanges, the card, the conversation's
-  // links, and Hugo's counts, moving Hugo to its new place when the page turns from idle.
+  // links, and Hugo's counts; the greeting goes once something is asked.
   const showHugo = (fresh, id) => {
     const hv = document.getElementById("hv"), freshHv = fresh.getElementById("hv");
     if (!hv || !freshHv) return;
@@ -412,6 +413,7 @@
         const old = document.getElementById(id), now = fresh.getElementById(id);
         if (old && now) old.replaceWith(document.adoptNode(now));
       }
+      if (!fresh.querySelector(".hello-ask")) document.querySelector(".hv .hello-ask")?.remove();
       hv.dataset.mode = freshHv.dataset.mode;
     });
     const canvas = document.getElementById("hugo"), drawn = fresh.getElementById("hugo");
@@ -434,8 +436,8 @@
     wireCard();
     if (was && !document.getElementById("strip")?.dataset.pending) reveal(was);
   };
-  // On Hugo's page a question is asked in place, so Hugo can move rather than the page
-  // reload: the same form, posted by fetch, and the page the board answers with shown. A
+  // On Hugo's page a question is asked in place, so Hugo stays on screen rather than the page
+  // reloading: the same form, posted by fetch, and the page the board answers with shown. A
   // refusal (an empty or overlong question) shows the board's own line on it.
   const askInPlace = (form) => {
     if (new URL(form.action).pathname !== "/ask") return;
@@ -531,7 +533,7 @@
     if (STAGE[state]) canvas.dataset.call = state;
     else delete canvas.dataset.call;
     canvas.hugoRestart?.();
-    // On Hugo's page a call brings Hugo to the middle, and hanging up puts it back.
+    // On Hugo's page a call keeps the layout; the older exchange and the card step aside.
     const hv = document.getElementById("hv");
     if (!hv) return;
     const on = Boolean(STAGE[state]);

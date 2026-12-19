@@ -847,13 +847,13 @@ SUGGESTED = tuple(CAN_ANSWER[i] for i in (0, 2, 3, 4))
 
 
 def _hugo_page(data: Hub, ctx: Context, view: AskView) -> str:
-    """Ask Hugo, in the shell. Idle, with nothing asked in this conversation: Hugo large in
-    the middle, a greeting, questions to ask, and the box. Talking: Hugo small on top, the
-    last two exchanges under it at a reading width, an answer's cards under its reply, and
-    the box floating at the bottom. While the worker answers, the reply line says so;
-    board.js looks for the checked reply and shows it only once it is stored (with scripts
-    off, the page reloads instead). A call (board.js, `data-call`) brings Hugo back to the
-    middle; it only asks."""
+    """Ask Hugo, in the shell, laid out as docs/design/ask-v2: Hugo large in the middle in
+    every state, the line under it on what it is doing, the last two exchanges low over the
+    box (the older dimmer), and an answer's blocks on a card over Hugo. With nothing asked in
+    this conversation, Hugo greets the owner in that place, and questions to ask sit above
+    the box. While the worker answers, the reply line says so; board.js looks for the checked
+    reply and shows it only once it is stored (with scripts off, the page reloads instead). A
+    call (board.js, `data-call`) keeps the same layout; it only asks."""
     last = view.thread[-1] if view.thread else None
     working = last is not None and last.status == "pending" and last.event_status != "needs_owner"
     mood = ""
@@ -868,35 +868,20 @@ def _hugo_page(data: Hub, ctx: Context, view: AskView) -> str:
     shown = view.thread[-2:]
     strip = "".join(_exchange(q, ctx, old=n < len(shown) - 1) for n, q in enumerate(shown))
     card = _result_card(last, ctx) if last is not None and not working else ""
-    hello = greeting(ctx.now.astimezone(ctx.zone).hour)
-    hello += f", {view.owner}." if view.owner else "."
     waiting = len(data.waiting)
-    sub = "Ask me about your mail, your job search, or your money."
-    suggest = "".join(
-        f'<button type="submit" name="text" value="{_e(q)}">{_e(q)}</button>' for q in SUGGESTED
-    )
-    here = (
-        f'<input type="hidden" name="conversation" value="{view.conversation}">'
-        if view.conversation
-        else ""
-    )
     main = (
         f'<div class="hv" id="hv" data-mode="{"talk" if view.thread else "idle"}">'
         f"{_hugo_tools(view, ctx)}"
-        '<div class="hfig" id="hfig"><div class="hfloat">'
+        '<div class="hstage"><div class="hfig" id="hfig"><div class="hfloat">'
         f'<canvas id="hugo" width="960" height="600" role="img" aria-label="Hugo, {_e(words)}" '
         f'data-running="{data.running}" data-waiting="{waiting}"{mood}></canvas></div></div>'
         f'<p class="hstate" id="hugo-state">{_e(words)}</p>'
-        '<section class="hello-ask" aria-labelledby="hello-ask-h">'
-        f'<h1 id="hello-ask-h">{_e(hello)}</h1><p>{_e(sub)}</p>'
-        '<form class="suggest" method="post" action="/ask" aria-label="Questions to ask">'
-        f'<input type="hidden" name="csrf" value="{_e(ctx.csrf)}">{here}{suggest}</form>'
-        "</section>"
-        '<div class="thread">'
+        f'<div class="rslot" id="rcard-slot">{card}</div></div>'
+        '<div class="hbottom">'
+        f"{'' if view.thread else _hello(view, ctx)}"
         f'<section class="strip" id="strip" aria-label="The last exchanges" aria-live="polite"'
         f"{pending}>{strip}</section>"
-        f'<div class="rslot" id="rcard-slot">{card}</div></div>'
-        f'<div class="composer">{_input(view, ctx, talk=True)}{CALL_BAR}</div></div>'
+        f'<div class="composer">{_input(view, ctx, talk=True)}{CALL_BAR}</div></div></div>'
     )
     return shell(
         "Ask Hugo - The Hub",
@@ -906,6 +891,30 @@ def _hugo_page(data: Hub, ctx: Context, view: AskView) -> str:
         main,
         refresh=ASK_REFRESH if working else None,
         scripted=True,
+    )
+
+
+def _hello(view: AskView, ctx: Context) -> str:
+    """Before anything is asked: Hugo's greeting, written by code, where its replies show,
+    and questions from the catalog's own list of what Ask Hugo answers, each of which asks."""
+    hello = greeting(ctx.now.astimezone(ctx.zone).hour)
+    hello += f", {view.owner}." if view.owner else "."
+    suggest = "".join(
+        f'<button type="submit" name="text" value="{_e(q)}">{_e(q)}</button>' for q in SUGGESTED
+    )
+    here = (
+        f'<input type="hidden" name="conversation" value="{view.conversation}">'
+        if view.conversation
+        else ""
+    )
+    return (
+        '<section class="hello-ask" aria-labelledby="hello-ask-h">'
+        f'<div class="r hu">{hugo_mark("idle", cls="mk")}<p class="tx">'
+        f'<span class="rl" id="hello-ask-h">{_e(hello)}</span> '
+        "Ask me about your mail, your job search, or your money.</p></div>"
+        '<form class="suggest" method="post" action="/ask" aria-label="Questions to ask">'
+        f'<input type="hidden" name="csrf" value="{_e(ctx.csrf)}">{here}{suggest}</form>'
+        "</section>"
     )
 
 

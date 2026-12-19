@@ -9,7 +9,7 @@ import sys
 from collections.abc import Iterator
 from dataclasses import replace
 from datetime import UTC, datetime
-from html import unescape
+from html import escape, unescape
 from pathlib import Path
 from typing import Any
 
@@ -874,3 +874,26 @@ def test_hugos_page_shows_only_the_last_two_exchanges(board: Board) -> None:
     _, _, full = board.request("GET", f"/ask?all=1&c={conversation}")
     assert "First question" in full
     assert "New chat" in full
+
+
+def test_each_of_the_last_two_exchanges_shows_its_own_reply(board: Board) -> None:
+    """Each question in the strip carries the reply stored for it, never its neighbour's, on
+    the page and on the copy board.js fetches for one question (`/ask?id=`)."""
+    board.sign_in()
+    for text in ("Where do my applications stand?", "Anything overdue?"):
+        board.post("/ask", text=text)
+        _answer_all(board.db, chat=None)  # each reply says its own question's id
+    asked = dict(board.query("SELECT text, id FROM questions"))
+    assert len(asked) == 2
+    for path in ("/ask", f"/ask?id={max(asked.values())}"):
+        _, _, page = board.request("GET", path)
+        strip = page[page.index('<section class="strip"') :]
+        strip = strip[: strip.index("</section>")]
+        exchanges = re.findall(
+            r'<div class="ex(?: old)?" data-q="(\d+)">(.*?)</p></div></div>', strip
+        )
+        assert len(exchanges) == 2, path
+        for qid, body in exchanges:
+            text = next(t for t, i in asked.items() if i == int(qid))
+            assert f"<span>{escape(text)}</span>" in body, path
+            assert f'<span class="rl">Reply {qid}.</span>' in body, path

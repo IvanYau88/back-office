@@ -1067,7 +1067,7 @@ def test_ask_hugo_idle_greets_the_owner_and_offers_only_questions_it_answers(boa
     assert '<div class="hv" id="hv" data-mode="idle">' in page
     assert '<header class="rail">' in page  # in the shell, with the rail
     assert page.count('href="/settings"') == 1  # the rail's, no second Settings link
-    assert '<h1 id="hello-ask-h">Good morning, Owner.</h1>' in page  # 11:00 in Chicago
+    assert '<span class="rl" id="hello-ask-h">Good morning, Owner.</span>' in page  # 11:00, Chicago
     form = page[page.index('<form class="suggest"') :]
     form = form[: form.index("</form>")]
     assert 'method="post" action="/ask"' in form
@@ -1086,15 +1086,29 @@ def test_ask_hugo_without_a_name_greets_plainly(board: Board) -> None:
     brain.conn.execute("UPDATE owner SET display_name = NULL")
     brain.close()
     _, _, page = board.request("GET", "/ask")
-    assert '<h1 id="hello-ask-h">Good morning.</h1>' in page
+    assert '<span class="rl" id="hello-ask-h">Good morning.</span>' in page
     assert "the owner" not in page.lower().split('id="hello-ask-h"')[1][:80]
 
 
-def test_ask_hugo_talking_shows_hugo_small_the_thread_and_new_chat(board: Board) -> None:
+def test_ask_hugo_talking_keeps_hugo_central_with_the_exchanges_low(board: Board) -> None:
+    """The ask-v2 layout in every state: Hugo, its state line, and the card's place over it,
+    then the exchanges and the box at the foot; the greeting goes once something is asked."""
     board.sign_in()
     _, headers, _ = board.post("/ask", text="Where do my applications stand?")
     _, _, page = board.request("GET", headers["Location"])
     assert '<div class="hv" id="hv" data-mode="talk">' in page
+    assert 'class="hello-ask"' not in page
+    order = [
+        '<div class="hstage">',
+        'id="hugo"',
+        'id="hugo-state"',
+        'id="rcard-slot"',
+        '<div class="hbottom">',
+        'id="strip"',
+        '<form class="input"',
+    ]
+    places = [page.index(part) for part in order]
+    assert places == sorted(places)
     assert '<nav class="hv-tools" id="hv-tools"' in page
     assert ">New chat</button>" in page
     assert 'class="hm working mk"' in page  # Hugo at work on the reply
