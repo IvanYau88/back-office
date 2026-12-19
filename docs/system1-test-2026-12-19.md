@@ -6,7 +6,7 @@ Nothing in Hugo was changed: no hugo.toml, skill, prompt, rule, or service.
 
 ## Answer
 
-Not yet, and not as an experiment behind a flag either.
+Not yet.
 
 - System 1's confidence means something, unlike the untrained colibri models: on dev, 73 of the 75 emails it was at least 99% sure of were right, and on test 38 of 39.
 - On dev, a cascade matched or beat gemma alone with no extra important misses (158 or 159 of 168, 1 missed, 0 hidden), so the held-out test set was run once.
@@ -102,6 +102,7 @@ The rest go to gemma, using gemma's answer from its saved run.
 - The guard needs the separate yes/no question.
   Using the choice question's own "important" probability instead let an important email through at every cutoff below 0.99.
 - Fixed on dev before the test run (`data/bench/system1/test-config-fixed.txt`): primary, cutoff 0.90 with guard 0.2; secondary, the unguarded best, cutoff 0.9838.
+  The dev search's best with guard 0.2 was a cutoff of 0.82 (112 taken); 0.90 was chosen on dev as a rounder, more careful value in the same flat stretch.
 
 ## Held-out test set (70 emails, run once, nothing tuned on it)
 
@@ -129,8 +130,9 @@ The rest go to gemma, using gemma's answer from its saved run.
 | Cascade, primary setting (System 1 on all, gemma on the rest) | 382 s | 143 s |
 
 - The two questions cost about 1.3 s per email; the input is 1,753 tokens at the median (2,322 at most), because the label descriptions are long.
-- The variant takes about 8.8 GiB on the card (7.2 GiB of weights plus buffers at the 2048 batch); Ollama predicts 7.2 GiB for gemma, and with either loaded only 6.5 to 7.9 GiB was free.
-  So the two never fit together on the 16 GB card: Ollama evicts one to load the other, and each load takes about 12 s to 25 s.
+- Ollama predicts about 8.8 GiB on the card for nemotron at either batch size (7.2 GiB of it weights), and 7.2 GiB for gemma; with either loaded only 6.5 to 7.9 GiB was free.
+  So the two never fit together on the 16 GB card: Ollama evicts one to load the other.
+  System 1's first call after a swap took about 12 s, and gemma calls that had to reload took 15 s to 32 s.
 - Called one email at a time (System 1, then gemma when needed), it would swap models on most emails, which is far slower than gemma alone.
 - The batching that avoids swapping: all System 1 calls first, unload it, then gemma on the leftovers, so two loads per sort.
   Even then the saving on dev is about 2 s of 384 s, and about 20 s of 163 s on test, less two loads of about 12 s each.
@@ -150,7 +152,8 @@ If a later, trained decision model passes both sets, the work would be:
 
 ## During this test
 
-- My setup probes between 20:00 and 20:05 on 2026-12-18 swapped nemotron and the other session's gemma about five times, and one of that session's gemma calls took 28 s.
+- My setup probes between 19:56 and 20:06 on 2026-12-18 swapped nemotron and the other session's gemma about five times, and six of that session's gemma calls in that window took 15 s to 32 s instead of about 2.4 s.
+  None failed: every one returned 200.
   The harness then waited until gemma had been idle for 100 s before each call.
   The dev run was 20:34:49 to 20:38:31, with one swap at the start, and the test run 20:47:08 to 20:48:42, with none; nemotron was unloaded after each.
 - Left on disk, for the owner to keep or delete: `nemotron-3.5-decision:8b` (8.9 GB) and the variant `nemotron-3.5-decision:8b-b2048` (no extra space).
