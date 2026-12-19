@@ -86,6 +86,23 @@ The unslop pass and the 21-point audit on the Home sketch set these, for every p
   The big headline number and a chart line animate only when their value changes, never on every load; bars and rings simply appear.
   Hover, press and the nav highlight keep their short transitions; all of it off under `prefers-reduced-motion`.
 
+## Hugo's workplace
+
+The owner's idea (2026-12-19): the Hub is where Hugo works.
+Email, Money and Jobs, and later the other areas, are Hugo's desks; the owner comes in to see what Hugo did and what it needs.
+
+- Every desk page has the same three parts, in this order:
+  1. What needs you: that desk's decisions and questions, at the top, empty and calm when there are none.
+  2. What I did: a short log of Hugo's own recent work at that desk, newest first, for example "Sorted 142 emails at 02:30, nothing moved (dry run)", "Updated prices at the Dec 18 close", "Linked 2 emails to Northwind Traders".
+     Built by code only from records that exist (runs, events, raw_log entries, job links, price updates); never a model sentence, never sender text, and only work that really happened.
+     First person ("I sorted"), as Hugo speaks elsewhere.
+  3. The desk itself: the area's data (the inbox, the portfolio, the applications).
+- Hugo is visible at work: a small version of the wireframe character in each desk's header shows its state at that desk, from code: idle, working (with what, such as "Sorting"), or waiting on you (amber eyes).
+  It is the same character as on Ask Hugo, drawn small, no new icon; its state only changes with real state.
+- Home is the floor plan: each card is a desk with its state, the last thing Hugo did there, and what it needs.
+- The rail's badges are "needs you" counts per desk.
+- Future areas (Car, House, Health and the rest) get the same desk layout when they are built; until then they stay hidden.
+
 ## Shell and navigation
 
 - A floating vertical glass rail, about 76px wide, 16px from the screen edges, rounded, with thin outline icons.
@@ -178,7 +195,7 @@ Animation is in `board.css` and `board.js` only.
 Each stage: build, run ruff, ruff format, mypy and the offline tests, look at the real pages in a browser on the made-up world at 1920x1080, 1440x900, 1366x768 and a phone, fix what looks off, commit, push, restart hugo-board, and save screenshots under `docs/design/glass/`.
 
 1. Design system, shell and navigation, Home.
-2. Ask Hugo and voice.
+2. Ask Hugo and voice, the small Hugo character for desk headers, and the shared "what needs you / what I did" desk parts (used by stages 3 and 4).
 3. Decisions and Email.
 4. Jobs and Money.
 5. Phones and tablets, accessibility (focus rings, contrast, keyboard), motion and polish, Settings, sign-in.
