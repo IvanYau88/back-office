@@ -4,6 +4,8 @@ from pathlib import Path
 
 import pytest
 
+from hugo.brain.health import model_health
+from hugo.brain.store import Brain
 from hugo.cli import main
 from hugo.mail.imap import MailClient
 from tests.fakes import FakeLlamaServer, FakeOllama, fake_port
@@ -193,6 +195,34 @@ def test_model_check_refuses_a_cloud_model_loudly(
     assert code == 1
     assert "is an Ollama cloud model" in capsys.readouterr().err
     assert fake.requests == []
+
+
+def test_model_check_names_a_server_without_the_model_and_records_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = FakeOllama(listed=())
+    path = model_check_config(tmp_path, fake)
+    port = path.read_text().split("127.0.0.1:")[1].split('"')[0]
+    code, _ = hugo(path, "model", "check")
+    assert code == 1
+    assert capsys.readouterr().err == (
+        f"refused: the server on 127.0.0.1:{port} has no model gemma4:12b-it-q4_K_M (it lists "
+        "no models); another Ollama may hold the port, or run `ollama pull gemma4:12b-it-q4_K_M`\n"
+    )
+    brain = Brain.open(tmp_path / "data" / "state.db")
+    health = model_health(brain.conn)
+    assert health is not None
+    assert not health.ok
+    fake.listed = None
+    fake.answers = [
+        json.dumps({"label": label})
+        for label in ("receipts_bills", "newsletter", "spam", "cold_outreach", "important")
+    ]
+    assert hugo(path, "model", "check")[0] == 0
+    health = model_health(brain.conn)
+    assert health is not None
+    assert health.ok  # a passing check clears "model unavailable"
+    brain.close()
 
 
 def mail_setup(

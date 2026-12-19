@@ -20,6 +20,8 @@ MONEY_SKILL = "money"
 MAX_SHARES = 1e9
 MAX_PRICE = 1e7
 MAX_CASH = 1e10
+MAX_APY_PERCENT = 25.0
+MAX_CONTRIBUTION = 100_000.0
 EPSILON = 1e-9
 _TICKER = re.compile(r"[A-Z][A-Z0-9.-]{0,9}")
 _ACCOUNT_NUMBER = re.compile(r"\d{4}")
@@ -74,6 +76,21 @@ class Lot:
     def open_shares(self) -> float:
         left = self.shares - sum(n for _, n in self.sold)
         return left if left > EPSILON else 0.0
+
+
+@dataclass(frozen=True)
+class Apy:
+    account_id: int
+    apy: float  # a fraction: 0.035 is 3.5% a year
+    as_of: date
+
+
+@dataclass(frozen=True)
+class Contribution:
+    account_id: int
+    amount: float
+    made_on: date
+    tax_year: int
 
 
 @dataclass(frozen=True)
@@ -191,6 +208,31 @@ def cash_on(history: Sequence[Cash], account_id: int, day: date) -> float:
         if entry.account_id == account_id and entry.as_of <= day:
             amount = entry.amount
     return amount
+
+
+def apys(brain: Brain) -> dict[int, Apy]:
+    """Each cash account's newest APY entry: by its day, then the later entry."""
+    found: dict[int, Apy] = {}
+    for row in brain.conn.execute(
+        "SELECT account_id, apy, as_of FROM money_apy ORDER BY as_of, id"
+    ):
+        found[row["account_id"]] = Apy(
+            row["account_id"], row["apy"], date.fromisoformat(row["as_of"])
+        )
+    return found
+
+
+def contributions(brain: Brain, tax_year: int) -> list[Contribution]:
+    return [
+        Contribution(
+            row["account_id"], row["amount"], date.fromisoformat(row["made_on"]), row["tax_year"]
+        )
+        for row in brain.conn.execute(
+            "SELECT account_id, amount, made_on, tax_year FROM money_contributions "
+            "WHERE tax_year = ? ORDER BY made_on, id",
+            (tax_year,),
+        )
+    ]
 
 
 def held_tickers(brain: Brain) -> list[str]:
@@ -316,6 +358,56 @@ def set_cash(
         _log(brain, run, "cash_set", account=account.id)
 
 
+def set_apy(
+    brain: Brain, run: Run, account: Account, *, apy: str | float, as_of: str | date, today: date
+) -> float:
+    """A cash account's yearly rate as the bank quotes it, in percent: "3.5" or "3.5%"."""
+    if account.kind != AccountKind.CASH:
+        raise HoldingsError(f"{account.name} is not a cash account: only cash accounts have an APY")
+    text = str(apy).strip().removesuffix("%")
+    rate = check_amount(text, "the APY", limit=MAX_APY_PERCENT, zero_ok=True) / 100
+    day = check_day(as_of, "the date", today=today)
+    with brain.transaction():
+        brain.conn.execute(
+            "INSERT INTO money_apy (account_id, apy, as_of, run_id, created_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (account.id, rate, day.isoformat(), run.id, now_iso()),
+        )
+        _log(brain, run, "apy_set", account=account.id)
+    return rate
+
+
+def add_contribution(
+    brain: Brain,
+    run: Run,
+    account: Account,
+    *,
+    amount: str | float,
+    made_on: str | date,
+    today: date,
+    tax_year: int | None = None,
+) -> Contribution:
+    """One Roth IRA contribution. It counts for the year it was made unless the owner names
+    the year before (a contribution made by mid-April may count for the year before)."""
+    if account.kind != AccountKind.ROTH_IRA:
+        raise HoldingsError(
+            f"{account.name} is not a Roth IRA: only a Roth IRA takes contributions"
+        )
+    value = check_amount(amount, "the contribution", limit=MAX_CONTRIBUTION)
+    day = check_day(made_on, "the date", today=today)
+    year = day.year if tax_year is None else tax_year
+    if year not in (day.year, day.year - 1):
+        raise HoldingsError("a contribution counts for the year it was made or the year before")
+    with brain.transaction():
+        brain.conn.execute(
+            "INSERT INTO money_contributions (account_id, amount, made_on, tax_year, run_id, "
+            "created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (account.id, value, day.isoformat(), year, run.id, now_iso()),
+        )
+        _log(brain, run, "contribution_added", account=account.id, tax_year=year)
+    return Contribution(account.id, value, day, year)
+
+
 def lot_numbered(brain: Brain, lot_id: int) -> Lot:
     for lot in lots(brain):
         if lot.id == lot_id:
@@ -358,17 +450,23 @@ __all__ = [
     "MONEY_SKILL",
     "Account",
     "AccountKind",
+    "Apy",
     "Cash",
+    "Contribution",
     "HoldingsError",
     "Lot",
     "accounts",
     "add_account",
+    "add_contribution",
+    "apys",
     "buy",
     "cash_history",
+    "contributions",
     "held_tickers",
     "lot_numbered",
     "lots",
     "remove_lot",
     "sell",
+    "set_apy",
     "set_cash",
 ]

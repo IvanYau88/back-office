@@ -16,6 +16,7 @@
 """
 
 import hmac
+import json
 import re
 import secrets
 import sys
@@ -23,7 +24,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from http import HTTPStatus
 from http.cookies import CookieError, SimpleCookie
@@ -33,20 +34,30 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs
 
+from hugo.board.home import home_page
 from hugo.board.page import (
     FIXED_QUESTIONS,
     LABEL_NAMES,
+    AskView,
     Context,
     ask_page,
     decisions_page,
     email_page,
-    home_page,
     jobs_page,
     login_page,
     money_page,
     settings_page,
 )
 from hugo.board.views import Hub, hub, mail_row
+from hugo.board.voice import (
+    HUSH,
+    MAX_RECORDING,
+    ask_by_voice,
+    call_status,
+    recording_type,
+    reply_text,
+    speak,
+)
 from hugo.brain.db import BrainError
 from hugo.brain.store import Brain
 from hugo.config import AppConfig, check_board_address
@@ -56,7 +67,19 @@ from hugo.money import holdings
 from hugo.money.holdings import MONEY_SKILL
 from hugo.runtime.actions import action, approve, reject
 from hugo.runtime.store import RUNTIME_SKILL, mark_shown, outbox
+from hugo.runtime.wake import wake, wake_path
+from hugo.screens.store import (
+    ASK_SKILL,
+    add_question,
+    conversations,
+    current_conversation,
+    new_conversation,
+    question,
+    thread,
+)
 from hugo.secret import Secret
+from hugo.voice.client import VoiceClient
+from hugo.voice.files import DEFAULT_VOICE, VOICES, installed_voices
 
 MIN_TOKEN = 32
 COOKIE = "hugo_board"
@@ -70,6 +93,9 @@ CONTENT_SECURITY_POLICY = "; ".join(
         "style-src 'self'",
         "script-src 'self'",
         "img-src 'self'",
+        "font-src 'self'",
+        "connect-src 'self'",
+        "media-src 'self'",
         "form-action 'self'",
         "base-uri 'none'",
         "frame-ancestors 'none'",
@@ -85,13 +111,26 @@ SECURITY_HEADERS = {
     "Cross-Origin-Opener-Policy": "same-origin",
 }
 _DECISION = re.compile(r"/decisions/(?P<kind>[ame])(?P<id>[1-9]\d{0,9})")
+_EMAIL = re.compile(r"/email/(?P<id>[1-9]\d{0,9})")
 PAGES = ("/", "/decisions", "/ask", "/email", "/jobs", "/money", "/settings")
 MONEY_FORMS = ("/money/account", "/money/buy", "/money/sell", "/money/cash")
+VOICE = "/ask/voice"  # POST one utterance; GET .../status, .../reply, .../hush
+SAMPLE = "/settings/voice/sample"  # GET ?v=<a listed voice's key>: its sample, by fixed name
+PICK_VOICE = "/settings/voice"  # POST the voice to speak in on a call
+CSRF_HEADER = "X-Hugo-CSRF"
+# The vendored Geist faces, the only weights board.css uses (static/fonts/README.md).
+FONTS = (
+    "Geist-Regular.woff2",
+    "Geist-Medium.woff2",
+    "GeistMono-Regular.woff2",
+    "GeistMono-Medium.woff2",
+)
 ASSETS = {
     "/board.css": ("board.css", "text/css; charset=utf-8"),
     "/board.js": ("board.js", "text/javascript; charset=utf-8"),
     "/favicon.svg": ("favicon.svg", "image/svg+xml"),
     "/favicon.ico": ("favicon.svg", "image/svg+xml"),
+    **{f"/fonts/{name}": (f"fonts/{name}", "font/woff2") for name in FONTS},
 }
 _TS_NAME = re.compile(r"[a-z0-9-]+\.[a-z0-9-]+\.ts\.net")
 
@@ -135,6 +174,10 @@ class BoardApp:
     failures: list[float] = field(default_factory=list)
     lock: threading.Lock = field(default_factory=threading.Lock)
 
+    def voice(self) -> VoiceClient:
+        """The voice service on 127.0.0.1, which the board's token opens."""
+        return VoiceClient(self.config.voice.port, self.token)
+
     @contextmanager
     def brain(self) -> Iterator[Brain]:
         brain = Brain.open(self.db_path, after_run=self.after_run)
@@ -142,6 +185,11 @@ class BoardApp:
             yield brain
         finally:
             brain.close()
+
+    def wake_worker(self) -> None:
+        """Nudge the worker after a question is committed, so it starts on it at once; with
+        no worker listening, its regular look finds the question."""
+        wake(wake_path(self.db_path))
 
     def allowed_hosts(self) -> set[str]:
         listen, port = self.config.board.listen, self.config.board.port
@@ -156,12 +204,14 @@ class BoardApp:
         host = host.strip().lower()
         if host in self.allowed_hosts():
             return True
-        name, _, port = host.rpartition(":")
-        return (
-            self.config.board.tailscale
-            and port == str(self.config.board.port)
-            and _TS_NAME.fullmatch(name) is not None
-        )
+        if not self.config.board.tailscale:
+            return False
+        # This machine's Tailscale name: on the board's port when it listens on its Tailscale
+        # address, or with no port when `tailscale serve` forwards HTTPS to 127.0.0.1.
+        name, colon, port = host.rpartition(":")
+        if not colon:
+            name, port = host, ""
+        return _TS_NAME.fullmatch(name) is not None and port in (str(self.config.board.port), "")
 
     def session(self, sid: str | None) -> Session | None:
         if not sid:
@@ -242,6 +292,9 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
         def _plain(self, status: HTTPStatus, text: str) -> None:
             self._send(status, text.encode("utf-8"), "text/plain; charset=utf-8")
 
+        def _json(self, status: HTTPStatus, value: dict[str, Any]) -> None:
+            self._send(status, json.dumps(value).encode(), "application/json")
+
         def _redirect(self, where: str, headers: dict[str, str] | None = None) -> None:
             self._send(
                 HTTPStatus.SEE_OTHER, b"", "text/plain", {"Location": where, **(headers or {})}
@@ -307,6 +360,9 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
             if path == "/login":
                 self._html(HTTPStatus.OK, login_page(error=None))
                 return
+            if path.startswith(f"{VOICE}/") or path == SAMPLE:
+                self._voice_get(path, query)
+                return
             if path not in PAGES:
                 self._plain(HTTPStatus.NOT_FOUND, "not found\n")
                 return
@@ -338,8 +394,15 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                     now=now,
                     quiet_days=config.jobs.quiet_days,
                     later=list(session.later),
+                    money_settings=config.money,
                 )
-                owner = brain.owner().display_name if path == "/settings" else None
+                profile = brain.owner()
+                owner = profile.display_name if path == "/settings" else None
+                view = (
+                    replace(_ask_view(brain, args), owner=profile.display_name)
+                    if path == "/ask"
+                    else AskView()
+                )
             if path == "/decisions":
                 return decisions_page(data, ctx, selected=args.get("d"), mailbox=mailbox(config))
             if path == "/ask":
@@ -348,13 +411,23 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                     data,
                     ctx,
                     question=question if question in FIXED_QUESTIONS else None,
-                    typed="text" in args,
+                    view=view,
                 )
             pages: dict[str, Callable[[], str]] = {
-                "/email": lambda: email_page(data, ctx, show=args.get("show", "all")),
+                "/email": lambda: email_page(data, ctx, selected=_number(args.get("m"))),
                 "/jobs": lambda: jobs_page(data, ctx),
-                "/money": lambda: money_page(data, ctx),
-                "/settings": lambda: settings_page(data, ctx, owner=owner, mailbox=mailbox(config)),
+                "/money": lambda: money_page(data, ctx, account=args.get("account")),
+                "/settings": lambda: settings_page(
+                    data,
+                    ctx,
+                    owner=owner,
+                    mailbox=mailbox(config),
+                    voices=[
+                        (v, v.sample(config.paths.data_dir).is_file())
+                        for v in installed_voices(config.paths.data_dir)
+                    ],
+                    voice=profile.voice or DEFAULT_VOICE,
+                ),
             }
             return pages.get(path, lambda: home_page(data, ctx))()
 
@@ -363,6 +436,9 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
             self._send(HTTPStatus.OK, body, content_type)
 
         def do_POST(self) -> None:
+            if self.path.split("?")[0] == VOICE:
+                self._voice_post()
+                return
             refused = self._refuse_post()
             if refused is not None:
                 self._plain(*refused)
@@ -378,12 +454,21 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                 session = app.session(self._sid())
                 assert session is not None  # _refuse_post checked it
                 match = _DECISION.fullmatch(path)
+                email = _EMAIL.fullmatch(path)
                 if path == "/outbox/seen":
                     session.flash = self._seen()
                     self._redirect("/")
+                elif path in {"/ask", "/ask/new"}:
+                    self._ask_post(session, path, form)
+                elif path == PICK_VOICE:
+                    session.flash = self._pick_voice(form.get("voice", ""))
+                    self._redirect("/settings")
                 elif path in MONEY_FORMS:
                     session.flash = self._money(path, form)
-                    self._redirect("/money")
+                    view = form.get("view", "")
+                    # Back to the account the form was sent from: "all" or an id, never text.
+                    shown = view if view == "all" or (view.isascii() and view.isdigit()) else ""
+                    self._redirect(f"/money?account={shown}" if shown else "/money")
                 elif match is not None:
                     key = match.group("kind") + match.group("id")
                     session.flash = self._decide(session, key, form)
@@ -392,6 +477,13 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                     self._redirect(
                         "/decisions" if form.get("do") == "later" else f"/decisions?d={key}"
                     )
+                elif email is not None:
+                    # "Not right" on a sorted email: the owner's label, as a correction.
+                    # Nothing moves; it is the same path as a label decision.
+                    message_id = int(email.group("id"))
+                    with app.brain() as brain:
+                        session.flash = self._label(brain, message_id, form.get("choice", ""))
+                    self._redirect(f"/email?m={message_id}")
                 else:
                     self._plain(HTTPStatus.NOT_FOUND, "not found\n")
 
@@ -432,6 +524,126 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                 )
                 return
             self._redirect("/", {"Set-Cookie": _cookie(sid, max_age=SESSION_SECONDS)})
+
+        def _ask_post(self, session: Session, path: str, form: dict[str, str]) -> None:
+            """A question in the conversation on screen, or a fresh conversation."""
+            if path == "/ask/new":
+                with app.brain() as brain, brain.run(ASK_SKILL, dry_run=False) as run:
+                    new_conversation(brain, run, now=app.clock())
+                self._redirect("/ask")
+                return
+            asked, flash = self._ask(form)
+            if flash is not None:
+                session.flash = flash
+            self._redirect(f"/ask?id={asked}" if asked else "/ask")
+
+        def _ask(self, form: dict[str, str]) -> tuple[int | None, tuple[str, str] | None]:
+            """Store a free question and its event; the worker answers it, never the board."""
+            try:
+                with app.brain() as brain, brain.run(ASK_SKILL, dry_run=False) as run:
+                    asked = add_question(
+                        brain,
+                        run,
+                        form.get("text", ""),
+                        now=app.clock(),
+                        conversation=_number(form.get("conversation")),
+                    )
+            except ValueError as exc:
+                return None, ("bad", str(exc).capitalize() + ".")
+            app.wake_worker()
+            return asked, None
+
+        def _sample(self, query: str) -> None:
+            """A voice's sample, for Settings: only a listed voice's file, by its fixed name."""
+            if app.session(self._sid()) is None:
+                self._plain(HTTPStatus.UNAUTHORIZED, "sign in first\n")
+                return
+            key = parse_qs(query, max_num_fields=1).get("v", [""])[0]
+            voice = VOICES.get(key)
+            path = voice.sample(app.config.paths.data_dir) if voice else None
+            if path is None or not path.is_file():
+                self._plain(HTTPStatus.NOT_FOUND, "no such sample\n")
+                return
+            self._send(HTTPStatus.OK, path.read_bytes(), "audio/wav")
+
+        def _pick_voice(self, key: str) -> tuple[str, str]:
+            installed = {v.key: v for v in installed_voices(app.config.paths.data_dir)}
+            if key not in installed:
+                return ("bad", "Not saved: pick one of the installed voices.")
+            with app.brain() as brain, brain.run(RUNTIME_SKILL, dry_run=True) as run:
+                brain.set_voice(run, key)
+            return ("good", f"Saved. I speak as {installed[key].name} on your next call.")
+
+        # --- a call: voice only asks -----------------------------------------------------
+
+        def _voice_post(self) -> None:
+            """One utterance from board.js: the raw recording, with the CSRF token in a
+            header. Held in memory for this request only, and never logged."""
+            session = app.session(self._sid())
+            csrf = self.headers.get(CSRF_HEADER, "")
+            kind = recording_type(self.headers.get("Content-Type"))
+            try:
+                length = int(self.headers.get("Content-Length", ""))
+            except ValueError:
+                length = -1
+            if not app.host_ok(self.headers.get("Host")):
+                self._plain(HTTPStatus.MISDIRECTED_REQUEST, "unknown host\n")
+            elif not self._same_origin():
+                self._plain(HTTPStatus.FORBIDDEN, "cross-site request refused\n")
+            elif session is None:
+                self._json(HTTPStatus.UNAUTHORIZED, {"error": "Sign in again."})
+            elif not hmac.compare_digest(csrf.encode(), session.csrf.encode()):
+                self._json(HTTPStatus.FORBIDDEN, {"error": "The page expired: reload it."})
+            elif kind is None:
+                self._json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": "Not a recording."})
+            elif not 0 < length <= MAX_RECORDING:
+                self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "Too long."})
+            else:
+                audio = self.rfile.read(length)
+                with app.brain() as brain:
+                    status, value = ask_by_voice(
+                        brain,
+                        app.voice(),
+                        audio,
+                        kind,
+                        now=app.clock(),
+                        conversation=_number(
+                            parse_qs(self.path.partition("?")[2], max_num_fields=1).get("c", [""])[
+                                0
+                            ]
+                        ),
+                    )
+                del audio
+                if "id" in value:
+                    app.wake_worker()
+                self._json(status, value)
+
+        def _voice_get(self, path: str, query: str) -> None:
+            if path == SAMPLE:
+                self._sample(query)
+                return
+            if app.session(self._sid()) is None:
+                self._json(HTTPStatus.UNAUTHORIZED, {"error": "Sign in again."})
+                return
+            args = {k: v[0] for k, v in parse_qs(query, max_num_fields=2).items()}
+            raw = args.get("id", "")
+            question_id = int(raw) if raw.isascii() and raw.isdigit() and len(raw) <= 10 else None
+            if path == f"{VOICE}/hush":
+                self._send(HTTPStatus.OK, HUSH, "audio/wav")
+            elif path == f"{VOICE}/status" and question_id is not None:
+                with app.brain() as brain:
+                    self._json(HTTPStatus.OK, call_status(brain, question_id))
+            elif path == f"{VOICE}/reply":
+                with app.brain() as brain:
+                    text = reply_text(brain, question_id=question_id, say=args.get("say"))
+                    voice = brain.owner().voice or DEFAULT_VOICE
+                if text is None:
+                    self._plain(HTTPStatus.NOT_FOUND, "nothing to say\n")
+                else:
+                    said = speak(app.voice(), text, voice if voice in VOICES else DEFAULT_VOICE)
+                    self._send(said.status, said.body, said.content_type)
+            else:
+                self._plain(HTTPStatus.NOT_FOUND, "not found\n")
 
         def _seen(self) -> tuple[str, str]:
             with app.brain() as brain:
@@ -558,6 +770,29 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
             return ("good", f"Saved: {LABEL_NAMES[label].lower()}. Hugo learns from it.")
 
     return Handler
+
+
+def _number(raw: str | None) -> int | None:
+    """An id from a query or a form: digits only, or None."""
+    if raw is None or not raw.isascii() or not raw.isdigit() or len(raw) > 10:
+        return None
+    return int(raw)
+
+
+def _ask_view(brain: Brain, args: dict[str, str]) -> AskView:
+    """The conversation `?id=` (a question in it) or `?c=` names, else the current one; with
+    `?all=1`, as the whole thread (History)."""
+    asked = _number(args.get("id"))
+    found = question(brain, asked) if asked is not None else None
+    chosen = found.conversation_id if found is not None else _number(args.get("c"))
+    if chosen is None or not thread(brain, chosen):
+        chosen = current_conversation(brain)
+    return AskView(
+        conversation=chosen,
+        thread=thread(brain, chosen) if chosen is not None else [],
+        history=conversations(brain),
+        full=args.get("all") == "1",
+    )
 
 
 def mailbox(config: AppConfig) -> str:

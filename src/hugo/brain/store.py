@@ -15,6 +15,7 @@ What may be written is checked here, in code, before SQLite sees it:
 """
 
 import json
+import re
 import secrets
 import sqlite3
 import unicodedata
@@ -38,6 +39,8 @@ MAX_MAIL_ADDRESS = 254
 FORBIDDEN_LOG_KEYS = frozenset(
     {"body", "html", "text", "content", "raw", "password", "app_password", "secret", "token"}
 )
+
+_VOICE_KEY = re.compile(r"[a-z][a-z_]{0,39}")
 
 
 class LogKind(StrEnum):
@@ -126,6 +129,7 @@ class OwnerProfile:
     display_name: str | None = None
     mail_address: str | None = None  # personal: never logged
     updated_at: str | None = None
+    voice: str | None = None  # the Piper voice the owner picked in Settings; None: the default
 
     @property
     def label(self) -> str:
@@ -433,7 +437,9 @@ class Brain:
         row = self._conn.execute("SELECT * FROM owner WHERE id = 1").fetchone()
         if row is None:
             return OwnerProfile()
-        return OwnerProfile(row["display_name"], row["mail_address"], row["updated_at"])
+        return OwnerProfile(
+            row["display_name"], row["mail_address"], row["updated_at"], row["voice"]
+        )
 
     def set_owner(self, run: Run, *, display_name: str | None, mail_address: str | None) -> None:
         """Save the owner's profile. The log records which fields are set, never their values."""
@@ -457,6 +463,26 @@ class Brain:
                     "display_name": name is not None,
                     "mail_address": address is not None,
                 },
+            )
+
+    def set_voice(self, run: Run, voice: str) -> None:
+        """Save the voice the owner picked: a listed voice's fixed key, which the caller checks
+        against `voice.files.VOICES`; the schema allows only a short lowercase name."""
+        if not _VOICE_KEY.fullmatch(voice):
+            raise ValueError("a voice is a short lowercase name")
+        with self._transaction():
+            self._conn.execute(
+                "INSERT INTO owner (id, voice, updated_at, run_id) VALUES (1, ?, ?, ?) "
+                "ON CONFLICT (id) DO UPDATE SET voice = excluded.voice, "
+                "updated_at = excluded.updated_at, run_id = excluded.run_id",
+                (voice, now_iso(), run.id),
+            )
+            self._log(
+                run,
+                LogKind.MEMORY_CHANGE,
+                Actor.OWNER,
+                item_ref="owner",
+                data={"change": "voice_set", "voice": voice},
             )
 
     # --- lessons -------------------------------------------------------------------------

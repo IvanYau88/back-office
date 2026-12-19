@@ -20,6 +20,7 @@ This file is the project's committed home for project-intrinsic agent knowledge:
   - Every model call returns schema-checked JSON (JSON-schema constrained output, then checked by code).
     Facts and numbers always come from code or the owner, never from the model: a model may choose, label, or plan, but every number, date, name, or amount shown or stored is fetched or computed by code.
     Keep each call as narrow as the job allows; triage and job tracking stay one decision per call.
+  - Hugo's own words, written or spoken, never carry text an email's sender (or a feed) wrote: `screens/provenance.py` refuses a reply that repeats it, and its `CODE_KEYS` is the one list of fields code controls.
   - Work counts only after its checks pass.
     A failed check is retried with its exact error at most `max_retries` times (2), and then the item is marked "needs owner" (`needs_owner`).
 - The brain (`src/hugo/brain/`) is `data/state.db`.
@@ -37,13 +38,25 @@ This file is the project's committed home for project-intrinsic agent knowledge:
   Tests use `tests/mail_fakes.py` `FakeImap`, which runs the same check, and never reach Yahoo.
   The model sees `triage/signals.py` `model_input` only, never a raw email; `mail/message.py` strips hidden content first.
   Lint autofixes have turned `\u` escapes into literal invisible characters twice: write them as raw-string regex escapes or `\N{NAME}`.
-- Network: only `src/hugo/notify/discord.py` and `src/hugo/money/net.py` open HTTPS connections.
+- Network: only `src/hugo/notify/discord.py` and `src/hugo/money/net.py` open HTTPS connections, and `src/hugo/voice/client.py` is the board's only connection to the voice service on 127.0.0.1.
+  The board also nudges the worker after storing a question, through the `AF_UNIX` socket file `data/worker.wake` (`runtime/wake.py`), which carries no data and is never a network listener.
   `money/net.py` fetches prices and feeds from the hosts in its `ALLOWED_HOSTS`, sending only ticker symbols, and QuantStats is called only with pandas Series, so it never downloads.
 - Notifications: `discord.py` is Hugo's Discord bot, making only the requests `notify/policy.py` `check_request` allows (post a message, add its own reaction, list who reacted, in one channel), with a message `policy.message` builds from counts; never send stored text, and unit tests fail on any real HTTPS connection or fetch (`tests/conftest.py`).
   A reaction only acknowledges or snoozes an outbox entry: the reaction code must never import approvals, mail, or the model (`tests/test_reactions.py` checks this).
-- The board (`src/hugo/board/`) listens on 127.0.0.1, or a Tailscale address only with `[board] tailscale = true`; it escapes every stored value, needs the `.env` token and a CSRF token, and approves only through `runtime/actions.py`.
-  Its CSP allows only its own `board.css` and `board.js`: never inline script or style, so draw with classes and inline SVG, and never a model call from the board (`tests/test_board.py` checks).
+- The board (`src/hugo/board/`) listens on 127.0.0.1, or a Tailscale address only with `[board] tailscale = true` (which also lets `tailscale serve` reach it by its `.ts.net` name); it escapes every stored value, needs the `.env` token and a CSRF token, and approves only through `runtime/actions.py`.
+  Its CSP allows only its own `board.css`, `board.js`, vendored Geist font files (`static/fonts/`, listed in `server.py` `FONTS`), and `connect-src 'self'` and `media-src 'self'` for a call: never inline script or style, so draw with classes and inline SVG, and never a model call from the board (`tests/test_board.py` checks).
+- Voice (`src/hugo/voice/`, `board/voice.py`, `docs/voice.md`): a call only asks, storing the transcript as an Ask Hugo question; it never approves, moves mail, or acts (`tests/test_voice.py` checks imports).
+  Speech runs only in `hugo voice serve`, and only `voice/speech.py` imports the speech libraries; recordings stay in memory and are never logged; spoken replies are the screen's reply, checked or code-built (`voice/reply.py`), in the Settings voice the board names on each `/speak`.
+  Model files, and every voice the owner may pick (`VOICES`: Piper voices, and Kokoro voices run with onnxruntime and Piper's own espeak-ng; licences checked on each model card), are pinned by SHA-256 in `voice/files.py` and downloaded by hand, never by Hugo; tests fake the libraries' objects with `tests/voice_fakes.py`.
+  Every reply leaves at one level with a -1 dBFS true-peak ceiling (`speech.level`), and `board.js` lets go of the microphone before a reply plays, since an open one makes a phone play through call audio.
   Screenshots and tests use the made-up mailbox in `tests/board_world.py` (`uv run python -m tests.board_demo`), never real mail.
+- Screen plans (`src/hugo/screens/`) answer Ask Hugo's free questions: the board stores the question (`questions`; an event and raw_log carry only its id) and the worker's `AskJob` plans it with `skills/screen-plan.md`, which sees the question only, checks it with `catalog.plan_problems`, fetches with the read-only `tools`, writes a first-person reply with `skills/screen-reply.md` that `planner.reply_problems` checks against what was fetched, and stores data that `render` draws under the reply; `screens/answer.py` is that one path, for the job and the eval alike.
+  Small talk is answered by code before any plan (`screens/chat.py`), only when every word is small talk; Hugo speaks as "I", never "Hugo".
+  Questions belong to `conversations`: Ask Hugo shows Hugo, the last two exchanges, and an answer's blocks on a card over Hugo, and History (`/ask?all=1`) shows the whole thread with New chat.
+  A reply line shows only a stored reply, so nothing the model wrote appears before its checks pass.
+  `catalog`, `tools`, `render`, and `store` are the board's side and never import `hugo.model`; the skill's schema must equal `catalog.plan_schema()`.
+  The skill loader keeps only numbered lines of a Steps section, so anything the model must read there, such as the catalog, is a numbered step.
+  `hugo screens eval` measures the planner on `evals/screen-questions/` against a made-up world (`uv run python -m tests.board_demo --world DIR`), never the real `state.db`.
 - Hugo is user-agnostic: code, stored values, prompts, docs, tests, and `hugo.toml` say "the owner" or `owner`, never a person's name.
   The owner's name lives only in `state.db`'s `owner` table (`hugo setup`), and only text for people and skill `{owner}` placeholders show it.
   `src/hugo/legacy.py` holds the old stored names, for migration 4 and old eval runs; never add a name anywhere else.

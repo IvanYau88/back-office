@@ -250,7 +250,7 @@ def triage_in_run(
     if live and not mail.live:
         raise ValueError("a live run needs a mail client opened for a live run")
     report = TriageReport(run_id=run.id, live=live, owner=brain.owner().label)
-    model.verify_local()
+    model.verify_local(run)
     if plan.scan_corrections:
         report.corrections = scan_corrections(brain, run, mail)
     boxes = mail.mailboxes()

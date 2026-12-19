@@ -1,0 +1,19 @@
+# Hugo's voice service: speech to text and text to speech for a call on The Hub, on 127.0.0.1:[voice] port (8766).
+# A user service: install with deploy/README.md. It needs HUGO_BOARD_TOKEN in .env and the speech files in data/voice/ (docs/voice.md).
+[Unit]
+Description=Hugo voice service (local speech for a call on The Hub)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/back-office
+ExecStart=%h/back-office/.venv/bin/hugo --config %h/back-office/hugo.toml voice serve
+Restart=always
+RestartSec=10
+KillSignal=SIGTERM
+TimeoutStopSec=10
+UMask=0077
+
+[Install]
+WantedBy=default.target

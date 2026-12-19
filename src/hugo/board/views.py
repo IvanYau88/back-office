@@ -11,13 +11,16 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from hugo.board.worklog import Done, work_log
+from hugo.brain.health import ModelHealth, model_health
 from hugo.brain.mailstate import ACCOUNT
 from hugo.brain.store import Brain
+from hugo.config import MoneyConfig
 from hugo.jobsearch.store import STAGES, applications
 from hugo.money.view import MoneyPage
 from hugo.money.view import money as money_view
 from hugo.runtime.clock import iso, parse_iso
-from hugo.runtime.scheduler import NIGHTLY_TIMER
+from hugo.runtime.scheduler import MONEY_DAILY_TIMER, NIGHTLY_TIMER
 from hugo.runtime.store import lease, lease_is_dead, timer
 
 TRIAGE_SKILL = "yahoo-triage"
@@ -161,6 +164,15 @@ class Waiting:
     title: str
     detail: str
     href: str
+    # An email's line, field by field, so Ask Hugo's reply can tell its sender's own text
+    # (display name, subject) from code's words (`screens/provenance.py`); `action` is code's.
+    action: str = ""
+    sender: str = ""
+    sender_name: str = ""
+    subject: str = ""
+    # A job's line likewise: its company and role were quoted from an email.
+    company: str = ""
+    role: str = ""
 
 
 @dataclass
@@ -174,11 +186,22 @@ class Hub:
     next_triage: str | None
     unseen: int  # notifications the owner has not acknowledged
     money: MoneyPage = field(default_factory=MoneyPage)
+    next_money: str | None = None  # the money-daily timer's next run, when it is active
+    model: ModelHealth | None = None  # the last model check, as the model client recorded it
+    busy: tuple[str, ...] = ()  # the kinds of the events the worker is running now
+    done: list[Done] = field(default_factory=list)  # Hugo's recent work, newest first
 
-    @property
-    def needs_you(self) -> int:
-        """Emails on the deck: the ones Hugo could not decide."""
-        return sum(1 for d in self.decisions if d.kind == "label")
+    def needs(self, desk: str) -> int:
+        """What waits on the owner at a desk: Email's decisions on mail, Jobs' follow-ups, and
+        on Decisions everything; Money asks nothing of the owner yet. The rail's badge, the
+        desk's header, and Home's card all show this one number, so they never disagree."""
+        if desk == "email":
+            return sum(1 for d in self.decisions if d.kind in ("move", "label"))
+        if desk == "jobs":
+            return len(self.jobs.attention)
+        if desk == "decisions":
+            return len(self.decisions)
+        return 0
 
 
 def sender_parts(name: str, address: str) -> tuple[str, str]:
@@ -203,15 +226,17 @@ def hub(
     now: datetime,
     quiet_days: int = 14,
     later: list[str] | None = None,
+    money_settings: MoneyConfig | None = None,
 ) -> Hub:
     """Everything the pages show, read once per request."""
     run = last_triage_run(brain)
     decks = decisions(brain, now=now, later=later or [])
     jobs = job_search(brain, zone=zone, now=now, quiet_days=quiet_days)
     conn = brain.conn
-    running = conn.execute("SELECT count(*) FROM events WHERE status = 'running'").fetchone()[0]
+    busy = tuple(row[0] for row in conn.execute("SELECT kind FROM events WHERE status = 'running'"))
     current = lease(brain)
     nightly = timer(brain, NIGHTLY_TIMER)
+    prices = timer(brain, MONEY_DAILY_TIMER)
     unseen = conn.execute(
         "SELECT count(*) FROM outbox WHERE acked_at IS NULL AND status = 'pending'"
     ).fetchone()[0]
@@ -220,13 +245,17 @@ def hub(
         decisions=decks,
         jobs=jobs,
         waiting=waiting(decks, jobs),
-        running=int(running),
+        running=len(busy),
         worker_alive=current is not None and lease_is_dead(current, now=now) is None,
         next_triage=nightly.next_due
         if nightly is not None and nightly.status == "active"
         else None,
         unseen=int(unseen),
-        money=money_view(brain, zone=zone, now=now),
+        money=money_view(brain, zone=zone, now=now, settings=money_settings),
+        next_money=prices.next_due if prices is not None and prices.status == "active" else None,
+        model=model_health(conn),
+        busy=busy,
+        done=work_log(conn),
     )
 
 
@@ -373,18 +402,44 @@ def waiting(decks: list[Decision], jobs: Jobs) -> list[Waiting]:
             verb = "Rescue" if card.target == RESCUED else "Move"
             where = " from spam" if card.target == RESCUED else f" to {card.target}"
             title = f"{verb} {sender_label(card.sender_name, card.sender)}{where}"
-            items.append(Waiting(card.at, "email", title, card.subject, f"/decisions?d={card.key}"))
+            name, address = sender_parts(card.sender_name, card.sender)
+            items.append(
+                Waiting(
+                    card.at,
+                    "email",
+                    title,
+                    card.subject,
+                    f"/decisions?d={card.key}",
+                    action=f"A move{where} to approve",
+                    sender=address,
+                    sender_name=name,
+                    subject=card.subject,
+                )
+            )
         elif card.kind == "label":
+            why = (
+                "Hugo couldn't decide after its checks"
+                if card.status == "needs_owner"
+                else "The model could not be reached"
+            )
+            name, address = sender_parts(card.sender_name, card.sender)
             items.append(
                 Waiting(
                     card.at,
                     "email",
                     f"{sender_label(card.sender_name, card.sender)}, "
                     f"{card.subject or '(no subject)'}",
-                    "Hugo couldn't decide after its checks"
-                    if card.status == "needs_owner"
-                    else "The model could not be reached",
+                    why,
                     f"/decisions?d={card.key}",
+                    action="An email to label: "
+                    + (
+                        "I couldn't decide after my checks"
+                        if card.status == "needs_owner"
+                        else "the model could not be reached"
+                    ),
+                    sender=address,
+                    sender_name=name,
+                    subject=card.subject or "",
                 )
             )
         else:
@@ -400,13 +455,26 @@ def waiting(decks: list[Decision], jobs: Jobs) -> list[Waiting]:
     for job in jobs.attention:
         if job.days_to_next is not None and job.days_to_next < 0:
             late = -job.days_to_next
-            title = f"{job.company}: next step {late} day{'s' if late != 1 else ''} overdue"
+            action = f"next step {late} day{'s' if late != 1 else ''} overdue"
+            title = f"{job.company}: {action}"
             at = job.next_step_due or job.last_activity
         else:
-            title = f"{job.company} has been quiet for {job.days_quiet} days"
+            action = f"quiet for {job.days_quiet} days"
+            title = f"{job.company} has been {action}"
             at = job.last_activity
         detail = ", ".join(p for p in (job.role, f"{STAGE_WORDS[job.stage]}") if p)
-        items.append(Waiting(at, "jobs", title, detail, "/jobs"))
+        items.append(
+            Waiting(
+                at,
+                "jobs",
+                title,
+                detail,
+                "/jobs",
+                action=f"{STAGE_WORDS[job.stage]}, {action}",
+                company=job.company,
+                role=job.role,
+            )
+        )
     return sorted(items, key=lambda w: _sortable(w.at), reverse=True)
 
 
@@ -416,6 +484,9 @@ JOB_NAMES = {
     "action_approved": "Approved move",
     "discord_reaction": "Discord reaction",
     "application_followup": "Application follow-up",
+    "money_daily": "Daily money update",
+    "money_brief": "Morning brief",
+    "ask_question": "Ask Hugo question",
 }
 STAGE_WORDS = {
     "applied": "applied",

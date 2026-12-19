@@ -33,8 +33,9 @@ max_yield = 6    # percent
 below_benchmark_volatility = true
 
 [concentration]
-# One holding over this share of the portfolio, or two holdings that overlap heavily (two in
-# the same overlap group of the universe file, such as VTI and VOO).
+# A single stock over your single-stock max ([money] single_stock_max in hugo.toml, the same
+# limit the Money tab's targets use), as a share of invested value; the funds the universe
+# file lists are core funds and are never flagged for their size. With overlap, also two
+# holdings in the same overlap group of the universe file, such as VTI and VOO.
 enabled = true
-max_weight = 25  # percent of the portfolio
 overlap = true

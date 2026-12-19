@@ -22,7 +22,15 @@ from pathlib import Path, PureWindowsPath
 from typing import Any, Protocol
 
 from hugo.config import Backend, LoopbackAddress, ModelConfig, ThinkingControl, loopback_address
-from hugo.model.http import LocalModelError, ModelError, send_json
+from hugo.model.http import (
+    LocalModelError,
+    ModelError,
+    ModelMissingError,
+    ModelTimeoutError,
+    ModelUnreachableError,
+    send_json,
+    server_name,
+)
 
 type Message = dict[str, Any]
 
@@ -99,16 +107,22 @@ class OllamaBackend:
         name = self._config.name
         if _CLOUD_TAG.search(name.rsplit("/", 1)[-1]):
             raise LocalModelError(f"{name} is an Ollama cloud model, which runs off this machine")
+        tags = self._tags()
+        listed = [m for m in tags.get("models") or [] if isinstance(m, dict)]
+        entry = next((m for m in listed if name in (m.get("name"), m.get("model"))), None)
+        if entry is None:
+            others = (
+                "it lists no models"
+                if not listed
+                else f"it lists {len(listed)} other model{'s' if len(listed) != 1 else ''}"
+            )
+            raise ModelMissingError(
+                f"the server on {server_name(self._address)} has no model {name} ({others}); "
+                f"another Ollama may hold the port, or run `ollama pull {name}`"
+            )
         shown = send_json(self._address, self._config, "POST", "/api/show", {"model": name})
         if shown.get("remote_host") or shown.get("remote_model"):
             raise LocalModelError(f"Ollama serves {name} from a remote host, not this machine")
-        tags = send_json(self._address, self._config, "GET", "/api/tags", None)
-        entry = next(
-            (m for m in tags.get("models") or [] if name in (m.get("name"), m.get("model"))),
-            None,
-        )
-        if entry is None:
-            raise LocalModelError(f"{name} is not downloaded: run `ollama pull {name}`")
         if entry.get("remote_host") or entry.get("remote_model"):
             raise LocalModelError(f"Ollama lists {name} as a remote model")
         size = int(entry.get("size") or 0)
@@ -127,6 +141,22 @@ class OllamaBackend:
             context=None,
             supports_thinking="thinking" in capabilities,
         )
+
+    def _tags(self) -> dict[str, Any]:
+        """Ollama's model list. A server that answers it in any other way is not Ollama."""
+        not_ollama = (
+            f"the server on {server_name(self._address)} does not answer as Ollama does; "
+            "another server may hold the port"
+        )
+        try:
+            tags = send_json(self._address, self._config, "GET", "/api/tags", None)
+        except ModelUnreachableError, ModelTimeoutError:
+            raise
+        except ModelError as exc:
+            raise ModelMissingError(not_ollama) from exc
+        if not isinstance(tags.get("models", []), list):
+            raise ModelMissingError(not_ollama)
+        return tags
 
     def chat(
         self, messages: Sequence[Message], schema: Mapping[str, Any], *, think: bool
@@ -173,7 +203,16 @@ class LlamaServerBackend:
         return self._config
 
     def verify_local(self) -> LocalModelInfo:
-        props = send_json(self._address, self._config, "GET", "/props", None)
+        where = server_name(self._address)
+        try:
+            props = send_json(self._address, self._config, "GET", "/props", None)
+        except ModelUnreachableError, ModelTimeoutError:
+            raise
+        except ModelError as exc:
+            raise ModelMissingError(
+                f"the server on {where} does not answer as llama-server does; "
+                "another server may hold the port"
+            ) from exc
         model_path = str(props.get("model_path") or "")
         if not model_path or "://" in model_path:
             raise LocalModelError("llama-server does not report a local model file")
@@ -187,8 +226,9 @@ class LlamaServerBackend:
         models = send_json(self._address, self._config, "GET", "/v1/models", None)
         served |= {str(m.get("id")) for m in models.get("data") or [] if m.get("id")}
         if self._config.name not in served:
-            raise LocalModelError(
-                f"llama-server serves {local.name}, not the configured {self._config.name}"
+            raise ModelMissingError(
+                f"the server on {where} has no model {self._config.name} (it serves "
+                f"{local.name}); another llama-server may hold the port"
             )
         settings = props.get("default_generation_settings") or {}
         context = int(settings.get("n_ctx") or props.get("n_ctx") or 0) or None

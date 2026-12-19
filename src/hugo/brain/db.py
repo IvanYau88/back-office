@@ -719,6 +719,83 @@ _MONEY_RUNTIME_MIGRATION = (
     """
 )
 
+_SCREENS_MIGRATION = (
+    """
+    CREATE TABLE new_events (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        source     TEXT NOT NULL CHECK (source IN ('timer', 'mail', 'owner', 'discord')),
+        source_id  TEXT NOT NULL CHECK (length(source_id) BETWEEN 1 AND 200),
+        kind       TEXT NOT NULL CHECK (kind IN ('triage_nightly', 'new_mail',
+                                                 'action_approved', 'discord_reaction',
+                                                 'application_followup', 'money_daily',
+                                                 'money_brief', 'ask_question')),
+        payload    TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(payload)),
+        status     TEXT NOT NULL CHECK (status IN ('pending', 'running', 'done', 'needs_owner')),
+        attempts   INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+        last_error TEXT CHECK (last_error IS NULL OR length(last_error) <= 200),
+        run_id     TEXT REFERENCES runs (id),
+        created_at TEXT NOT NULL,
+        not_before TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        done_at    TEXT,
+        UNIQUE (source, source_id),
+        CHECK (status IS NOT 'running' OR run_id IS NOT NULL),
+        CHECK ((status IN ('done', 'needs_owner')) = (done_at IS NOT NULL))
+    ) STRICT;
+    INSERT INTO new_events SELECT id, source, source_id, kind, payload, status, attempts,
+        last_error, run_id, created_at, not_before, updated_at, done_at FROM events ORDER BY id;
+    """
+    + _keep_sequence("events")
+    + """
+    DROP TABLE events;
+    ALTER TABLE new_events RENAME TO events;
+    CREATE INDEX events_status ON events (status, not_before);
+
+    CREATE TABLE questions (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        text        TEXT NOT NULL CHECK (length(text) BETWEEN 1 AND 200),
+        status      TEXT NOT NULL CHECK (status IN ('pending', 'answered', 'refused')),
+        refusal     TEXT CHECK (refusal IS NULL OR refusal IN ('action', 'no_data', 'unclear',
+                                                               'invalid_plan')),
+        plan        TEXT CHECK (plan IS NULL OR json_valid(plan)),
+        answer      TEXT CHECK (answer IS NULL OR json_valid(answer)),
+        summary     TEXT CHECK (summary IS NULL OR length(summary) <= 300),
+        event_id    INTEGER REFERENCES events (id),
+        run_id      TEXT REFERENCES runs (id),
+        created_at  TEXT NOT NULL,
+        answered_at TEXT,
+        CHECK ((status IS 'pending') = (answered_at IS NULL)),
+        CHECK ((status IS 'answered') = (answer IS NOT NULL)),
+        CHECK ((status IS 'refused') = (refusal IS NOT NULL)),
+        CHECK (summary IS NULL OR status IS 'answered')
+    ) STRICT;
+    """
+)
+
+
+_MONEY_ENTRIES_MIGRATION = f"""
+    CREATE TABLE money_apy (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        account_id INTEGER NOT NULL REFERENCES money_accounts (id),
+        apy        REAL NOT NULL CHECK (apy >= 0 AND apy <= 0.25),
+        as_of      TEXT NOT NULL CHECK (as_of {_DAY}),
+        run_id     TEXT NOT NULL REFERENCES runs (id),
+        created_at TEXT NOT NULL
+    ) STRICT;
+    CREATE INDEX money_apy_account ON money_apy (account_id, as_of);
+
+    CREATE TABLE money_contributions (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        account_id INTEGER NOT NULL REFERENCES money_accounts (id),
+        amount     REAL NOT NULL CHECK (amount > 0 AND amount <= 100000),
+        made_on    TEXT NOT NULL CHECK (made_on {_DAY}),
+        tax_year   INTEGER NOT NULL CHECK (tax_year BETWEEN 1998 AND 2200),
+        run_id     TEXT NOT NULL REFERENCES runs (id),
+        created_at TEXT NOT NULL
+    ) STRICT;
+    CREATE INDEX money_contributions_year ON money_contributions (tax_year, account_id);
+"""
+
 _MIGRATIONS: tuple[str, ...] = (
     # 1: the first schema.
     """
@@ -1106,6 +1183,35 @@ _MIGRATIONS: tuple[str, ...] = (
     # and `money_brief`, `reported` takes `money_brief`, and a send counts a brief as its own
     # fixed sentence. The four tables are rebuilt with every row and id kept.
     _MONEY_RUNTIME_MIGRATION,
+    # 16: screen plans. `events` takes `ask_question`, rebuilt with every row and id kept, and
+    # `questions` holds what the owner asked Ask Hugo, the checked plan, and the answer's data.
+    # Only a question's id goes in an event or raw_log, never its text.
+    _SCREENS_MIGRATION,
+    # 17: what the owner enters about a cash account and a Roth IRA, by hand: a cash account's
+    # yearly interest rate (APY) with the day it was quoted, and each Roth contribution with
+    # its day and the tax year it counts for. A later APY entry replaces an earlier one; code
+    # checks the account's kind, as it does for every money entry.
+    _MONEY_ENTRIES_MIGRATION,
+    # 18: the voice the owner picked in Settings for a call, as a listed voice's fixed key
+    # (`voice.files.VOICES`); NULL keeps the default voice.
+    """
+    ALTER TABLE owner ADD COLUMN voice TEXT
+        CHECK (voice IS NULL OR (length(voice) BETWEEN 1 AND 40 AND voice NOT GLOB '*[^a-z_]*'));
+    """,
+    # 19: Ask Hugo's conversations. Each question belongs to one; the board shows the current
+    # one as a thread, starts a new one, and reopens an old one. Questions from before it are
+    # put in one conversation, started when the first of them was asked.
+    """
+    CREATE TABLE conversations (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        started_at TEXT NOT NULL
+    ) STRICT;
+    ALTER TABLE questions ADD COLUMN conversation_id INTEGER REFERENCES conversations (id);
+    CREATE INDEX questions_conversation ON questions (conversation_id, id);
+    INSERT INTO conversations (started_at)
+        SELECT min(created_at) FROM questions HAVING count(*) > 0;
+    UPDATE questions SET conversation_id = (SELECT max(id) FROM conversations);
+    """,
 )
 
 SCHEMA_VERSION = len(_MIGRATIONS)
