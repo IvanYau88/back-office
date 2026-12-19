@@ -142,14 +142,19 @@ A three-part workspace for hundreds of items:
 
 ## Ask Hugo
 
-Preserve the wireframe character with its two glowing eyes; improve its rendering, lighting and place on the page.
-A darker version of the background with a vignette and the blue light.
+The owner's decision (2026-12-19), after seeing stage 2: Ask Hugo keeps the original character-first layout from docs/design/ask-v2/ (idle.png, work.png, listen.png, card.png), inside the new shell with the left rail.
+Hugo does not shrink or move to the top when a conversation starts.
 
-- Idle: Hugo large and centred, floating gently, blinking; a personal greeting; suggested questions from what Ask Hugo actually supports; a large glass input.
-- Conversation: Hugo shrinks and moves up smoothly; the thread takes the centre at a comfortable reading width with larger text; translucent message surfaces; answer cards; sources; the input floats at the bottom.
-  No big empty gap between Hugo and the thread.
-- Voice: Hugo is the focus and reacts to the audio; listening, thinking and speaking states; live transcript where the service gives one; mute and end call.
-- Everything the current Ask and voice code does keeps working: history, new chat, checked replies only, the call flow.
+- The rail stays on the left, as on every page, so the owner can switch pages; Ask Hugo has no top bar of its own (no duplicate Settings link); History and New chat are quiet links in the top right corner.
+- Hugo, the wireframe character with two glowing eyes and its blue light, stays large in the centre of the page in every state, as in ask-v2: idle, working, listening, speaking.
+  Improve its rendering and lighting, never replace it.
+- The last two exchanges sit low, just above the input, as in ask-v2's strip (the older one dimmer), not as a full thread over Hugo.
+- An answer's card (a table, a chart, the sort figure) opens over Hugo, as in card.png, with a close button; Hugo stays visible behind it.
+- The input is a large glass bar at the bottom with the call and microphone buttons.
+- The line under Hugo says its state from code ("idle · 9 things need you", "thinking", "listening").
+- History (the whole thread, past conversations, New chat) is its own view, reached from the History link, as today.
+- Voice: the same layout; Hugo reacts to the audio; listening, thinking and speaking states; the live transcript where the service provides one; mute and end call.
+- Only checked or code-built replies ever show.
 
 ## Email
 
