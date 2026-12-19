@@ -59,7 +59,7 @@ Starting values, refined by looking at screenshots.
 | card padding | 22 to 28px |
 | grid gap | 16 to 20px |
 | text | #F5F3EF; secondary rgba(255, 255, 255, 0.68); muted about 0.48 |
-| accent (Hugo) | #687CF5, a deeper indigo for the selected nav item |
+| accent (Hugo) | Hugo's own sky blue #7cc4ef (the same blue as the character's light), with dark text on it; the selected nav item is a deep blue of the same hue, about #1e3a4d; no indigo or purple anywhere (the owner changed this on 2026-12-19) |
 | positive / warning / negative | #94C9A9 / #E5B383 / #E88D8D |
 | type | Geist and Geist Mono, local |
 | sizes | page headline 40 to 52px; big numbers 48 to 72px; card headings 16 to 20px; body 14 to 16px; metadata 12 to 13px |
@@ -69,11 +69,24 @@ Text is bigger than today everywhere; layouts are fluid and use wide screens (de
 Avoid nested cards, extra borders, heavy gradients, neon glows and generic SaaS styling.
 The light theme may be dropped if it cannot be made equally good; say so in the report.
 
+## From the owner's review of the sketch (2026-12-19)
+
+The unslop pass and the 21-point audit on the Home sketch set these, for every page:
+
+- Digits, never numbers as words ("2 emails may need rescuing").
+- No initials in circles or grey placeholder logos; sender and company names stand as text.
+- No boxes inside cards: rows split by hairlines, stage counts as plain figures.
+- Charts in neutral grey steps, with colour only where it means something: Hugo's blue for the one thing that matters, amber for rescues and warnings, red for late or losses, green for gains.
+- No coloured glows or coloured shadows, including on the logo and the selected nav item.
+- Monospace only for times, numbers and keycaps, never for words.
+- One primary and one secondary action per block; repeated calls to action become quiet links.
+- Two choices still open with the owner: blur on every card or only on floating overlays (rail, command bar, status panel), and how much entrance motion. Until he answers, build cards with the translucent colour and keep the blur and motion easy to turn down in one place.
+
 ## Shell and navigation
 
 - A floating vertical glass rail, about 76px wide, 16px from the screen edges, rounded, with thin outline icons.
 - Order: Hugo logo (a small version of the wireframe character), Home, Decisions, Ask Hugo, Email, Jobs, Money; at the bottom, Settings and a status button.
-- The selected item sits on a deep indigo surface that slides between items; hover is a soft surface step; each icon has a tooltip; small count badges.
+- The selected item sits on a deep blue surface that slides between items; hover is a soft surface step; each icon has a tooltip; small count badges.
 - The status button opens a compact panel: worker state, model name and availability ("model unavailable" from the existing guard), next scheduled run, dry run or live.
   Technical detail lives there, not in page headers.
 - A command bar opens Ask Hugo from any page (Ctrl+K and a floating button): it posts a question through the existing Ask path.
@@ -98,7 +111,7 @@ The light theme may be dropped if it cannot be made equally good; say so in the 
 A three-part workspace for hundreds of items:
 
 - Left: categories with counts (possible spam rescues first, moves by destination, labels to choose, stuck jobs), and search.
-- Middle: the scrollable list, sender and subject, destination, a small label badge, the selected row in indigo; similar items grouped by sender or destination where it helps.
+- Middle: the scrollable list, sender and subject, destination, a small label badge, the selected row on a deep blue surface; similar items grouped by sender or destination where it helps.
 - Right: the email preview, Hugo's recommendation and the reason code knows (label, who decided, checks passed), where it is now, where it would go, exactly what Approve does, and the alternatives.
 - Sticky Reject, Later, Approve.
   While live moves are off, Approve is visibly unavailable with the reason next to it.
@@ -120,7 +133,7 @@ A darker version of the background with a vignette and the blue light.
 ## Email
 
 - A large glass list beside a reading panel.
-- Search, label filters, sender initials, an important marker, the proposed destination, the selected row highlighted.
+- Search, label filters, an important marker, the proposed destination, the selected row highlighted.
 - The reading panel: what Hugo said and why (from stored fields), where it is and would go, the Not right correction, the last run's status; model names inside an expandable details section.
 - The excerpt sits on a dark surface that belongs to the glass, not the bright paper card; same escaping, verification codes masked.
 
@@ -129,7 +142,7 @@ A darker version of the background with a vignette and the blue light.
 - A conversational header from real data ("Seven applications are still active.").
 - Small summary cards for stages that exist in the data: active, interviews, follow-ups, closed.
 - A clean pipeline of the stages.
-- A glass table: company (with initials), position, stage badge, next step, last activity; comfortable rows, hover, search and filters, missing data shown as missing.
+- A glass table: company, position, stage badge, next step, last activity; comfortable rows, hover, search and filters, missing data shown as missing.
 - Selecting a row opens its details in place (a side panel), with the history of linked emails and changes.
 - Never invent dates, stages or follow-ups.
 
