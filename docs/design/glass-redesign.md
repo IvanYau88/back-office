@@ -204,3 +204,4 @@ Each stage: build, run ruff, ruff format, mypy and the offline tests, look at th
 3. Decisions and Email.
 4. Jobs and Money.
 5. Phones and tablets, accessibility (focus rings, contrast, keyboard), motion and polish, Settings, sign-in.
+   The owner wants the phone version to differ from the desktop version in ways he will describe; until that conversation, phone layouts only need to work and be readable, and stage 5 starts with his notes.
