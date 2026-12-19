@@ -54,7 +54,7 @@ Starting values, refined by looking at screenshots.
 | border | 1px solid rgba(255, 255, 255, 0.10) |
 | inner highlight | inset 0 1px 0 rgba(255, 255, 255, 0.06) |
 | shadow | soft and wide, for example 0 24px 60px rgba(0, 0, 0, 0.35) |
-| blur | 24 to 36px, saturate 130 to 150% (`backdrop-filter`) |
+| blur | 24 to 36px, saturate 130 to 150% (`backdrop-filter`), on floating overlays only |
 | card radius | 20 to 24px; controls 12px; chips 999px only for small badges |
 | card padding | 22 to 28px |
 | grid gap | 16 to 20px |
@@ -80,7 +80,11 @@ The unslop pass and the 21-point audit on the Home sketch set these, for every p
 - No coloured glows or coloured shadows, including on the logo and the selected nav item.
 - Monospace only for times, numbers and keycaps, never for words.
 - One primary and one secondary action per block; repeated calls to action become quiet links.
-- Two choices still open with the owner: blur on every card or only on floating overlays (rail, command bar, status panel), and how much entrance motion. Until he answers, build cards with the translucent colour and keep the blur and motion easy to turn down in one place.
+- Blur only on floating overlays: the rail, the command bar, the status panel, menus and tooltips (the owner chose this on 2026-12-19).
+  Cards use the translucent glass colour, border and inner highlight with no backdrop blur.
+- Motion: one short page entrance under 300ms (a fade and a small rise of the content as a whole), not a stagger on every card.
+  The big headline number and a chart line animate only when their value changes, never on every load; bars and rings simply appear.
+  Hover, press and the nav highlight keep their short transitions; all of it off under `prefers-reduced-motion`.
 
 ## Shell and navigation
 
@@ -163,8 +167,9 @@ The same settings, in the new shell and type scale.
 
 ## Motion
 
-Staggered card entrances that rise a few pixels, numbers that count up once on first load, chart lines drawing, bars and rings filling, the nav highlight sliding, soft presses, page fades.
-200 to 400ms, one curve.
+One short page entrance (the content fades and rises a few pixels as a whole), the nav highlight sliding, soft presses, quick hover steps.
+A number or chart line animates only when its value changes; nothing counts up or draws on every load.
+Under 300ms for the entrance, 120 to 200ms for feedback, one curve.
 Nothing replays on background refreshes; all of it off under `prefers-reduced-motion`.
 Animation is in `board.css` and `board.js` only.
 
