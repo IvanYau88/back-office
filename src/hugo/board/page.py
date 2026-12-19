@@ -97,7 +97,6 @@ ICONS = {
     "1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 "
     '1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
     "up": '<path d="M12 19V5M6 11l6-6 6 6"/>',
-    "menu": '<path d="M4 7h16M4 12h16M4 17h16"/>',
     "plus": '<path d="M12 5v14M5 12h14"/>',
     "phone": '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 '
     '3 6a2 2 0 0 1 2-2"/>',
@@ -1006,8 +1005,8 @@ def _askbar(view: AskView, ctx: Context) -> str:
     )
     return (
         '<div class="askbar">'
-        '<details class="hist"><summary aria-label="History" title="History">'
-        f"{_icon('menu')}</summary>"
+        '<details class="hist"><summary title="Past conversations">'
+        f"{_icon('lines')}<span>Past chats</span></summary>"
         f'<nav class="hist-list" aria-label="Past conversations"><span class="stamp">History'
         f"</span>{listed}</nav></details>{fresh}</div>"
     )

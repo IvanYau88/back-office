@@ -308,9 +308,15 @@ h2 { font: 500 17px/24px var(--sans); margin: 0; }
 .c-jobs { grid-column: 6 / 9; }
 .c-due { grid-column: 9 / 13; }
 .c-sys { grid-column: 1 / -1; }
-.card-h { display: flex; align-items: center; gap: 12px; min-height: 30px; margin-bottom: 16px; }
+.card-h { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; min-height: 30px;
+  margin-bottom: 16px; }
 .card-h .more-link { margin-left: auto; }
 .card-h h2 { font-size: 17px; }
+.card-h .desk-hugo { margin-left: auto; }
+.desk-link { display: inline-flex; align-items: center; gap: 4px; color: inherit;
+  transition: color var(--quick) var(--ease); }
+.desk-link::after { content: "\203A"; color: var(--t3); font-weight: 400; }
+.desk-link:hover, .desk-link:hover::after { color: var(--accent); }
 .more-link { font-size: 14px; color: var(--accent); white-space: nowrap;
   transition: color var(--quick) var(--ease); }
 .more-link:hover { color: var(--t1); }
@@ -611,8 +617,9 @@ main:has(.chat) .top { padding: 0 var(--col); }
 .askbar { display: flex; align-items: center; justify-content: space-between; gap: 8px;
   min-height: 40px; padding: 0 var(--col); position: relative; z-index: 2; }
 .hist { position: relative; }
-.hist summary { width: 40px; height: 40px; display: grid; place-items: center; list-style: none;
-  border-radius: var(--r-ctl); color: var(--t2); cursor: pointer;
+.hist summary { height: 32px; display: inline-flex; align-items: center; gap: 8px; padding: 0 10px;
+  list-style: none; border-radius: 10px; color: var(--t2); font: 500 13px/20px var(--sans);
+  cursor: pointer;
   transition: background-color 150ms var(--ease), color 150ms var(--ease); }
 .hist summary::-webkit-details-marker { display: none; }
 .hist summary:hover, .hist[open] summary { background: var(--surface); color: var(--t1); }
@@ -642,6 +649,9 @@ main:has(.chat) .top { padding: 0 var(--col); }
 .box.list { padding: 4px 20px; }
 .box .bar { margin: 16px 0 12px; }
 .answer .src { display: block; margin-top: 8px; }
+/* Where an answer came from is words: the sans face, with its times in tabular figures. */
+.msgs .stamp, .answer .stamp, .rcard > .stamp, .hist-list .stamp, .r .tm {
+  font-family: var(--sans); font-size: 12.5px; }
 .answer.wide { max-width: none; }
 .screen { display: flex; flex-direction: column; gap: 16px; }
 .screen.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -684,7 +694,8 @@ main:has(.chat) .top { padding: 0 var(--col); }
 .box.can ul { margin: 8px 0 0; padding-left: 18px; color: var(--t2); }
 .box.can li { margin: 4px 0; }
 /* The box floats over the end of the thread, which scrolls under its glass. */
-.composer { position: sticky; bottom: 0; z-index: 1; padding: 16px var(--col) 24px; }
+.composer { position: sticky; bottom: 0; z-index: 1; padding: 28px var(--col) 24px;
+  background: linear-gradient(to bottom, rgba(10, 13, 17, 0), rgba(10, 13, 17, .92) 34%); }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; justify-content: center; }
 .input { height: 56px; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 20px;
   margin: 0; border: 1px solid var(--border); border-radius: 18px; background: var(--glass-float);
@@ -783,6 +794,7 @@ main:has(.hv) { padding-top: 0; padding-bottom: 0; }
 .thread { width: min(var(--read), 100%); display: flex; flex-direction: column; }
 .hv .composer { position: static; width: min(var(--read), 100%); margin-top: 28px; padding: 0;
   background: none; z-index: 4; }
+.hv .mute { margin-left: auto; }
 .hv .composer::before { content: none; }
 /* Idle: everything in the middle of the screen. */
 .hv[data-mode="idle"] { justify-content: center; padding: 40px 0 56px; }
@@ -794,8 +806,8 @@ main:has(.hv) { padding-top: 0; padding-bottom: 0; }
 .hv[data-mode="talk"] .thread { flex: 1; padding: 28px 0 8px; }
 .hv[data-mode="talk"] .composer { position: sticky; bottom: 24px; }
 /* A call: Hugo is the focus again, its state under it, and the newest exchange below. */
-.hv[data-call] { --fig: min(600px, 52vw, calc((100dvh - 400px) * 1.6)); justify-content: center;
-  padding: 40px 0 56px; }
+.hv[data-call] { --fig: min(600px, 52vw, calc((100dvh - 470px) * 1.6));
+  justify-content: flex-start; padding: clamp(32px, 9vh, 110px) 0 56px; }
 .hv[data-call] .hello-ask, .hv[data-call] .ex.old, .hv[data-call] .rslot,
 .hv[data-call] .show-card { display: none; }
 .hv[data-call] .hstate { margin-top: 6px; font-size: 20px; line-height: 28px; color: var(--t1); }
@@ -847,6 +859,9 @@ main:has(.hv) { padding-top: 0; padding-bottom: 0; }
 .hv .input:has(input[name="text"]:placeholder-shown) .send { display: none; }
 .hv .input:not(:has(input[name="text"]:placeholder-shown)) .talk { display: none; }
 .hv .callbar { padding-left: 20px; gap: 14px; }
+/* Under Hugo the state is said large; in the bar it stays for a screen reader only. */
+.hv .cword { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+  white-space: nowrap; min-width: 0; }
 .mute { background: var(--surface-2); color: var(--t1); }
 .mute:hover { background: var(--btn-hover); }
 .mute[aria-pressed="true"] { background: var(--t1); color: var(--page); }
@@ -1136,6 +1151,8 @@ table.lots td.mono { font-family: var(--mono); }
   .card-h { margin-bottom: 12px; }
   /* Ask Hugo: the box keeps clear of the bar at the bottom of the screen. */
   main:has(.chat) .composer { bottom: calc(80px + env(safe-area-inset-bottom)); }
+  .chips { flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; margin: 0 -16px 12px;
+    padding: 0 16px; scrollbar-width: none; }
 }
 @media (max-width: 480px) {
   .figure { font-size: 28px; }

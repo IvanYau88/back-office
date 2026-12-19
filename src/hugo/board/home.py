@@ -175,14 +175,18 @@ def _card(
     (`desk`: the data, the desk, the page's context) shows Hugo at work there beside its title,
     and the last thing Hugo did there at its foot."""
     more = f'<a class="more-link" href="{link[0]}">{link[1]}</a>' if link else ""
+    heading = title
     badge = foot = ""
     if desk is not None:
         data, name, ctx = desk
         badge = state_badge(desk_state(data, name))
         foot = last_done(data, name, ctx)
+        if link:  # a desk's name opens it, so the header has room for Hugo
+            heading = f'<a class="desk-link" href="{link[0]}" title="{link[1]}">{title}</a>'
+            more = ""
     return (
         f'<section class="card c-{key}" aria-labelledby="{key}-h">'
-        f'<div class="card-h"><h2 id="{key}-h">{title}</h2>{badge}{more}</div>{body}{foot}'
+        f'<div class="card-h"><h2 id="{key}-h">{heading}</h2>{badge}{more}</div>{body}{foot}'
         "</section>"
     )
 
@@ -388,7 +392,9 @@ def _email_card(data: Hub, ctx: Context) -> str:
     ]
     segments += [("k-step9", others, "Other labels"), ("k-unsure", run.sent_to_owner, "Unsure")]
     mode = "dry run" if run.dry_run else "live"
-    state = {"running": " · still running", "failed": " · failed"}.get(run.status, "")
+    state = {"running": "still running", "failed": "failed"}.get(run.status, "")
+    # When it ran is the foot's "What I did" line; only a run that is not done says more.
+    note = f'<p class="meta">{_e(_run_title(run, ctx))} · {_e(state)}</p>' if state else ""
     body = (
         f'<div class="big">{_count(str(total))}'
         f'<span class="unit">{"email" if total == 1 else "emails"} sorted</span>'
@@ -397,8 +403,7 @@ def _email_card(data: Hub, ctx: Context) -> str:
         f"<div><dt>Important</dt><dd>{labels.get('important', 0)}</dd></div>"
         f"<div><dt>Needs review</dt><dd>{run.sent_to_owner}</dd></div></dl>"
         f"{_bar(segments, f'{total} emails by label')}{_keys(segments)}"
-        f'<p class="meta">{_e(_run_title(run, ctx))} at '
-        f'<span class="mono-v">{_e(clock(run.started_at, ctx))}</span>{_e(state)}</p>'
+        f"{note}"
     )
     return _card("mail", "Email", body, link=("/email", "Open Email"), desk=desk)
 
