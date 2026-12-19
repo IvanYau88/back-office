@@ -207,12 +207,11 @@ RAIL = (
 # Hugo's mark in the rail: the wireframe character, drawn flat, with its two eyes.
 LOGO = (
     '<svg class="logo-mark" viewBox="0 0 40 40" aria-hidden="true">'
-    '<g class="wire"><circle cx="20" cy="20" r="14"/>'
-    '<ellipse cx="20" cy="20" rx="14" ry="5"/>'
-    '<ellipse cx="20" cy="20" rx="6" ry="14"/>'
-    '<path d="M9 11.5c5.5 2.4 16.5 2.4 22 0M9 28.5c5.5-2.4 16.5-2.4 22 0"/></g>'
-    '<rect class="eye" x="15.2" y="16" width="3.2" height="8" rx="1.6"/>'
-    '<rect class="eye" x="21.6" y="16" width="3.2" height="8" rx="1.6"/></svg>'
+    '<g class="wire"><circle cx="20" cy="20" r="15"/>'
+    '<path d="M7.6 12c6.6 2.6 18.2 2.6 24.8 0M7.6 28c6.6-2.6 18.2-2.6 24.8 0"/>'
+    '<path d="M20 5v6.8M20 28.2V35"/></g>'
+    '<rect class="eye" x="14.6" y="15.4" width="3.8" height="9.2" rx="1.9"/>'
+    '<rect class="eye" x="21.6" y="15.4" width="3.8" height="9.2" rx="1.9"/></svg>'
 )
 
 
@@ -371,7 +370,8 @@ def shell(
     """A page in the frame: the rail, the page, and the command bar. `status` is a page's own
     line on where its figures come from, escaped by the caller."""
     meta = f'<p class="pmeta">{status}</p>' if status else ""
-    fab = "" if active in ("home", "ask") else _fab()
+    # Decisions and Email end their card with its actions, where the button would sit on them.
+    fab = "" if active in ("home", "ask", "decisions", "email") else _fab()
     return document(
         title,
         f'<div class="app">{rail(data, ctx, active)}'

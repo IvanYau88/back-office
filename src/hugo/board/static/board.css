@@ -99,7 +99,7 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
   margin-bottom: 20px; transition: background-color var(--quick) var(--ease); }
 .logo:hover { background: var(--surface); }
 .logo-mark { width: 36px; height: 36px; display: block; }
-.logo-mark .wire { fill: none; stroke: var(--accent); stroke-width: 1.25; opacity: .75; }
+.logo-mark .wire { fill: none; stroke: var(--accent); stroke-width: 1.4; stroke-linecap: round; opacity: .8; }
 .logo-mark .eye { fill: #f4f9fc; }
 .rail-nav { position: relative; display: flex; flex-direction: column; gap: 6px; }
 .ri { position: relative; width: 52px; height: 48px; display: grid; place-items: center;
@@ -422,7 +422,6 @@ h2 { font: 500 17px/24px var(--sans); margin: 0; }
 .sheet td .s { display: block; color: var(--t2); font-size: 13px; line-height: 18px; }
 .sheet td.go { text-align: right; width: 1%; }
 .sheet .pad { margin: 0; padding: 20px 24px; }
-  gap: 16px; padding: 24px; }
 .eyebrow { margin: 0 0 6px; font-size: 13px; color: var(--t3); }
 .numbers { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
   border-top: 1px solid var(--line); }
@@ -464,7 +463,6 @@ h2 { font: 500 17px/24px var(--sans); margin: 0; }
 a.row:hover .t { color: var(--accent); }
 .row .s { color: var(--t2); font-size: 13px; }
 .more { margin: 4px 0 0; }
-  margin: 0; align-self: stretch; }
 
 /* --- Decisions --------------------------------------------------------------------------- */
 .mail { background: #f3f1ec; color: #1f1b16; border-radius: 12px; padding: 20px 24px;

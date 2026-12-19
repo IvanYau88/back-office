@@ -1039,3 +1039,16 @@ def test_every_id_on_a_page_is_unique(board: Board) -> None:
         _, _, page = board.request("GET", path)
         ids = re.findall(r'\sid="([^"]+)"', page)
         assert len(ids) == len(set(ids)), (path, sorted(i for i in set(ids) if ids.count(i) > 1))
+
+
+def test_the_stylesheet_has_no_stray_braces() -> None:
+    """A rule cut in half closes early, and every rule after it is lost without a sound."""
+    css = re.sub(r"/\*.*?\*/", "", (STATIC / "board.css").read_text(), flags=re.S)
+    depth = 0
+    for line in css.splitlines():
+        for char in line:
+            depth += {"{": 1, "}": -1}.get(char, 0)
+            assert depth >= 0, line
+        if depth == 0 and line.strip():  # between rules: a selector, an at-rule, or an end
+            assert line.rstrip().endswith(("}", ",", "{")), line
+    assert depth == 0
