@@ -16,7 +16,8 @@ Not for sorting mail.
 - Ask Hugo's planner is the one job a small model did nearly as well: the same valid plans (42 of 42 after retries) and tool choices (34 of 34) as gemma, at about half gemma's time.
   Its written replies were weaker: 2 to 3 of 34 were dropped by the checks (gemma 0), and some wrong replies passed them.
 - The held-out test set was not run: no small model on the GPU matched gemma on dev.
-- Recommendation for laptops is at the end: the mail sort should stay on `gemma4:12b`, which needs a graphics card with about 10 GB free; on a laptop without one, the mail should stay unsorted for the owner or wait for this PC.
+- gemma4:12b itself on the CPU only gave the same answers as on the GPU (18 of 18 emails timed), at 32 s per email here, so an ordinary laptop could run the real model slowly overnight if it has the RAM.
+- Recommendation for laptops is at the end: keep `gemma4:12b` for the sort on every tier, on the card if it has about 10 GB free, otherwise on the CPU overnight with 32 GB of RAM; never a small model alone.
 
 ## Setup
 
@@ -35,9 +36,10 @@ Not for sorting mail.
 - The GPU tier ran on the 7800 XT, so its speeds are a best case; the "laptop" columns below estimate a modest laptop card.
 - The CPU tier used temporary Ollama variants (`<model>-cpu`) made with `/api/create` from the same files with `num_gpu 0`, so no layer went to the card; `/api/ps` showed 0 bytes on the GPU during those runs.
   A second pair (`<model>-cpu4`) also set `num_thread 4`, timed on the first 13 emails only, to see how speed falls with fewer cores.
-  All four variants were deleted afterwards.
+  A fifth, `gemma4:12b-it-q4_K_M-cpu`, timed gemma4:12b on the CPU for its first 18 emails.
+  All five variants were deleted afterwards.
 - Memory: Windows performance counters every 2 s (the 7800 XT's dedicated memory, Windows available RAM, and the working set of Ollama's processes).
-  The card shows about 1.0 GiB in use with no model, which the tables subtract.
+  The card shows about 1.0 GiB in use with no model, which the tables subtract; gemma4:12b's 9.4 GiB is the 10.39 GiB seen when another session loaded it at 23:31, less that 1.0 GiB.
 - Ask Hugo: `hugo screens eval --set dev --think off` on its own copy of one fresh made-up world (`tests.board_demo`, built today) per model, gemma4:12b rerun on its copy for a fair comparison.
 - Counts come from `scripts/experiments/small_model_report.py`, which reads the saved runs and prints counts only.
   Logs, configs and memory samples are in `data/bench/smallmodel/` (gitignored).
@@ -94,6 +96,13 @@ Not for sorting mail.
 - During the qwen CPU run, another session's request loaded gemma4:12b on the card from 23:30 to 23:35, and Windows available RAM fell to 0.03 GB; nothing failed, and the CPU run's speed barely changed (median 10.17 s, mean 10.12 s).
   The CPU row above uses the samples from before 23:30.
 
+gemma4:12b on the CPU only, timed on the first 18 dev emails and then stopped:
+
+- The same answer as its GPU run on all 18.
+- 32.1 s per email (warm median), first email 36.2 s, so a night of 150 emails takes about 80 min on this PC and, by the same 2 to 3 times, about 2.5 to 4 hours on a typical laptop.
+- RAM: Ollama's runner held 8.8 GB just after loading and 16.7 GB at the end, and Windows available RAM fell to 1.05 GB.
+  The run was meant to stop under 3 GB, but the watchdog failed, so it ran about 6 minutes under 3 GB before it was stopped by hand; nothing failed.
+
 ## Thinking on
 
 Both small models can think, so each got one extra dev pass with thinking on, on the GPU.
@@ -121,10 +130,10 @@ The two passes shared the card for most of their time, so their speeds are a lit
 
 "Important or not": each run's labels were mapped to "goes to the owner" (important, personal, unsure, or needs owner) or not, from the saved runs.
 
-| | gemma4:12b | qwen3.5:4b GPU | E4B GPU | qwen3.5:4b CPU | E4B CPU |
-|---|---|---|---|---|---|
-| Important or personal mail not sent to the owner | 0 of 40 | 7 of 40 | 10 of 40 | 7 of 40 | 9 of 40 |
-| Other mail sent to the owner | 7 of 128 | 5 of 128 | 4 of 128 | 5 of 128 | 4 of 128 |
+| | gemma4:12b | qwen3.5:4b GPU | E4B GPU | qwen3.5:4b CPU | E4B CPU | E4B GPU, thinking on |
+|---|---|---|---|---|---|---|
+| Important or personal mail not sent to the owner | 0 of 40 | 7 of 40 | 10 of 40 | 7 of 40 | 9 of 40 | 3 of 40 |
+| Other mail sent to the owner | 7 of 128 | 5 of 128 | 4 of 128 | 5 of 128 | 4 of 128 | 9 of 128 |
 
 So a small model cannot be trusted even with "important or not": the important mail it misses, it files as something ordinary with almost no sign of doubt.
 
@@ -148,6 +157,7 @@ Ask Hugo's planner (`hugo screens eval`, dev, thinking off, made-up world, GPU):
   A dropped reply is caught by the checks, so the owner sees the blocks with no sentence.
   Both small models said the made-up brokerage account has no holdings when it holds $12,057.91 (the same error Qwen4 made on 2026-12-18), which passes the checks.
   E4B also spoke of the owner's things as its own in 6 replies ("My Sharpe ratio is 0.48", "I have 6 open applications").
+  In fairness, gemma also gave one wrong reply that both small models got right: asked which jobs wait on the owner, it answered about a stuck runtime job.
 - The Ask Hugo test set was not run, as nothing was being chosen here.
 
 ## A night of 150 emails
@@ -158,25 +168,35 @@ Warm time per email times 149, plus the first email.
 |---|---|---|---|
 | GPU, this PC (7800 XT) | 2.2 min | 1.7 min | 5.7 min |
 | GPU, a modest laptop card (estimate, 2 to 3 times slower) | 4 to 7 min | 3 to 5 min | does not fit under about 12 GB |
-| CPU only, this PC (8 cores) | 25.5 min | 16.7 min | not run |
-| CPU only, a typical laptop (estimate) | 50 to 75 min | 35 to 50 min | not run |
+| CPU only, this PC (8 cores) | 25.5 min | 16.7 min | about 80 min (18 emails timed) |
+| CPU only, a typical laptop (estimate) | 50 to 75 min | 35 to 50 min | 2.5 to 4 hours |
 | E4B with thinking on: GPU this PC / CPU this PC (estimate) / typical laptop CPU (estimate) | - | 15 min / about 55 min / about 2 hours | - |
 
 Any of these finishes inside the night: speed is not the problem, the misses are.
 
 ## Recommendation for laptop tiers
 
-- A laptop with a graphics card that has 12 GB or more (about 10 GB free for the model): run Hugo as it is, with gemma4:12b.
-- A laptop with a modest card (6 to 8 GB) or none: a small model must not sort mail by itself, because it hides important mail.
-  What Hugo could do safely there:
-  - Leave the mail unsorted in the inbox for the owner, or let it wait for a machine that can run gemma4:12b.
-  - In this test every email went to the model first (code overruled 6 to 8 of its answers afterwards), so there is no model-free sort to fall back on today.
-  - Ask Hugo could plan with a small model (as good as gemma on dev), if the owner accepts weaker replies; the code-drawn data under each reply stays right.
-- The card size matters for gemma: its about 9.4 GiB does not fit on 6 to 8 GB laptop cards, and the CPU tier was not tried with it because a 12B model on a laptop CPU would take several times longer than E4B.
+The sort should run on gemma4:12b on every tier; what changes is where it runs and how long it takes.
+A small model must not sort mail by itself on any tier, because it hides important mail.
+
+- A laptop with a graphics card with 12 GB or more (about 10 GB free for the model): run Hugo as it is.
+  RAM: 16 GB is tight, since Ollama's runner grows to about 12 GB beside the copy on the card; 32 GB is comfortable.
+- A laptop with a modest card (6 to 8 GB) or none: run gemma4:12b on the CPU, overnight.
+  It gave the same answers as on the GPU, at about 2.5 to 4 hours a night on a typical laptop (estimate).
+  RAM: it needs 32 GB; here the runner reached 16.7 GB and Windows was left with about 1 GB.
+  A 16 GB laptop could not run it beside Windows and WSL without lowering Ollama's prompt cache (8 GiB by default), which is a server setting that was not tested and is the owner's call.
+  Splitting gemma between a small card and RAM was not tested; it should land between the two.
+  Ask Hugo would be slow on such a laptop (not measured on the CPU; its replies are longer than a sort answer).
+- What a small model could do on such a laptop:
+  - Ask Hugo's planner, which was as good as gemma's on dev at twice the speed, if the owner accepts weaker replies; the code-drawn data under each reply stays right.
+  - Not the sort, not "important or not", and not spam: in every form tried it hid important mail or let scams through.
+- What has to go to the owner instead, if the laptop has neither the card nor the RAM: all mail, left unsorted in the inbox.
+  In this test every email went to the model first (code overruled 6 to 8 of its answers afterwards), so there is no model-free sort to fall back on today.
 - A small model that the owner's labels could make safe is the fine-tuning idea already in `docs/roadmap.md` ("Experiments for later"); it would need the held-out test set to show no hidden important mail.
 
 ## Afterwards
 
-- The four temporary variants (`qwen3.5:4b-q4_K_M-cpu`, `-cpu4`, `gemma4:e4b-cpu`, `-cpu4`) were deleted.
+- The five temporary variants (`qwen3.5:4b-q4_K_M-cpu`, `-cpu4`, `gemma4:e4b-cpu`, `-cpu4`, `gemma4:12b-it-q4_K_M-cpu`) were deleted.
+- Seven eval runs stopped on purpose (the first E4B CPU attempt, the 4-thread samples, qwen with thinking on, gemma on the CPU) are left in `state.db` with status "running"; they are dry runs, and whether to mark them failed is the owner's call.
 - gemma4:12b answers again for the Hugo services, and `uv run hugo model check` passed 5 of 5 with hugo.toml.
 - Left installed for the owner to keep or delete: `gemma4:e4b` (6.6 GB, pulled for this test) and `qwen3.5:4b-q4_K_M` (3.3 GB, already there).
