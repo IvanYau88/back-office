@@ -142,14 +142,14 @@ A three-part workspace for hundreds of items:
 
 ## Ask Hugo
 
-The owner's decision (2026-12-19), after seeing stage 2: Ask Hugo keeps the original character-first layout from docs/design/ask-v2/ (idle.png, work.png, listen.png, card.png), inside the new shell with the left rail.
+The owner's decision (2026-12-19), after seeing stage 2: Ask Hugo keeps the original character-first layout from docs/design/ask-v2/ (idle.html, work.html, listen.html, card.html), inside the new shell with the left rail.
 Hugo does not shrink or move to the top when a conversation starts.
 
 - The rail stays on the left, as on every page, so the owner can switch pages; Ask Hugo has no top bar of its own (no duplicate Settings link); History and New chat are quiet links in the top right corner.
 - Hugo, the wireframe character with two glowing eyes and its blue light, stays large in the centre of the page in every state, as in ask-v2: idle, working, listening, speaking.
   Improve its rendering and lighting, never replace it.
 - The last two exchanges sit low, just above the input, as in ask-v2's strip (the older one dimmer), not as a full thread over Hugo.
-- An answer's card (a table, a chart, the sort figure) opens over Hugo, as in card.png, with a close button; Hugo stays visible behind it.
+- An answer's card (a table, a chart, the sort figure) opens over Hugo, as in card.html, with a close button; Hugo stays visible behind it.
 - The input is a large glass bar at the bottom with the call and microphone buttons.
 - The line under Hugo says its state from code ("idle · 9 things need you", "thinking", "listening").
 - History (the whole thread, past conversations, New chat) is its own view, reached from the History link, as today.
@@ -197,7 +197,7 @@ Animation is in `board.css` and `board.js` only.
 
 ## Stages
 
-Each stage: build, run ruff, ruff format, mypy and the offline tests, look at the real pages in a browser on the made-up world at 1920x1080, 1440x900, 1366x768 and a phone, fix what looks off, commit, push, restart hugo-board, and save screenshots under `docs/design/glass/`.
+Each stage: build, run ruff, ruff format, mypy and the offline tests, look at the real pages in a browser on the made-up world at 1920x1080, 1440x900, 1366x768 and a phone, fix what looks off, commit, push, restart hugo-board, and keep screenshots in the gitignored `data/` folder, never in the repository.
 
 1. Design system, shell and navigation, Home.
 2. Ask Hugo and voice, the small Hugo character for desk headers, and the shared "what needs you / what I did" desk parts (used by stages 3 and 4).
