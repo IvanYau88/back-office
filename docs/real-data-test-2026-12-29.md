@@ -10,11 +10,14 @@ The live Hugo did not change, and the test used a copy of its database.
 | Data | Claude | Small model on the PC |
 |---|---|---|
 | Job applications (company, role, stage, date) | Yes | Yes |
+| Notes | Not in the tasks: 9 of the 11 lines repeat the job applications, and 2 come from email | No |
 | Money and email | No | Yes, and the answers were not displayed |
 | Calendar and to do list | Hugo has none | Hugo has none |
 
 The question to the owner named calendar, to-dos, notes, and messages.
-It did not name money or email, thus those stayed on the PC.
+It did not name money or email, thus those stayed on the PC, with one exception.
+When I looked for data to use, I read all 11 note lines and 2 saved facts, and I am also Claude.
+Two of the lines were short text from GitHub notification emails, and one fact names a contact.
 
 ## Result 1: 15 tasks about the owner's real job applications
 
@@ -39,8 +42,9 @@ Ten of the owner's 17 stored Ask Hugo questions are about money or email.
 The other 7 are greetings and microphone tests.
 
 - TinyJev sent 3 of these 10 private questions to Claude, all about money.
-  For 2 of them it was almost certain, and wrong, with "my" and the type of account in the question.
-- It also sent 5 of the 15 job tasks to Claude.
+  Six of the 10 are about money, thus it failed on half of those.
+  It was almost fully certain each time, and wrong.
+- It also sent 4 of the 15 job tasks to Claude.
 - With the made-up tasks, it sent 2 of 20.
 - TinyJev is thus not safe as the only guard for private data.
   The made-up training requests are not sufficiently like the owner's own words.
@@ -58,13 +62,19 @@ Here code gets the facts, and the small model only selects the data and writes t
 
 ## Recommendation
 
-Use Claude for Ask Hugo, and let code get the facts and limit what Claude sees.
 Do not use a router model as the guard.
-A fixed list in code (for example: jobs and notes yes, email no) is simpler, and it cannot be deceived.
-The small model is then not necessary.
-The nightly email sort is a separate job, and this test does not change it.
+Let a fixed list in code decide which data can leave the PC, because it is simpler and no text can deceive it.
+Then there are two choices for Ask Hugo:
 
-This changes Hugo's rule that no data goes to a cloud model, thus the owner must decide before it is built.
+| Choice | Jobs, notes, general questions | Money and email questions | Small model |
+|---|---|---|---|
+| A | Claude | Claude | Not necessary |
+| B | Claude | Qwen3.5 4B on the PC, about 13 s, correct data for 6 of 10 | Necessary |
+
+In both, code gets the facts, and the graphics card stays free for Ask Hugo.
+A is simpler and probably better, but the owner must agree that Claude sees money and email.
+The nightly email sort is a separate job, and this test does not change it.
+Both choices change Hugo's rule that no data goes to a cloud model, thus the owner must decide before it is built.
 
 ## Not checked
 
