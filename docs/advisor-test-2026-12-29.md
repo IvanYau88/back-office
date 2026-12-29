@@ -30,10 +30,11 @@ That is not an advisor.
 6. The small model wrote the last answer.
 
 I improved the program on 40 tasks from the earlier tests.
-It got 37 of those correct.
+After that, all 40 passed the automatic check for key words, but I found at least 3 wrong when I read them.
 Then I ran 36 new tasks for a new person one time.
 I wrote those tasks and their answers before the improvements.
-The decrease from 37 of 40 to 21 of 30 suggests that the improvements fitted the first tasks too closely.
+On the new tasks, 26 of 30 private tasks passed the same automatic check, and 21 were correct when I read them.
+The improvements thus helped the first tasks more than new ones.
 
 ## The errors
 
@@ -55,22 +56,34 @@ The decrease from 37 of 40 to 21 of 30 suggests that the improvements fitted the
 I used 4 planning tasks, such as "plan the rest of my week".
 I read each plan and compared it with points that I wrote before the run.
 
-- With advice, 3 of 4 plans were usable, and 1 had wrong times.
-- In 2 tasks the small model worked with no advice, and both plans were poor.
-  One was only a list of the meetings.
-- In the other 2 tasks, a check that was too strict called Claude, thus there is no result without advice.
+| Task | Plan with advice | Plan without advice |
+|---|---|---|
+| Plan today | Has all the points | Only a list of the meetings |
+| "What can wait and what can't" | Clear, but leaves out 2 bills and the passport photo | Confusing |
+| Plan tomorrow | Good order, but leaves out the gas bill | No result |
+| Plan the rest of the week | Wrong times, and a bill is paid after its due date | No result |
+
+- "No result" means that a check called Claude also in the run without the button.
+  That check was wrong: it wanted the word "Biscuit's", and the model wrote "Biscuit".
+- Because of the same bad check, the last two plans had the status "needs the owner".
+  In the real Hugo, the owner would not see them as a finished answer.
 - Each plan with advice took 11 to 29 s.
 
-The button is the part of the idea that worked.
+Advice made the plans better, but the small model still dropped items from it.
 
 ## Recommendation
 
-1. Keep the "advisor" idea, but as a button for hard tasks, and not as an automatic repair.
-2. Use a stronger daily driver than Qwen3.5 4B.
-   The best candidate on this PC is gemma4:12b, loaded only when necessary.
-   In Hugo's own Ask test it chose the correct data 34 of 34 times, and no reply was refused (report of 2026-12-19).
-3. Before a decision, run these same 36 tasks on gemma4.
-   I did not do that, because the owner asked for no Gemma 4.
+Keep the advisor idea as a button for hard tasks, and not as an automatic repair.
+The daily driver must be better than Qwen3.5 4B is today.
+There are two ways:
+
+| Way | Evidence | Cost |
+|---|---|---|
+| A. gemma4:12b drives, and loads only when necessary | In Hugo's own Ask test it chose the correct data 34 of 34 times, and no reply was refused (report of 2026-12-19). It has not done these 36 tasks. | It uses about 9.6 GB of the card while it is loaded |
+| B. Train Qwen3.5 4B on about 1,000 examples | None yet | Work to make the examples, and it is not known if the AMD card can do the training |
+
+The smallest next step is to run the same 36 tasks on gemma4.
+I did not do that, because the owner asked for no Gemma 4.
 
 ## Not checked
 
