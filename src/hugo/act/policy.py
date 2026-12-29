@@ -64,6 +64,7 @@ _CAREFUL = re.compile(
     r"|cancel (?:plan|order|subscription)|unsubscribe|restart|shut ?down|sign ?(?:in|out|up)"
     r"|log ?(?:in|out|off)|disconnect|unlink|block|report|apply|confirm|yes|agree|accept|allow"
     r"|approve|authori[sz]e|grant|continue|proceed|turn off|disable|stop|enrol?l|register"
+    r"|get|wi-?fi|airplane mode|bluetooth|network|vpn|tailscale"
     r"|run|execute|open file|upload|import|export|print|sync)\b",
     re.IGNORECASE,
 )

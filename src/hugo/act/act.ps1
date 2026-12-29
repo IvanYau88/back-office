@@ -24,8 +24,10 @@ if (WHAT -eq 3) {
   Say 'done'
 }
 $e = $root.FindFirst($Tree::Descendants, (Is $A::RuntimeIdProperty ([int[]]ID)))
-# The same control, still there and still called what the owner's task was checked against.
-if (-not $e -or $e.Current.Name -cne (Words NAME) -or -not $e.Current.IsEnabled -or $e.Current.IsPassword) { Say 'gone' }
+# The same control, still there and still called what the task was checked against. NAME has its
+# spaces tidied and a long name cut, as the model saw it.
+if ($e) { $called = @($e.Current.Name -split '\s+' | Where-Object { $_ }) -join ' ' }
+if (-not $e -or -not $called.StartsWith((Words NAME), [StringComparison]::Ordinal) -or -not $e.Current.IsEnabled -or $e.Current.IsPassword) { Say 'gone' }
 if (WHAT -eq 2) {
   $v = Pattern $e ([System.Windows.Automation.ValuePattern])
   if (-not $v -or $v.Current.IsReadOnly) { Say 'refused' }

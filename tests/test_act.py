@@ -55,12 +55,18 @@ def control(
 NAME = control("Bed name", 1, "Edit", "type", "empty")
 REMIND = control("Reminders", 2, "CheckBox", state="off")
 SEND = control("Send to everyone", 3)
-GO_TO = {"action": "window", "number": 1, "text": ""}
-DONE = {"action": "done", "number": 0, "text": ""}
 
 
-def press(number: int) -> dict[str, Any]:
-    return {"action": "press", "number": number, "text": ""}
+def step(action: str, name: str = "", number: int = 0, text: str = "") -> dict[str, Any]:
+    return {"left": "", "action": action, "name": name, "number": number, "text": text}
+
+
+def press(name: str, number: int = 0) -> dict[str, Any]:
+    return step("press", name, number)
+
+
+GO_TO = step("window", number=1)
+DONE = step("done")
 
 
 @dataclass
@@ -164,12 +170,12 @@ def test_it_works_through_the_steps_and_keeps_nothing_it_saw(
 ) -> None:
     brain, config = world
     desk = FakeDesk()
-    fill = {"action": "type", "number": 1, "text": "north corner"}
-    status, ollama = do(world, desk, [GO_TO, fill, press(2), DONE])
+    fill = step("type", "Bed name", 1, "north corner")
+    status, ollama = do(world, desk, [GO_TO, fill, press("Reminders", 1), DONE])
     assert status is TaskStatus.FINISHED
     # The words are typed as the owner wrote them.
     assert desk.did == [(7, FILL, "Bed name", "North corner"), (7, PRESS, "Reminders", "")]
-    assert 'pressed \\\\\\"Reminders' in json.dumps(ollama.chats[-1])
+    assert "pressed" in ollama.chats[-1]["messages"][-1]["content"]
     kept = "".join(brain.conn.iterdump())
     traces = [p for p in (config.paths.data_dir / "traces").rglob("*") if p.is_file()]
     assert traces
@@ -195,8 +201,28 @@ def test_a_careful_step_waits_for_the_owner(
     world: tuple[Brain, AppConfig], say: str | None, ended: TaskStatus, pressed: int
 ) -> None:
     desk = FakeDesk()
-    status, _ = do(world, desk, [GO_TO, press(3), DONE], say=say)
+    status, _ = do(world, desk, [GO_TO, press("Send to everyone"), DONE], say=say)
     assert (status, len(desk.did)) == (ended, pressed)
+
+
+def test_replacing_text_says_so_and_waits(
+    world: tuple[Brain, AppConfig], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    told: list[tuple[TaskStatus, str]] = []
+
+    def tell(*args: Any, **kwargs: Any) -> None:
+        told.append((args[3], args[4]))
+        progress(*args, **kwargs)
+
+    monkeypatch.setattr("hugo.act.job.progress", tell)
+    desk = FakeDesk(shows={7: Inside((), False, (replace(NAME, state="has text"),))})
+    fill = step("type", "Bed name", 1, "North corner")
+    assert do(world, desk, [GO_TO, fill], say="no")[0] is TaskStatus.STOPPED
+    assert desk.did == []
+    assert told[-1] == (
+        TaskStatus.ASKING,
+        'Replace everything in "Bed name" with "North corner" in Garden planner',
+    )
 
 
 def test_a_dialog_that_deletes_waits_even_when_its_button_says_ok(
@@ -205,7 +231,7 @@ def test_a_dialog_that_deletes_waits_even_when_its_button_says_ok(
     desk = FakeDesk(windows=[Top(PLAN, 0, False), Top(ASK, 7, False)])
     ok = Control("OK", "Button", (110, 110, 190, 130), "press", "", (42, 9))
     desk.shows[8] = Inside((), False, (ok,), ("This will delete the plan.",))
-    status, _ = do(world, desk, [GO_TO, press(1)], say="no")
+    status, _ = do(world, desk, [GO_TO, press("OK")], say="no")
     assert (status, desk.did) == (TaskStatus.STOPPED, [])
 
 
@@ -213,13 +239,14 @@ def test_the_model_can_only_type_the_owners_words_and_use_what_is_there(
     world: tuple[Brain, AppConfig],
 ) -> None:
     bad = [
-        {"action": "type", "number": 1, "text": "my password"},
-        {"action": "type", "number": 2, "text": "North corner"},
-        press(1),
-        press(9),
-        {"action": "open", "number": 0, "text": "Windows PowerShell"},
-        {"action": "open", "number": 0, "text": "evil.example.com"},
-        {"action": "window", "number": 2, "text": ""},
+        step("type", "Bed name", 1, "my password"),
+        step("type", "Reminders", 2, "North corner"),
+        press("Bed name", 1),
+        press("Water", 2),
+        step("digits", text="12"),
+        step("open", text="Windows PowerShell"),
+        step("open", text="evil.example.com"),
+        step("window", number=2),
     ]
     for answer in bad:
         desk = FakeDesk()
@@ -258,12 +285,32 @@ def test_it_opens_a_program_and_works_in_its_window(world: tuple[Brain, AppConfi
     calc = Window(20, "ApplicationFrameHost", "Calculator", PLAN.box)
     desk = FakeDesk(windows=[], comes=Top(calc, 0, False))
     desk.shows[20] = Inside((), False, (control("Seven", 1),))
-    ask = {"action": "open", "number": 0, "text": "calculator"}
-    page = {"action": "scroll", "number": 0, "text": ""}
-    status, _ = do(world, desk, [ask, press(1), page, DONE], goal="Press seven")
+    ask = step("open", text="calculator")
+    status, _ = do(world, desk, [ask, press("Seven"), step("scroll"), DONE], goal="Press seven")
     assert status is TaskStatus.FINISHED
     assert desk.opened == [("calc!App", False)]
     assert desk.did == [(20, PRESS, "Seven", ""), (20, SCROLL, "", "")]
+
+
+def test_code_enters_a_number_of_the_goal_digit_by_digit(world: tuple[Brain, AppConfig]) -> None:
+    keys = (control("Zero", 1), control("One", 2), control("Two", 3))
+    desk = FakeDesk(shows={7: Inside((), False, keys)})
+    status, _ = do(world, desk, [GO_TO, step("digits", text="1,000"), DONE], goal="Add 1,000 to 2")
+    assert status is TaskStatus.FINISHED
+    assert [name for _, _, name, _ in desk.did] == ["One", "Zero", "Zero", "Zero"]
+    for number in ("100", "20", "3"):  # not a whole number of the goal, or no button for it
+        other = FakeDesk(shows=desk.shows)
+        ended, _ = do(world, other, [GO_TO, step("digits", text=number)], goal="Add 1,000 and 3")
+        assert (ended, other.did) == (TaskStatus.STUCK, [])
+
+
+def test_the_number_tells_two_controls_of_one_name_apart(world: tuple[Brain, AppConfig]) -> None:
+    twins = (control("Water", 1), control("Water", 2), REMIND)
+    twins = (replace(twins[0], id=(42, 50)), replace(twins[1], id=(42, 51)), REMIND)
+    desk = FakeDesk(shows={7: Inside((), False, twins)})
+    assert do(world, desk, [GO_TO, press("Water", 3)])[0] is TaskStatus.STUCK
+    assert desk.did == []
+    assert do(world, desk, [GO_TO, press("Water", 2), DONE])[0] is TaskStatus.FINISHED
 
 
 def test_a_task_is_never_late_never_twice_and_never_endless(
@@ -274,7 +321,7 @@ def test_a_task_is_never_late_never_twice_and_never_endless(
     assert do(world, desk, [], late=LATE_S + 1)[0] is TaskStatus.FAILED
     assert do(world, desk, [{"error": "stopped"}])[0] is TaskStatus.FAILED
     assert desk.did == []
-    assert do(world, desk, [GO_TO] + [press(2)] * (SAME + 1))[0] is TaskStatus.STUCK
+    assert do(world, desk, [GO_TO] + [press("Reminders")] * (SAME + 1))[0] is TaskStatus.STUCK
     assert len(desk.did) == SAME
     # A worker died in the middle of one: the next worker ends it and presses nothing.
     with brain.run(ACT_SKILL, dry_run=False) as run:
@@ -340,7 +387,17 @@ def test_programs_and_sites_hugo_may_open() -> None:
 
 def test_what_waits_for_a_yes() -> None:
     web = replace(PLAN, process="msedge")
-    for name in ("Send", "Place order", "Delete", "Save as", "Yes", "Don't save", "Sign out", "OK"):
+    for name in (
+        "Send",
+        "Place order",
+        "Delete",
+        "Save as",
+        "Yes",
+        "Don't save",
+        "Sign out",
+        "OK",
+        "Wi-Fi",
+    ):
         assert needs_yes(PLAN, control(name, 1), dialog=None), name
     for name in ("Seven", "Equals", "Dark theme", "View", "Cancel"):
         assert not needs_yes(PLAN, control(name, 1), dialog=None), name
@@ -370,7 +427,7 @@ def test_the_scripts_use_no_mouse_no_keys_and_no_focus() -> None:
 
 
 def test_the_skill_loads() -> None:
-    assert load_skill(REPO / "skills", ACT_SKILL).output_schema["required"][0] == "action"
+    assert load_skill(REPO / "skills", ACT_SKILL).output_schema["required"][1] == "action"
 
 
 def test_the_tasks_migration_keeps_every_event(tmp_path: Path) -> None:

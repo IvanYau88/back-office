@@ -23,7 +23,7 @@ statuses only.
 import json
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import Any
 
@@ -137,7 +137,8 @@ class ModelClient:
         With `log_output` false, raw_log gets the answer's keys only, never its values: for an
         answer that may quote what the owner typed. `picture` is a base64 PNG the model sees
         with the input; no record ever holds it. With `trace_input` false, the trace gets the
-        input's keys only: for an input that holds what is on the owner's screen."""
+        keys of the input and of the answer only: for an input that holds what is on the owner's
+        screen, which the answer may repeat."""
         info = self.verify_local(run)
         thinking = skill.thinking if think is None else think
         if thinking and info.supports_thinking is False:
@@ -183,7 +184,7 @@ class ModelClient:
             item_ref=item_ref,
             thinking=thinking,
             info=info,
-            decision=decision,
+            decision=decision if trace_input else _without_answers(decision),
         )
         return decision
 
@@ -321,6 +322,15 @@ def check_answer(
     for check in checks:
         problems.extend(check(output))
     return (None, problems) if problems else (output, [])
+
+
+def _without_answers(decision: Decision) -> Decision:
+    attempts = tuple(
+        replace(a, reply=None if a.reply is None else replace(a.reply, content="", thinking=""))
+        for a in decision.attempts
+    )
+    keys = None if decision.output is None else {"output_keys": sorted(decision.output)}
+    return replace(decision, attempts=attempts, output=keys)
 
 
 def _attempt_record(attempt: Attempt) -> dict[str, Any]:

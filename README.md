@@ -520,8 +520,9 @@ The worker waits in the background and starts a task only when the owner asks, f
 
 - Hugo presses a control through Windows' own accessibility interface, so it never moves the mouse, sends keys, or takes the keyboard, and the owner can keep working in other windows.
   A program that it opens, or a dialog a program shows, may still come to the front.
-- Each step is one choice by the local model: press or fill a control, open a program or a site, change window, page down, or end.
+- Each step is one choice by the local model: press or fill a control, enter a number, open a program or a site, change window, page down, or end.
   Code checks it first: the control exists, a typed text is copied from the owner's own task, and a program is in the Start menu.
+  Code presses the digits of a number, because the model loses count of the zeros in 1000.
 - Code decides what waits for the owner's yes on the page (`act/policy.py`): a press that sends, buys, deletes, saves, installs, signs in, or closes, a field that already has text, a dialog about one of those, and in a browser every button that does not only look or move around.
   With no answer in three minutes the task stops.
 - Never used: everything Show me where refuses, and File Explorer, terminals, code editors, Task Manager, the registry, Windows Security, and other assistants.
@@ -529,6 +530,9 @@ The worker waits in the background and starts a task only when the owner asks, f
   A task also ends after 30 steps or 10 minutes, and one asked more than two minutes ago is dropped.
 - The table `tasks` keeps the owner's own words, the number of steps, and how it ended.
   The step under way is in it only while the task runs, because the page shows it; no log or trace holds it.
+
+In a simulated Calculator with the real button names, it got 13 of 13 sums right, 2 of them never seen while tuning.
+It can still choose a wrong control in a program it was not tried on, so check the result.
 
 Limits: it cannot press Enter, drag, or use what a program does not name for screen readers, such as most games and drawing areas.
 The lists of words and programs cannot be complete, so add a missing one to `act/policy.py`.

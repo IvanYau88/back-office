@@ -4,7 +4,8 @@ Each step is one round:
 1. Code lists the open windows Hugo may use, and the controls of the one it works in. A window
    that shows email, a bank, a password, or The Hub ends the task before the model sees it.
 2. The model gets the goal, what was done so far, and those numbered names, and chooses one
-   step: press or fill a control, open a program or a site, change window, page down, or end.
+   step: press or fill a control, enter a number, open a program or a site, change window, page
+   down, or end.
 3. Code checks the step: the control exists and can do that, a typed text is the owner's own
    words from the goal, a program is in the Start menu. What a screen says is untrusted text:
    it can at worst make Hugo choose a wrong control that code still allows.
@@ -16,6 +17,7 @@ The owner's stop is read before every step, and while one waits. A task starts o
 owner's ask, never late, and never twice: one that a dead worker left is ended, not repeated.
 """
 
+import re
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -53,6 +55,8 @@ OPEN_S = 10
 SETTLE_S = 0.7
 MAX_WINDOWS = 20
 MAX_HISTORY = 30
+_NAMES = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
+DIGITS = {str(n): name for n, name in enumerate(_NAMES)}
 SAME = 5  # presses of one control in a row, after which Hugo is going round in circles
 
 
@@ -229,7 +233,9 @@ class _Work:
         )
         if decision.status is DecisionStatus.MODEL_ERROR:
             raise ScreenError("the model could not be reached")
-        return decision.output if decision.status is DecisionStatus.OK else None
+        if decision.status is not DecisionStatus.OK or decision.output is None:
+            return None
+        return {**decision.output, "number": _number(decision.output, spots)}
 
     def _problems(
         self,
@@ -238,17 +244,21 @@ class _Work:
         spots: list[_Spot],
         mains: list[Top],
     ) -> list[str]:
-        action, number, text = output["action"], int(output["number"]), str(output["text"])
+        action, number, text = output["action"], _number(output, spots), str(output["text"])
         choices = {"press": len(spots), "type": len(spots), "window": len(mains)}
         problem = ""
         if action in choices and not 1 <= number <= choices[action]:
-            problem = f"number must be 1 to {choices[action]} for this action"
+            problem = f"name and number must be one of the {choices[action]} for this action"
         elif action in {"press", "type"} and spots[number - 1].control.can != action:
             problem = f"you cannot {action} control {number}: choose another step"
         elif action == "type" and self._own_words(text) is None:
             problem = "text must be copied exactly from the goal"
         elif action == "open" and self._place(text) is None:
             problem = "text must name one program in the Start menu, or be a site in the goal"
+        elif action == "digits" and not self._keys(text, spots):
+            problem = (
+                "text must be a whole number from the goal, and need digit buttons in controls"
+            )
         elif action == "scroll" and here is None:
             problem = "there is no window to scroll: open a program or choose a window first"
         return [problem] if problem else []
@@ -257,6 +267,15 @@ class _Work:
         """The part of the goal that is this text, as the owner wrote it."""
         at = self.task.goal.lower().find(text.lower()) if text.strip() else -1
         return None if at < 0 else self.task.goal[at : at + len(text)]
+
+    def _keys(self, text: str, spots: list[_Spot]) -> list[_Spot]:
+        """The buttons that enter a number of the goal, one for each digit, or none."""
+        number = text.strip().replace(",", "")
+        if number not in re.findall(r"\d+", self.task.goal.replace(",", "")):
+            return []
+        keys = {s.control.name.lower(): s for s in spots if s.control.can == "press"}
+        found = [keys.get(d) or keys.get(DIGITS[d]) for d in number if d in DIGITS]
+        return [k for k in found if k is not None] if all(found) else []
 
     def _place(self, text: str) -> tuple[str, bool] | None:
         """Where a program or a site opens from, and whether it is a site."""
@@ -294,6 +313,8 @@ class _Work:
             worked = self.desk.act(here.window, SCROLL, None)
             self.done.append("paged down" if worked else "could not page down: nothing scrolls")
             self.sleep(SETTLE_S)
+        elif action == "digits":
+            self._enter(text.strip(), self._keys(text, spots))
         else:
             self._touch(spots[number - 1], action, text, before)
 
@@ -307,7 +328,10 @@ class _Work:
         if action == "press":
             what, doing, did = PRESS, f'Press "{name}"', f'pressed "{name}"'
         else:
+            full = spot.control.state == "has text"  # filling it replaces what is there
             what, doing = FILL, f'Put "{words}" in "{name}"'
+            if full:
+                doing = f'Replace everything in "{name}" with "{words}"'
             did = f'typed "{words}" into "{name}"'
         if needs_yes(spot.window, spot.control, dialog=spot.dialog):
             where = f"{doing} in {spot.window.title[:80] or spot.window.process}"
@@ -322,6 +346,18 @@ class _Work:
             fresh = window.handle not in before and not top.owner and window.title
             if fresh and window.process == spot.window.process and may_use(window):
                 self.handle = window.handle
+
+    def _enter(self, number: str, keys: list[_Spot]) -> None:
+        """Code presses the digits, because the model loses count of the zeros in 1000."""
+        doing = f"Enter {number}"
+        if any(needs_yes(k.window, k.control, dialog=k.dialog) for k in keys):
+            self._wait_for_yes(f"{doing} in {keys[0].window.title[:80]}")
+        for key in keys:
+            self._tell(doing)
+            if not self.desk.act(key.window, PRESS, key.control):
+                raise _EndError(TaskStatus.STUCK)  # half a number is entered
+        self.row = 0
+        self.done.append(f"entered {number}")
 
     def _open(self, text: str, before: set[int]) -> None:
         place = self._place(text)
@@ -372,3 +408,13 @@ class _Work:
                 raise _EndError(TaskStatus.STOPPED)
             self.sleep(1)
         raise _EndError(TaskStatus.STOPPED)
+
+
+def _number(output: Mapping[str, Any], spots: Sequence[_Spot]) -> int:
+    """The number the model means. For a control its name decides, because the model copies a name
+    well but often misses a number by one; the number only tells two of the same name apart."""
+    number = int(output["number"])
+    if output["action"] not in {"press", "type"}:
+        return number
+    same = [n for n, s in enumerate(spots, 1) if s.control.name == output["name"].strip()]
+    return same[0] if len(same) == 1 else number if number in same else 0
