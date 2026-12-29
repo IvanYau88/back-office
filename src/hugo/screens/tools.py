@@ -204,6 +204,12 @@ def _plural(n: int, one: str, many: str | None = None) -> str:
     return f"{n} {one if n == 1 else many or one + 's'}"
 
 
+def _asked_words(text: str, *also: str) -> list[str]:
+    """The words of a text argument that name something, without "my", "the", and `also`."""
+    small = {"a", "an", "my", "our", "the", *also}
+    return [w for w in re.findall(r"\w+", text.casefold()) if w not in small]
+
+
 def _limit(args: Mapping[str, Any]) -> int:
     return int(args.get("limit", DEFAULT_LIMIT))
 
@@ -364,8 +370,7 @@ def waiting(brain: Brain, args: Mapping[str, Any], where: Where, hub_: Hub) -> D
 def notes_tool(brain: Brain, args: Mapping[str, Any], where: Where, hub_: Hub) -> Data:
     """Kept lines only: what Hugo proposes is not the owner's note yet."""
     about = str(args.get("note") or "")
-    small = {"a", "an", "my", "our", "the"}
-    words = [w for w in re.findall(r"\w+", about.casefold()) if w not in small]
+    words = _asked_words(about)
     kept = [n for n in notes(brain) if n.kept]
 
     def fits(note: Note, line: Line) -> bool:
@@ -501,12 +506,20 @@ def _next(days: int | None, due: str | None, where: Where) -> str:
 
 def holdings(brain: Brain, args: Mapping[str, Any], where: Where, hub_: Hub) -> Data:
     page = hub_.money
-    account = str(args.get("account", "")).casefold()
-    accounts = [a for a in page.accounts if not account or account in a.name.casefold()]
+    account = str(args.get("account", ""))
+    # The plan copies the question's words, so "brokerage account" must find "Brokerage".
+    words = _asked_words(account, "account", "accounts")
+    accounts = [a for a in page.accounts if all(w in a.name.casefold() for w in words)]
+    if not accounts:  # not by its name: "my brokerage account" may be named after the broker
+        accounts = [
+            a
+            for a in page.accounts
+            if all(w in f"{a.name} {a.kind_name}".casefold() for w in words)
+        ]
     data = Data(
         "holdings",
-        "Holdings and cash" + (f": {args['account']}" if account else ""),
-        empty="No holdings match." if account else "No holdings yet.",
+        "Holdings and cash" + (f": {account}" if account else ""),
+        empty="No account by that name." if account else "No holdings yet.",
     )
     data.columns = ["Account", "Holding", "Shares", "Value"]
     data.numeric = [2, 3]

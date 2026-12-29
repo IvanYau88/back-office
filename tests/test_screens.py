@@ -196,6 +196,34 @@ def test_tool_arguments_filter(world: Brain) -> None:
     assert {row[0] for row in held.rows} == {"Roth IRA"}
 
 
+@pytest.mark.parametrize(
+    ("asked", "found"),
+    [
+        ("brokerage account", {"Brokerage"}),
+        ("my brokerage accounts", {"Brokerage"}),
+        ("Roth IRA account", {"Roth IRA"}),
+        ("cash account", {"Cash Plus"}),
+        ("my accounts", {"Brokerage", "Roth IRA", "Cash Plus"}),
+        ("Fidelity account", set()),
+    ],
+)
+def test_an_account_is_found_as_the_question_words_it(
+    world: Brain, asked: str, found: set[str]
+) -> None:
+    plan = Plan(True, "none", "stack", (Step("table", "holdings", {"account": asked}),))
+    (held,) = run_tools(world, plan, WHERE)
+    assert {row[0] for row in held.rows} == found
+    if not found:
+        assert held.reply_facts()["nothing"] == "No account by that name."
+
+
+def test_an_account_named_after_its_broker_is_found_by_its_kind(world: Brain) -> None:
+    world.conn.execute("UPDATE money_accounts SET name = 'Fidelity' WHERE name = 'Brokerage'")
+    plan = Plan(True, "none", "stack", (Step("table", "holdings", {"account": "brokerage"}),))
+    (held,) = run_tools(world, plan, WHERE)
+    assert {row[0] for row in held.rows} == {"Fidelity"}
+
+
 # --- the reply check ---------------------------------------------------------------------------
 
 FOUND = [{"about": "Mail sort of Dec 15", "figures": {"Emails sorted": "42", "Sent to you": "3"}}]
