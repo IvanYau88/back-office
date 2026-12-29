@@ -503,10 +503,11 @@ def test_cash_is_named_dated_and_split_from_investments(
     total = data.scopes["all"]
     assert total.value is not None
     html = tab.main(data, csrf="t", today="2026-12-16")
-    assert "All accounts added together" in html
-    assert f"Investments <b>{view.whole(total.value - 7250)}</b> + cash <b>$7,250</b>" in html
-    assert "Cash Plus + Checking added together" in html
-    assert "balance on Jan 5, typed in by you" in html
+    assert "Total: investments + cash" in html
+    invested = view.whole(total.value - 7250)
+    assert f"Invested <b>{invested}</b> · <span>Cash in bank accounts <b>$7,250</b>" in html
+    assert "Counts Cash Plus and Checking" in html
+    assert "You entered this on Jan 5" in html
     assert "A cash balance changed" not in html
 
     # A newer balance shows at once; the total says it follows.

@@ -1032,6 +1032,7 @@ td.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabu
 .solo { margin-bottom: 24px; }
 .hero-k { margin: 0 0 4px; font: 14px/20px var(--sans); color: var(--t2); }
 .split { margin: 8px 0 0; font: 14px/20px var(--sans); color: var(--t2); }
+.split > span { white-space: nowrap; }
 .split b { font: 500 14px/20px var(--mono); color: var(--t1); font-variant-numeric: tabular-nums; }
 .hero { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; }
 .big { font: 500 40px/1 var(--sans); font-variant-numeric: tabular-nums; }

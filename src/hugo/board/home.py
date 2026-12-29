@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from hugo.board.desk import desk_state, last_done, needs_list, state_badge
-from hugo.board.money import _short, _thin, headline_row
+from hugo.board.money import TOTAL, _short, _thin, headline_row
 from hugo.board.page import (
     LABEL_NAMES,
     MARK,
@@ -30,7 +30,7 @@ from hugo.board.page import (
 )
 from hugo.board.views import RESCUED, Decision, Hub, Job
 from hugo.brief.store import MorningBrief
-from hugo.money.view import ALL, MoneyPage, dollars, percent
+from hugo.money.view import ALL, MoneyPage, cash_label, dollars, percent
 from hugo.screens.catalog import MAX_QUESTION
 
 BIG_MOVE = 0.02  # a day's portfolio change, as a share, that leads the headline
@@ -255,7 +255,7 @@ def _brief_money(brief: MorningBrief) -> str:
         else "No new screen matches"
     )
     return (
-        f'<h3 class="sub-h">All accounts, investments and cash together</h3>'
+        f'<h3 class="sub-h">{TOTAL}</h3>'
         f'<div class="big">{_secret(_count(dollars(brief.value)))}'
         f"</div>{change}{stale}"
         '<h3 class="sub-h">Headlines on your holdings</h3>'
@@ -445,10 +445,10 @@ def _portfolio_card(data: Hub, ctx: Context) -> str:
     )
     if page.empty:
         body = '<p class="calm">No accounts yet. Add one on the Money page to start.</p>'
-        return _card("money", "Portfolio", body, link=("/money", "Open Money"), desk=desk)
+        return _card("money", "Total money", body, link=("/money", "Open Money"), desk=desk)
     if page.value is None:
         body = '<p class="calm">The accounts are in. Values show after the first close.</p>'
-        return _card("money", "Portfolio", body, link=("/money", "Open Money"), desk=desk)
+        return _card("money", "Total money", body, link=("/money", "Open Money"), desk=desk)
     scope = page.scopes.get(ALL)
     big = _secret(_count(dollars(page.value)))
     change = ""
@@ -472,20 +472,21 @@ def _portfolio_card(data: Hub, ctx: Context) -> str:
     when = ""
     if page.prices_day:
         day = datetime.fromisoformat(page.prices_day[:10])
-        when = f"{day:%b %-d} close · all accounts added together"
+        when = f"{day:%b %-d} close · all accounts"
     split = ""
     if scope is not None and scope.cash > 0:
         split = (
-            f'<p class="split">Investments <b>'
+            f'<p class="split">Invested <b>'
             f"{_secret(_e(dollars(page.value - scope.cash)), '$•••')}</b> "
-            f"+ cash <b>{_secret(_e(dollars(scope.cash)), '$•••')}</b></p>"
+            f"· <span>{_e(cash_label(page.accounts))} "
+            f"<b>{_secret(_e(dollars(scope.cash)), '$•••')}</b></span></p>"
         )
     body = (
         f'<div class="big money-big">{big}{toggle}</div>{split}{change}{stale}'
         f"{spark(scope.series if scope is not None else page.series)}"
         f'<p class="meta">{_e(when)}</p>'
     )
-    return _card("money", "Portfolio", body, link=("/money", "Open Money"), desk=desk)
+    return _card("money", "Total money", body, link=("/money", "Open Money"), desk=desk)
 
 
 # --- Email ------------------------------------------------------------------------------------

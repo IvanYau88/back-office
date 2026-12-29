@@ -55,6 +55,12 @@ def whole(value: float, *, sign: bool = False) -> str:
     return f"+{text}" if sign and round(value) > 0 else text
 
 
+def cash_label(accounts: Sequence[AccountRow]) -> str:
+    """The name of all accounts' cash: a brokerage's own cash is not in a bank."""
+    in_bank = all(a.kind == AccountKind.CASH.value or not a.cash for a in accounts)
+    return "Cash in bank accounts" if in_bank else "Cash"
+
+
 def account_label(account: AccountRow | holdings.Account) -> str:
     """An account's name, with its kind only when the name does not already say it."""
     kind = account.kind_name if isinstance(account, AccountRow) else KIND_NAMES[account.kind]

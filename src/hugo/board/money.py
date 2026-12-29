@@ -22,6 +22,7 @@ from hugo.money.view import (
     Scope,
     TargetRow,
     Targets,
+    cash_label,
     dollars,
     percent,
     rate,
@@ -227,21 +228,25 @@ def picker(page: MoneyPage, chosen: Scope) -> str:
     )
 
 
+TOTAL = "Total: investments + cash"
+
+
 def _typed(as_of: str | None) -> str:
     """Where a cash balance comes from: Hugo has no link to a bank."""
-    return f" on {_short(as_of)}, typed in by you" if as_of else ""
+    return f"You entered this on {_short(as_of)}" if as_of else "No balance entered yet"
 
 
 def _what(page: MoneyPage, scope: Scope, value: float) -> tuple[str, str]:
     """What the big number is, and the investments and cash in it."""
     if scope.kind == AccountKind.CASH.value:
-        return f"{scope.name} balance{_typed(scope.cash_as_of)}", ""
-    label = "All accounts added together" if scope.kind is None else f"{scope.name} value"
+        return f"{scope.name} balance · {_typed(scope.cash_as_of)}", ""
+    label = TOTAL if scope.kind is None else f"{scope.name} value"
     split = ""
     if scope.cash > 0:
+        cash = cash_label(page.accounts) if scope.kind is None else "Cash"
         split = (
-            f'<p class="split">Investments <b>{_e(whole(value - scope.cash))}</b> '
-            f"+ cash <b>{_e(whole(scope.cash))}</b></p>"
+            f'<p class="split">Invested <b>{_e(whole(value - scope.cash))}</b> · '
+            f"<span>{_e(cash)} <b>{_e(whole(scope.cash))}</b></span></p>"
         )
     if scope.kind is None and abs(sum(a.cash or 0.0 for a in page.accounts) - scope.cash) >= 0.01:
         split += '<p class="src">A cash balance changed. This total follows at the next update.</p>'
@@ -295,7 +300,7 @@ def _fund_meter(fund: Meter, names: Sequence[str]) -> str:
     goal = fund.goal or 0.0
     share = fund.value / goal if goal else 1.0
     said = f"{whole(fund.value)} of {whole(goal)} target"
-    whose = f"{' + '.join(names)} added together" if len(names) > 1 else names[0]
+    whose = f"Counts {' and '.join(names)}"
     return (
         f'<div class="acct-row"><span>{_e(fund.label)}</span>'
         f'<span class="mono">{_e(said)}</span></div>{meter(share, said)}'
@@ -337,10 +342,7 @@ def accounts_panel(page: MoneyPage) -> str:
                 if account.apy is not None
                 else '<span class="stamp">no APY entered</span>'
             )
-            typed = (
-                f"balance{_typed(account.cash_as_of)}" if account.cash_as_of else "no balance yet"
-            )
-            body = f'<span class="stamp">{_e(typed)}</span>{apy}'
+            body = f'<span class="stamp">{_e(_typed(account.cash_as_of))}</span>{apy}'
         elif account.gain_pct is not None:
             body = (
                 f'<span class="chg {_tone(account.gain_pct)}">'
@@ -631,4 +633,4 @@ def portfolio_stat(page: MoneyPage) -> str:
     )
 
 
-__all__ = ["main", "portfolio_stat"]
+__all__ = ["TOTAL", "main", "portfolio_stat"]
