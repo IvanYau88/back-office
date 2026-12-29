@@ -26,7 +26,9 @@
 
   // Runs in <head>, before the page paints: the page enters with one short fade and rise
   // (board.css), and hidden balances never flash.
-  if (!reduced.matches) root.classList.add("enter");
+  // A page that reloads itself while Hugo works stays still.
+  const reloads = document.querySelector('meta[http-equiv="refresh"]');
+  if (!reduced.matches && !reloads) root.classList.add("enter");
   const HIDE = "hub-hide-balances";
   if (kept(HIDE) === "1") root.classList.add("hide-money");
 

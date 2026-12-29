@@ -83,6 +83,10 @@ class ModelBackend(Protocol):
         self, messages: Sequence[Message], schema: Mapping[str, Any], *, think: bool
     ) -> RawReply: ...
 
+    def with_picture(self, message: Message, png: str) -> Message:
+        """`message` with a base64 PNG beside its text, as this server takes it."""
+        ...
+
 
 def make_backend(config: ModelConfig) -> ModelBackend:
     """The backend `config` names. Its URL is checked again here, as a loopback address."""
@@ -157,6 +161,9 @@ class OllamaBackend:
         if not isinstance(tags.get("models", []), list):
             raise ModelMissingError(not_ollama)
         return tags
+
+    def with_picture(self, message: Message, png: str) -> Message:
+        return {**message, "images": [png]}
 
     def chat(
         self, messages: Sequence[Message], schema: Mapping[str, Any], *, think: bool
@@ -264,6 +271,10 @@ class LlamaServerBackend:
         if not isinstance(tokens, list):
             raise ModelError("llama-server's tokenize answer has no tokens")
         return len(tokens)
+
+    def with_picture(self, message: Message, png: str) -> Message:
+        image = {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{png}"}}
+        return {**message, "content": [image, {"type": "text", "text": message["content"]}]}
 
     def chat(
         self, messages: Sequence[Message], schema: Mapping[str, Any], *, think: bool

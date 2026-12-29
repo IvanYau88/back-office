@@ -80,6 +80,7 @@ ICONS = {
     "mail": '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
     "brief": '<rect x="3" y="7" width="18" height="13" rx="2"/>'
     '<path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2M3 13h18"/>',
+    "target": '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/>',
     "note": '<path d="M6 3h9l4 4v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/>'
     '<path d="M9 9h5M9 13h6M9 17h4"/>',
     "wallet": '<path d="M19 7V5a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 '
@@ -946,7 +947,9 @@ def _hugo_tools(view: AskView, ctx: Context) -> str:
         '<nav class="hv-tools" id="hv-tools" aria-label="Conversations">'
         f'<a class="btn quiet small" id="hist-link" href="/ask?all=1{where}" '
         'title="This conversation in full, and past ones">'
-        f"{_icon('lines')}History</a>{fresh}</nav>"
+        f"{_icon('lines')}History</a>"
+        '<a class="btn quiet small" href="/point" title="I ring what to press on your screen">'
+        f"{_icon('target')}Show me where</a>{fresh}</nav>"
     )
 
 

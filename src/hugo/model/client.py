@@ -129,11 +129,15 @@ class ModelClient:
         think: bool | None = None,
         boundary_key: Secret | None = None,
         log_output: bool = True,
+        picture: str | None = None,
+        trace_input: bool = True,
     ) -> Decision:
         """One checked decision. `boundary_key` replaces the install's key for this call only,
         so a caller can rerun an input under other keys to see how stable its answer is.
         With `log_output` false, raw_log gets the answer's keys only, never its values: for an
-        answer that may quote what the owner typed."""
+        answer that may quote what the owner typed. `picture` is a base64 PNG the model sees
+        with the input; no record ever holds it. With `trace_input` false, the trace gets the
+        input's keys only: for an input that holds what is on the owner's screen."""
         info = self.verify_local(run)
         thinking = skill.thinking if think is None else think
         if thinking and info.supports_thinking is False:
@@ -147,6 +151,8 @@ class ModelClient:
         messages = build_messages(
             skill, payload, recall=recall, delimiter=delimiter, example_delimiter=shown
         )
+        if picture is not None:
+            messages[-1] = self._backend.with_picture(messages[-1], picture)
         if contains_boundary(payload, delimiter) or contains_boundary(payload, shown):
             problem = "the input contains its own data boundary code, so it could end its block"
             self._log_check_failed(run, item_ref, 0, 1)  # attempt 0: before any model call
@@ -172,7 +178,7 @@ class ModelClient:
         self._trace(
             run,
             skill=skill,
-            payload=payload,
+            payload=payload if trace_input else {"input_keys": sorted(payload)},
             recall=recall,
             item_ref=item_ref,
             thinking=thinking,

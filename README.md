@@ -484,6 +484,33 @@ The first measurements are in [`docs/screen-plans-eval-2026-12-16.md`](docs/scre
 ![An Ask Hugo answer with made-up data](docs/hub-ask-portfolio-dark.png)
 To try it in a browser on made-up data with the real local model, run `uv run python -m tests.board_demo --worker`.
 
+## Notes
+
+The Notes page keeps short linked notes about people, projects, and plans.
+The owner writes a line there, or keeps one Hugo proposes; nothing is used before it is kept.
+Every night at `[runtime] notes_at` (03:15, after the mail sort) the `notes-nightly` timer proposes lines from what is already in `state.db`: one for each open job application, in code's words, and at most one sentence from each important or personal email of the last 30 days.
+For an email the model only picks the number of a sentence (`skills/note-line.md`); code copies it, and code refuses login codes and links whatever the model picks.
+Each line shows where it came from and can be edited or deleted, and a line that was dismissed is not proposed again.
+Kept notes are written as Markdown to `data/notes/`, with links between notes that name each other; edit them on the page, because the next change writes the files again.
+Ask Hugo reads the kept notes with its `notes` tool.
+An unedited email line stays the sender's words: Hugo says it is there and shows it in a card, but does not repeat it as its own.
+
+## Show me where
+
+On the Show me where page (from Ask Hugo) the owner says what they want to do in a program, brings that window to the front, and Hugo draws rings around the control to press.
+Hugo never clicks or types: `src/hugo/point/` holds no code that can.
+
+- The worker waits five seconds, looks once at the window in front, and drops an ask that is more than 45 seconds old.
+- Code checks the window before anything in it is read, and its pages before the model sees anything (`point/policy.py`): The Hub, email, banking, and password programs and sites are refused, and so are a window with a password field and a browser whose address cannot be read.
+  The list cannot name every bank or mail site, so add a missing one there.
+- The model picks one number from the names of the window's controls (`skills/point-control.md`).
+  Only when none fits does code take a picture of that window alone, for the local model to find a place in (`skills/point-picture.md`).
+- The picture stays in memory, and no file, log, or trace holds it or a control's name.
+  The table `points` keeps the owner's own words and how each look ended.
+- It works through Windows' own PowerShell from WSL (`point/*.ps1`), with nothing to install.
+
+On 70 made-up screens the list alone was right 68 times, and the picture alone 68 times.
+
 ## Money
 
 Hugo tracks the holdings you type in, prices them once a day, and computes the numbers with QuantStats on this PC.
@@ -618,6 +645,9 @@ src/hugo/
   board/                    Stage 6d: The Hub, the private board (server, views, page, static/)
   money/net.py              the only code that fetches prices and market news
   money/                    holdings, prices, QuantStats metrics, the screen, news, and the daily job
+  brief/                    the morning brief on Home: its rows, figures, opening line, and store
+  notes/                    the owner's notes: the store, the nightly proposals, the Markdown files
+  point/                    Show me where: the window policy, the look, the rings, and the worker's job
   screens/                  Ask Hugo's screen plans: catalog, tools, planner, render, and the worker's job
   voice/                    a call on The Hub: the voice service, speech, the board's client, spoken replies
   wiring.py                 build the model, mail, and Discord clients from the config

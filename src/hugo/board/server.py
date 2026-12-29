@@ -49,6 +49,7 @@ from hugo.board.page import (
     money_page,
     settings_page,
 )
+from hugo.board.point import point_page
 from hugo.board.views import Hub, hub, mail_row
 from hugo.board.voice import (
     HUSH,
@@ -78,6 +79,7 @@ from hugo.notes.store import (
     owner_line,
     remove,
 )
+from hugo.point.store import POINT_SKILL, PointError, add_point, points
 from hugo.runtime.actions import action, approve, reject
 from hugo.runtime.store import RUNTIME_SKILL, mark_shown, outbox
 from hugo.runtime.wake import wake, wake_path
@@ -126,7 +128,7 @@ SECURITY_HEADERS = {
 _DECISION = re.compile(r"/decisions/(?P<kind>[ame])(?P<id>[1-9]\d{0,9})")
 _NOTE = re.compile(r"/notes/(?P<id>[1-9]\d{0,9})")
 _EMAIL = re.compile(r"/email/(?P<id>[1-9]\d{0,9})")
-PAGES = ("/", "/decisions", "/ask", "/email", "/jobs", "/money", "/notes", "/settings")
+PAGES = ("/", "/decisions", "/ask", "/email", "/jobs", "/money", "/notes", "/point", "/settings")
 MONEY_FORMS = ("/money/account", "/money/buy", "/money/sell", "/money/cash")
 VOICE = "/ask/voice"  # POST one utterance; GET .../status, .../reply, .../hush
 SAMPLE = "/settings/voice/sample"  # GET ?v=<a listed voice's key>: its sample, by fixed name
@@ -421,6 +423,8 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                 brief = load_brief(brain, today) if path == "/" else None
                 picked = _number(args.get("m")) if path == "/email" else None
                 opened = mail_row(brain, picked) if picked is not None else None
+                if path == "/point":
+                    return point_page(data, ctx, points(brain))
                 if path == "/notes":
                     return notes_page(
                         data,
@@ -506,7 +510,8 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                     self._plain(HTTPStatus.NOT_FOUND, "not found\n")
 
         def _record_post(self, session: Session, path: str, form: dict[str, str]) -> bool:
-            """A form on one email or on the notes. False when the path is neither."""
+            """A form on one email, on the notes, or on Show me where. False when the path is
+            none of them."""
             email, note = _EMAIL.fullmatch(path), _NOTE.fullmatch(path)
             if email is not None:
                 # "Not right" on a sorted email: the owner's label, as a correction.
@@ -518,6 +523,14 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
             elif note is not None or path == "/notes/add":
                 shown, session.flash = self._note(note, form)
                 self._redirect(f"/notes?n={shown}" if shown else "/notes")
+            elif path == "/point":
+                try:
+                    with app.brain() as brain, brain.run(POINT_SKILL, dry_run=False) as run:
+                        add_point(brain, run, form.get("goal", ""), now=app.clock())
+                    app.wake_worker()
+                except PointError as exc:
+                    session.flash = ("bad", str(exc).capitalize() + ".")
+                self._redirect("/point")
             else:
                 return False
             return True

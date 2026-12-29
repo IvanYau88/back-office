@@ -57,6 +57,14 @@ This file is the project's committed home for project-intrinsic agent knowledge:
   `catalog`, `tools`, `render`, and `store` are the board's side and never import `hugo.model`; the skill's schema must equal `catalog.plan_schema()`.
   The skill loader keeps only numbered lines of a Steps section, so anything the model must read there, such as the catalog, is a numbered step.
   `hugo screens eval` measures the planner on `evals/screen-questions/` against a made-up world (`uv run python -m tests.board_demo --world DIR`), never the real `state.db`.
+- Notes (`src/hugo/notes/`): the job only proposes, and only the owner keeps a line, which the schema enforces for lines from mail.
+  An unedited email line is the sender's words, guarded by `provenance.py`; an owner's line or edit is not.
+- Show me where (`src/hugo/point/`) points and never acts: add no code that clicks, types, or moves the mouse or the focus (`tests/test_point.py` checks), until the owner approves the clicking stage.
+  `policy.py` runs before a window is read and again before a picture; the picture and the control names never reach a file, a log, or a trace (`trace_input=False`).
+  Its PowerShell scripts take whole numbers only.
+  Try it on your own test window (a guest browser profile), never on the owner's screen.
+- The worker reads `skills/*.md` fresh on each run but keeps its Python in memory, and the board reads `static/` live: after changing a skill together with code, restart the services at once.
+  `code_last = true` in a skill puts the boundary code just before the input, so the server can reuse the unchanged start; check it with `scripts/experiments/hidden_orders.py` before using it on another skill.
 - Hugo is user-agnostic: code, stored values, prompts, docs, tests, and `hugo.toml` say "the owner" or `owner`, never a person's name.
   The owner's name lives only in `state.db`'s `owner` table (`hugo setup`), and only text for people and skill `{owner}` placeholders show it.
   `src/hugo/legacy.py` holds the old stored names, for migration 4 and old eval runs; never add a name anywhere else.

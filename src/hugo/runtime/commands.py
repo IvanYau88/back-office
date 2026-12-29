@@ -19,6 +19,7 @@ from hugo.notify.discord import DiscordBot
 from hugo.notify.dispatch import dispatch, recover_sending, summary
 from hugo.notify.policy import TEST_MESSAGE, NotifyPolicyError
 from hugo.notify.reactions import poll_reactions
+from hugo.point.job import PointJob
 from hugo.runtime.actions import ActionJob, actions, approve, reject
 from hugo.runtime.attention import ReactionJob
 from hugo.runtime.clock import iso, parse_iso, system_clock
@@ -156,6 +157,7 @@ def _worker(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
                 open_model=lambda b: model_client(config, b),
             ),
             EventKind.NOTES_NIGHTLY: NotesJob(config, open_model=lambda b: model_client(config, b)),
+            EventKind.POINT_SCREEN: PointJob(config, open_model=lambda b: model_client(config, b)),
             EventKind.ASK_QUESTION: AskJob(config, open_model=lambda b: model_client(config, b)),
             EventKind.MONEY_BRIEF: MoneyBriefJob(
                 config,
