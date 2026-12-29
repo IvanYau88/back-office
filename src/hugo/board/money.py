@@ -227,13 +227,36 @@ def picker(page: MoneyPage, chosen: Scope) -> str:
     )
 
 
+def _typed(as_of: str | None) -> str:
+    """Where a cash balance comes from: Hugo has no link to a bank."""
+    return f" on {_short(as_of)}, typed in by you" if as_of else ""
+
+
+def _what(page: MoneyPage, scope: Scope, value: float) -> tuple[str, str]:
+    """What the big number is, and the investments and cash in it."""
+    if scope.kind == AccountKind.CASH.value:
+        return f"{scope.name} balance{_typed(scope.cash_as_of)}", ""
+    label = "All accounts added together" if scope.kind is None else f"{scope.name} value"
+    split = ""
+    if scope.cash > 0:
+        split = (
+            f'<p class="split">Investments <b>{_e(whole(value - scope.cash))}</b> '
+            f"+ cash <b>{_e(whole(scope.cash))}</b></p>"
+        )
+    if scope.kind is None and abs(sum(a.cash or 0.0 for a in page.accounts) - scope.cash) >= 0.01:
+        split += '<p class="src">A cash balance changed. This total follows at the next update.</p>'
+    return label, split
+
+
 def hero(page: MoneyPage, scope: Scope, today: str) -> str:
     if scope.value is None:
         return '<p class="empty">No values yet: the daily job computes them.</p>'
+    label, split = _what(page, scope, scope.value)
     parts = [f'<span class="big">{_e(whole(scope.value))}</span>']
     if scope.kind == AccountKind.CASH.value:
         fund = page.fund
-        if fund is not None and fund.goal:
+        # The target covers all cash, so it is measured here only when this is all of it.
+        if fund is not None and fund.goal and fund.value == scope.value:
             tone = "good" if scope.value >= fund.goal else ""
             parts.append(
                 f'<span class="chg {tone}">{_e(whole(scope.value))} of '
@@ -263,14 +286,21 @@ def hero(page: MoneyPage, scope: Scope, today: str) -> str:
     # The line is what was paid in; with cash in the scope it counts the cash too, and says so.
     name = "cost + cash" if scope.holdings and scope.cash > 0 else "cost"
     chart = value_chart(scope.series, cost_line=bool(scope.holdings), cost_name=name)
-    return f'<div class="hero">{"".join(parts)}</div>{chart}'
+    return (
+        f'<p class="hero-k">{_e(label)}</p><div class="hero">{"".join(parts)}</div>{split}{chart}'
+    )
 
 
-def _fund_meter(fund: Meter) -> str:
+def _fund_meter(fund: Meter, names: Sequence[str]) -> str:
     goal = fund.goal or 0.0
     share = fund.value / goal if goal else 1.0
     said = f"{whole(fund.value)} of {whole(goal)} target"
-    return f'{meter(share, said)}<span class="src">{_e(said)} · <b>{_e(fund.source)}</b></span>'
+    whose = f"{' + '.join(names)} added together" if len(names) > 1 else names[0]
+    return (
+        f'<div class="acct-row"><span>{_e(fund.label)}</span>'
+        f'<span class="mono">{_e(said)}</span></div>{meter(share, said)}'
+        f'<span class="src">{_e(whose)} · target is <b>{_e(fund.source)}</b></span>'
+    )
 
 
 def _roth_meter(roth: Meter) -> str:
@@ -292,7 +322,7 @@ def _roth_meter(roth: Meter) -> str:
 
 
 def accounts_panel(page: MoneyPage) -> str:
-    cash_ids = [a.id for a in page.accounts if a.kind == AccountKind.CASH.value]
+    cash_names = [a.name for a in page.accounts if a.kind == AccountKind.CASH.value]
     items = []
     for account in page.accounts:
         value = whole(account.value) if account.value is not None else "-"
@@ -303,13 +333,14 @@ def accounts_panel(page: MoneyPage) -> str:
         if account.kind == AccountKind.CASH.value:
             apy = (
                 f'<span class="stamp" title="as of {_e(_day(account.apy_as_of or ""))}">'
-                f"{_e(rate(account.apy))} APY · emergency fund</span>"
+                f"{_e(rate(account.apy))} APY</span>"
                 if account.apy is not None
-                else '<span class="stamp">emergency fund · no APY entered</span>'
+                else '<span class="stamp">no APY entered</span>'
             )
-            body = apy
-            if page.fund is not None and account.id == cash_ids[-1]:
-                body += _fund_meter(page.fund)
+            typed = (
+                f"balance{_typed(account.cash_as_of)}" if account.cash_as_of else "no balance yet"
+            )
+            body = f'<span class="stamp">{_e(typed)}</span>{apy}'
         elif account.gain_pct is not None:
             body = (
                 f'<span class="chg {_tone(account.gain_pct)}">'
@@ -318,6 +349,8 @@ def accounts_panel(page: MoneyPage) -> str:
         else:
             body = '<span class="stamp">no cost yet</span>'
         items.append(f'<div class="acct">{head}{body}</div>')
+    if page.fund is not None:
+        items.append(f'<div class="acct">{_fund_meter(page.fund, cash_names)}</div>')
     if page.roth is not None:
         items.append(f'<div class="acct">{_roth_meter(page.roth)}</div>')
     return (

@@ -255,7 +255,8 @@ def _brief_money(brief: MorningBrief) -> str:
         else "No new screen matches"
     )
     return (
-        f'<h3 class="sub-h">Money</h3><div class="big">{_secret(_count(dollars(brief.value)))}'
+        f'<h3 class="sub-h">All accounts, investments and cash together</h3>'
+        f'<div class="big">{_secret(_count(dollars(brief.value)))}'
         f"</div>{change}{stale}"
         '<h3 class="sub-h">Headlines on your holdings</h3>'
         + (
@@ -470,9 +471,17 @@ def _portfolio_card(data: Hub, ctx: Context) -> str:
     )
     when = ""
     if page.prices_day:
-        when = f"{datetime.fromisoformat(page.prices_day[:10]):%b %-d} close · all accounts"
+        day = datetime.fromisoformat(page.prices_day[:10])
+        when = f"{day:%b %-d} close · all accounts added together"
+    split = ""
+    if scope is not None and scope.cash > 0:
+        split = (
+            f'<p class="split">Investments <b>'
+            f"{_secret(_e(dollars(page.value - scope.cash)), '$•••')}</b> "
+            f"+ cash <b>{_secret(_e(dollars(scope.cash)), '$•••')}</b></p>"
+        )
     body = (
-        f'<div class="big money-big">{big}{toggle}</div>{change}{stale}'
+        f'<div class="big money-big">{big}{toggle}</div>{split}{change}{stale}'
         f"{spark(scope.series if scope is not None else page.series)}"
         f'<p class="meta">{_e(when)}</p>'
     )

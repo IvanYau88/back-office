@@ -523,20 +523,22 @@ def holdings(brain: Brain, args: Mapping[str, Any], where: Where, hub_: Hub) -> 
     )
     data.columns = ["Account", "Holding", "Shares", "Value"]
     data.numeric = [2, 3]
-    total = cash = 0.0
+    invested = cash = 0.0
     for a in accounts:
         for lot in a.lots:
             shares = f"{lot.shares:,.4f}".rstrip("0").rstrip(".")
             worth = dollars(lot.value) if lot.value is not None else "no price"
             data.rows.append([a.name, lot.ticker, shares, worth])
+            invested += lot.value or 0.0
         if a.cash is not None:
-            data.rows.append([a.name, "Cash", "", dollars(a.cash)])
+            data.rows.append([a.name, f"Cash on {_day(a.cash_as_of, where)}", "", dollars(a.cash)])
             cash += a.cash
         if a.value is not None:
             data.counts.append(Count(a.name, a.value, dollars(a.value)))
-            total += a.value
     if accounts:
-        data.stats = [Stat("Value", dollars(total)), Stat("Cash", dollars(cash))]
+        data.stats = [Stat("Investments", dollars(invested)), Stat("Cash", dollars(cash))]
+        if invested and cash:
+            data.stats.append(Stat("Investments and cash together", dollars(invested + cash)))
         gains = [a.gain for a in accounts if a.gain is not None]
         if gains:
             data.stats.append(Stat("Gain against cost", dollars(sum(gains), sign=True)))

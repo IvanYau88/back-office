@@ -174,7 +174,7 @@ def test_every_tool_fetches_from_the_made_up_world(world: Brain) -> None:
     by_tool = {d.tool: d for d in found}
     assert by_tool["sort_counts"].stats[0].text == "8"
     assert by_tool["applications"].facts()["Open"] == "6"
-    assert by_tool["holdings"].stats[0].label == "Value"
+    assert by_tool["holdings"].stats[0].label == "Investments"
     assert by_tool["value_history"].series
     assert {h.title for h in by_tool["headlines"].items} >= {"Oil major raises its dividend"}
 

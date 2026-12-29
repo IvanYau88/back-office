@@ -208,6 +208,7 @@ class Scope:
     targets: Targets | None
     apy: float | None = None
     cash: float = 0.0  # cash held in the scope at the newest close
+    cash_as_of: str | None = None  # a cash account's: the day its typed-in balance is from
 
 
 @dataclass
@@ -325,7 +326,10 @@ def money(
                 lots=rows,
                 cash=entries[-1].amount if entries else None,
                 cash_as_of=entries[-1].as_of.isoformat() if entries else None,
-                value=named.get("value"),
+                # A cash account is worth what the owner last typed in, before the next close too.
+                value=entries[-1].amount
+                if entries and account.kind is AccountKind.CASH
+                else named.get("value"),
                 gain=named.get("gain") if named.get("cost") else None,
                 gain_pct=named.get("gain_pct"),
                 apy=apys[account.id].apy if account.id in apys else None,
@@ -450,6 +454,8 @@ def _scopes(  # noqa: PLR0917 - what money() already read, passed on rather than
         if key != ALL:
             account = next(a for a in page.accounts if str(a.id) == key)
             scope.apy = account.apy
+            if account.kind == AccountKind.CASH.value:
+                scope.value, scope.cash_as_of = account.value, account.cash_as_of
 
 
 def _series(

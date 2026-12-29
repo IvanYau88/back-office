@@ -489,3 +489,31 @@ def test_one_accounts_page_says_its_ideas_cover_all_accounts(
     assert "found by code · not advice" in every
     one = tab.main(data, csrf="t", today="2026-12-16", account=str(accounts["broker"].id))
     assert "found by code · all accounts · not advice" in one
+
+
+def test_cash_is_named_dated_and_split_from_investments(
+    brain: Brain, money_config: AppConfig
+) -> None:
+    accounts = portfolio(brain)
+    run = brain.start_run(holdings.MONEY_SKILL, dry_run=False)
+    checking = holdings.add_account(brain, run, "Checking", "cash")
+    holdings.set_cash(brain, run, checking, amount="1,000", as_of="2026-01-05", today=TODAY)
+    daily(brain, money_config)
+    data = page(brain)
+    total = data.scopes["all"]
+    assert total.value is not None
+    html = tab.main(data, csrf="t", today="2026-12-16")
+    assert "All accounts added together" in html
+    assert f"Investments <b>{view.whole(total.value - 7250)}</b> + cash <b>$7,250</b>" in html
+    assert "Cash Plus + Checking added together" in html
+    assert "balance on Jan 5, typed in by you" in html
+    assert "A cash balance changed" not in html
+
+    # A newer balance shows at once; the total says it follows.
+    holdings.set_cash(brain, run, checking, amount="400", as_of=TODAY, today=TODAY)
+    data = page(brain)
+    assert data.scopes[str(checking.id)].value == 400
+    assert "A cash balance changed" in tab.main(data, csrf="t", today="2026-12-16")
+    assert data.scopes[str(accounts["broker"].id)].cash_as_of is None
+    own = tab.main(data, csrf="t", today="2026-12-16", account=str(checking.id))
+    assert "$400 of $5,000 target" not in own  # the target covers both cash accounts
