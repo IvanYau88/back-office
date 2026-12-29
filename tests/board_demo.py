@@ -32,7 +32,7 @@ from hugo.runtime.worker import Worker
 from hugo.screens.job import AskJob
 from hugo.secret import Secret
 from hugo.wiring import model_client
-from tests.board_world import ZONE, seed, seed_hostile
+from tests.board_world import ZONE, seed, seed_hostile, seed_notes
 from tests.fakes import make_config
 from tests.money_world import seed_money
 
@@ -63,6 +63,7 @@ def make_world(folder: Path, *, port: int, now: datetime, hostile: bool = False)
         ensure_timers(brain, config, now=now)
         with brain.run("money-brief", dry_run=False) as run:
             write_brief(brain, run, config, None, now=now)
+        seed_notes(brain, now=now)
     finally:
         brain.close()
     return config

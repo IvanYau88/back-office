@@ -112,6 +112,7 @@ class RuntimeConfig:
 
     time_zone: str = "UTC"  # an IANA name, such as "America/Chicago"
     nightly_triage: str = "02:30"  # local time, HH:MM
+    notes_at: str = "03:15"  # local time: Hugo proposes lines for the owner's notes
     poll_minutes: int = 5  # how often the inbox is checked for new mail
     lease_seconds: int = 90  # a worker that misses heartbeats this long can be taken over
 
@@ -121,6 +122,7 @@ class RuntimeConfig:
         except (ZoneInfoNotFoundError, ValueError) as exc:
             raise ConfigError(f"[runtime] time_zone {self.time_zone!r} is not a time zone") from exc
         local_time(self.nightly_triage)
+        local_time(self.notes_at)
         if not 1 <= self.poll_minutes <= 1440:
             raise ConfigError("[runtime] poll_minutes must be 1 to 1440")
         if not 30 <= self.lease_seconds <= 3600:
@@ -355,7 +357,9 @@ _KNOWN_KEYS: dict[str, frozenset[str]] = {
     "paths": frozenset({"data_dir", "skills_dir", "env_file"}),
     "mail": frozenset({"host", "timeout_s"}),
     "triage": frozenset({"inbox_limit", "spam_limit", "history_days", "allow_moves"}),
-    "runtime": frozenset({"time_zone", "nightly_triage", "poll_minutes", "lease_seconds"}),
+    "runtime": frozenset(
+        {"time_zone", "nightly_triage", "notes_at", "poll_minutes", "lease_seconds"}
+    ),
     "notify": frozenset(
         {
             "channel",
@@ -483,6 +487,9 @@ def _runtime(section: dict[str, Any]) -> RuntimeConfig:
         nightly_triage=_str(section, "nightly_triage", "runtime")
         if "nightly_triage" in section
         else default.nightly_triage,
+        notes_at=_str(section, "notes_at", "runtime")
+        if "notes_at" in section
+        else default.notes_at,
         poll_minutes=_pos_int(section, "poll_minutes", "runtime")
         if "poll_minutes" in section
         else default.poll_minutes,

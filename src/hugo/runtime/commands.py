@@ -14,6 +14,7 @@ from hugo.config import AppConfig
 from hugo.jobsearch.followup import FollowupJob
 from hugo.money.daily import MoneyBriefJob, MoneyDailyJob
 from hugo.money.market import YahooMarket
+from hugo.notes.job import NotesJob
 from hugo.notify.discord import DiscordBot
 from hugo.notify.dispatch import dispatch, recover_sending, summary
 from hugo.notify.policy import TEST_MESSAGE, NotifyPolicyError
@@ -154,6 +155,7 @@ def _worker(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
                 open_market=lambda: YahooMarket(config.paths.market_cache),
                 open_model=lambda b: model_client(config, b),
             ),
+            EventKind.NOTES_NIGHTLY: NotesJob(config, open_model=lambda b: model_client(config, b)),
             EventKind.ASK_QUESTION: AskJob(config, open_model=lambda b: model_client(config, b)),
             EventKind.MONEY_BRIEF: MoneyBriefJob(
                 config,

@@ -36,6 +36,7 @@ from hugo.runtime.scheduler import (
     MONEY_BRIEF_TIMER,
     MONEY_DAILY_TIMER,
     NIGHTLY_TIMER,
+    NOTES_TIMER,
     POLL_TIMER,
     InboxStatus,
     ensure_timers,
@@ -134,7 +135,9 @@ def test_default_timers_are_added_once_in_utc_from_the_owners_time(
     nightly = store.timer(brain, NIGHTLY_TIMER)
     assert nightly is not None
     assert nightly.next_due == "2026-12-16T08:30:00Z"  # 02:30 CST
-    assert len(log_changes(brain, "timer_added")) == 4  # triage, poll, and the two money jobs
+    assert (
+        len(log_changes(brain, "timer_added")) == 5
+    )  # triage, poll, notes, two for money
     ensure_timers(brain, runtime_config(config, nightly_triage="03:15"), now=clock())
     changed = store.timer(brain, NIGHTLY_TIMER)
     assert changed is not None
@@ -147,9 +150,16 @@ def test_a_schedule_missed_while_the_pc_was_off_fires_once(brain: Brain, config:
     ensure_timers(brain, runtime_config(config), now=clock())
     clock.advance(days=4, hours=2)  # off for four nightly runs
     report = tick(brain, now=clock(), poll=None)
-    assert sorted(report.fired) == sorted([NIGHTLY_TIMER, MONEY_DAILY_TIMER, MONEY_BRIEF_TIMER])
+    assert sorted(report.fired) == sorted(
+        [NIGHTLY_TIMER, NOTES_TIMER, MONEY_DAILY_TIMER, MONEY_BRIEF_TIMER]
+    )
     assert sorted(e.kind for e in store.events(brain)) == sorted(
-        [EventKind.TRIAGE_NIGHTLY, EventKind.MONEY_DAILY, EventKind.MONEY_BRIEF]
+        [
+            EventKind.TRIAGE_NIGHTLY,
+            EventKind.NOTES_NIGHTLY,
+            EventKind.MONEY_DAILY,
+            EventKind.MONEY_BRIEF,
+        ]
     )  # each once, not once per missed day
     fired = log_changes(brain, "timer_fired")
     assert next(f for f in fired if f["item_ref"] == f"timer:{NIGHTLY_TIMER}")["missed"] == 3
@@ -157,7 +167,7 @@ def test_a_schedule_missed_while_the_pc_was_off_fires_once(brain: Brain, config:
     assert nightly is not None
     assert nightly.next_due == "2026-12-20T08:30:00Z"
     assert tick(brain, now=clock(), poll=None).fired == []
-    assert len(store.events(brain)) == 3
+    assert len(store.events(brain)) == 4
 
 
 def test_an_idle_tick_leaves_no_run(brain: Brain, config: AppConfig) -> None:

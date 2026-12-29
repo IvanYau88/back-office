@@ -681,6 +681,7 @@ def test_later_areas_are_hidden_from_the_rail(board: Board) -> None:
         "Email",
         "Jobs",
         "Money",
+        "Notes",
         "Settings",
         "Status",
     ]

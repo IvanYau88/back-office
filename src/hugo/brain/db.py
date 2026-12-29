@@ -796,6 +796,107 @@ _MONEY_ENTRIES_MIGRATION = f"""
     CREATE INDEX money_contributions_year ON money_contributions (tax_year, account_id);
 """
 
+_NOTES_MIGRATION = (
+    """
+    CREATE TABLE new_events (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        source     TEXT NOT NULL CHECK (source IN ('timer', 'mail', 'owner', 'discord')),
+        source_id  TEXT NOT NULL CHECK (length(source_id) BETWEEN 1 AND 200),
+        kind       TEXT NOT NULL CHECK (kind IN ('triage_nightly', 'new_mail',
+                                                 'action_approved', 'discord_reaction',
+                                                 'application_followup', 'money_daily',
+                                                 'money_brief', 'ask_question',
+                                                 'notes_nightly', 'point_screen')),
+        payload    TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(payload)),
+        status     TEXT NOT NULL CHECK (status IN ('pending', 'running', 'done', 'needs_owner')),
+        attempts   INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+        last_error TEXT CHECK (last_error IS NULL OR length(last_error) <= 200),
+        run_id     TEXT REFERENCES runs (id),
+        created_at TEXT NOT NULL,
+        not_before TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        done_at    TEXT,
+        UNIQUE (source, source_id),
+        CHECK (status IS NOT 'running' OR run_id IS NOT NULL),
+        CHECK ((status IN ('done', 'needs_owner')) = (done_at IS NOT NULL))
+    ) STRICT;
+    INSERT INTO new_events SELECT id, source, source_id, kind, payload, status, attempts,
+        last_error, run_id, created_at, not_before, updated_at, done_at FROM events ORDER BY id;
+    """
+    + _keep_sequence("events")
+    + """
+    DROP TABLE events;
+    ALTER TABLE new_events RENAME TO events;
+    CREATE INDEX events_status ON events (status, not_before);
+
+    CREATE TABLE new_timers (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        name       TEXT NOT NULL UNIQUE CHECK (length(name) BETWEEN 1 AND 80),
+        kind       TEXT NOT NULL CHECK (kind IN ('schedule', 'followup')),
+        action     TEXT NOT NULL CHECK (action IN ('triage_nightly', 'mail_poll',
+                                                   'application_followup', 'money_daily',
+                                                   'money_brief', 'notes_nightly')),
+        recurrence TEXT CHECK (recurrence IS NULL OR json_valid(recurrence)),
+        next_due   TEXT,
+        last_fired TEXT,
+        status     TEXT NOT NULL CHECK (status IN ('active', 'done')),
+        state      TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(state)),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        CHECK ((kind IS 'schedule') = (recurrence IS NOT NULL)),
+        CHECK (status IS NOT 'active' OR next_due IS NOT NULL)
+    ) STRICT;
+    INSERT INTO new_timers SELECT id, name, kind, action, recurrence, next_due, last_fired,
+        status, state, created_at, updated_at FROM timers ORDER BY id;
+    """
+    + _keep_sequence("timers")
+    + """
+    DROP TABLE timers;
+    ALTER TABLE new_timers RENAME TO timers;
+
+    CREATE TABLE notes (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind       TEXT NOT NULL CHECK (kind IN ('person', 'project', 'plan')),
+        title      TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK (length(title) BETWEEN 1 AND 80),
+        created_at TEXT NOT NULL
+    ) STRICT;
+
+    CREATE TABLE note_lines (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        note_id    INTEGER NOT NULL REFERENCES notes (id),
+        text       TEXT NOT NULL CHECK (length(text) <= 300),
+        detail     TEXT NOT NULL DEFAULT '' CHECK (length(detail) <= 200),
+        source     TEXT NOT NULL CHECK (source IN ('owner', 'email', 'application')),
+        source_ref TEXT CHECK (source_ref IS NULL OR length(source_ref) BETWEEN 1 AND 200),
+        status     TEXT NOT NULL CHECK (status IN ('proposed', 'kept')),
+        edited     INTEGER NOT NULL DEFAULT 0 CHECK (edited IN (0, 1)),
+        said_at    TEXT NOT NULL,
+        run_id     TEXT NOT NULL REFERENCES runs (id),
+        decided_at TEXT,
+        CHECK (text <> '' OR detail <> ''),
+        CHECK ((source IS 'owner') = (source_ref IS NULL)),
+        CHECK (source IS NOT 'owner' OR status IS 'kept'),
+        CHECK ((status IS 'kept') = (decided_at IS NOT NULL))
+    ) STRICT;
+    CREATE INDEX note_lines_note ON note_lines (note_id, status);
+
+    CREATE TABLE note_sources (
+        ref    TEXT PRIMARY KEY CHECK (length(ref) BETWEEN 1 AND 200),
+        run_id TEXT NOT NULL REFERENCES runs (id)
+    ) STRICT, WITHOUT ROWID;
+
+    CREATE TABLE points (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        goal       TEXT NOT NULL CHECK (length(goal) BETWEEN 1 AND 200),
+        status     TEXT NOT NULL CHECK (status IN ('pending', 'shown', 'not_there', 'blocked',
+                                                   'failed')),
+        created_at TEXT NOT NULL,
+        done_at    TEXT,
+        CHECK ((status IS 'pending') = (done_at IS NULL))
+    ) STRICT;
+    """
+)
+
 _MIGRATIONS: tuple[str, ...] = (
     # 1: the first schema.
     """
@@ -1223,6 +1324,13 @@ _MIGRATIONS: tuple[str, ...] = (
         created_at TEXT NOT NULL
     ) STRICT, WITHOUT ROWID;
     """,
+    # 21: notes and pointing. A note is a person, project, or plan of the owner's, and its lines
+    # are the owner's own words, a sentence code copied from an email, or an application's
+    # state. The CHECKs hold a line from anywhere but the owner as a proposal until the owner
+    # keeps it. `note_sources` remembers what was looked at, so a dismissed or deleted line is
+    # never proposed again. A point is one "show me where" request; the picture is never
+    # stored. `events` and `timers` take the new kinds, rebuilt with every row and id kept.
+    _NOTES_MIGRATION,
 )
 
 SCHEMA_VERSION = len(_MIGRATIONS)

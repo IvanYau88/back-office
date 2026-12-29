@@ -121,6 +121,7 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
 .rail-nav[data-at="3"] .sel { transform: translateY(162px); }
 .rail-nav[data-at="4"] .sel { transform: translateY(216px); }
 .rail-nav[data-at="5"] .sel { transform: translateY(270px); }
+.rail-nav[data-at="6"] .sel { transform: translateY(324px); }
 .rail-nav.still .sel { transition: none; }
 /* Each item's name is its tooltip, beside the rail. */
 .ri .label { position: absolute; left: calc(100% + 16px); top: 50%; z-index: 2;
@@ -991,6 +992,35 @@ td.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabu
 .mform input:focus, .mform select:focus { outline: 0; border-color: var(--accent); }
 .mform .btn { align-self: flex-start; margin-top: 4px; }
 .mform .hint { color: var(--t3); font-size: 12px; margin: 0; }
+.mform.wide { flex-direction: row; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
+.mform.wide label { flex: 1 1 180px; }
+.mform.wide label.grow { flex: 3 1 320px; }
+.mform.wide .btn { align-self: flex-end; height: 36px; margin: 0; }
+
+/* Notes: a line, its source, and what the owner can do with it. */
+.note-props { margin-bottom: 20px; }
+.note-new { margin-top: 20px; }
+.queue.notes .q { align-items: baseline; }
+.nlines { list-style: none; margin: 0; padding: 0; }
+.nlines li { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px;
+  padding: 16px 24px; border-bottom: 1px solid var(--line); }
+.nlines li:last-child { border-bottom: 0; }
+.nl { min-width: 0; }
+.nl .t { margin-left: 10px; color: var(--t1); }
+.nl .w { margin: 0 0 4px; color: var(--t1); overflow-wrap: anywhere; }
+.nl .chip ~ .w { margin-top: 8px; color: var(--t2); }
+.nl .w .d { display: block; color: var(--t2); }
+.nl .stamp a:hover { color: var(--t1); }
+.nl .stamp a { color: var(--accent); }
+.nlines .actions { flex: none; flex-wrap: nowrap; }
+.nlines li:has(.fix[open]) { flex-wrap: wrap; }
+.nlines li:has(.fix[open]) .actions { flex: 1 1 100%; align-items: flex-end; }
+.nlines .fix[open] { flex: 1; }
+.record .nlines + .sheet-body, .note-links + .sheet-body { border-top: 1px solid var(--line); }
+.note-links { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 0; padding: 14px 24px;
+  border-top: 1px solid var(--line); font-size: 13px; }
+.note-links span { color: var(--t3); }
+.note-links a { color: var(--accent); }
 .mhead { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
 .pick { margin: 0; display: flex; gap: 8px; }
 .pick select { height: 36px; padding: 0 32px 0 12px; border-radius: 8px;
@@ -1126,7 +1156,7 @@ table.lots td.mono { font-family: var(--mono); }
   .rail-foot .ri .label { display: none; }
   .rail-nav { position: fixed; z-index: 20; left: 10px; right: 10px;
     bottom: max(10px, env(safe-area-inset-bottom)); display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 0; padding: 6px; border-radius: 24px;
+    grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 0; padding: 6px; border-radius: 24px;
     background: var(--glass-float); border: 1px solid var(--border);
     box-shadow: var(--highlight), 0 18px 50px rgba(0, 0, 0, .55);
     backdrop-filter: var(--float-blur); -webkit-backdrop-filter: var(--float-blur); }
@@ -1134,15 +1164,18 @@ table.lots td.mono { font-family: var(--mono); }
     align-items: center; justify-content: center; gap: 3px; border-radius: 18px; }
   .rail-nav .ri svg.i { width: 21px; height: 21px; }
   .rail-nav .ri .label { position: static; opacity: 1; transform: none; padding: 0; border: 0;
-    background: none; box-shadow: none; font: 500 10.5px/14px var(--sans); color: inherit; }
+    background: none; box-shadow: none; font: 500 10px/14px var(--sans); color: inherit; }
   .rail-nav .ri:hover { background: none; }
   .badge { top: 3px; right: calc(50% - 22px); }
-  .sel { left: 6px; top: 6px; width: calc((100% - 12px) / 6); height: 56px; border-radius: 18px; }
+  .sel { left: 6px; top: 6px; width: calc((100% - 12px) / 7); height: 56px; border-radius: 18px; }
   .rail-nav[data-at="1"] .sel { transform: translateX(100%); }
   .rail-nav[data-at="2"] .sel { transform: translateX(200%); }
   .rail-nav[data-at="3"] .sel { transform: translateX(300%); }
   .rail-nav[data-at="4"] .sel { transform: translateX(400%); }
   .rail-nav[data-at="5"] .sel { transform: translateX(500%); }
+  .nlines li { flex-direction: column; gap: 10px; padding: 14px 16px; }
+  .note-links { padding: 14px 16px; }
+  .rail-nav[data-at="6"] .sel { transform: translateX(600%); }
   .status-panel { left: auto; right: -4px; bottom: auto; top: calc(100% + 8px);
     width: min(340px, calc(100vw - 20px)); }
   .page { padding: 8px 16px calc(104px + env(safe-area-inset-bottom)); }

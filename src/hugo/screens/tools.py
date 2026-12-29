@@ -7,6 +7,7 @@ The tools reuse the board's and the Money tab's views, so an answer says what th
 opens a network connection.
 """
 
+import re
 import sqlite3
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
@@ -28,6 +29,7 @@ from hugo.brain.store import Brain
 from hugo.jobsearch.store import OPEN_STAGES, applications
 from hugo.money.view import dollars, percent
 from hugo.money.view import headlines as stored_headlines
+from hugo.notes.store import Line, Note, notes
 from hugo.runtime.clock import iso, parse_iso
 from hugo.screens.catalog import ARGS, TOOLS, Plan, Shape
 
@@ -54,6 +56,12 @@ STAGE_TITLES = {
 DEFAULT_LIMIT = 8
 REPLY_ROWS = 3  # rows of a tool the reply sees; the rest are on screen
 MORE = "These rows are only a few of them. The figures count all of them."
+NOTE_TEXT_KEYS = {"owner": "Your words", "email": "Email says", "application": "Role"}
+NOTE_SOURCES = {
+    "owner": "the owner wrote it",
+    "email": "an email",
+    "application": "job tracking",
+}
 WAITING_NAMES = {
     "rescue": "Emails to rescue from spam",
     "label": "Emails to label, I was unsure",
@@ -352,6 +360,50 @@ def waiting(brain: Brain, args: Mapping[str, Any], where: Where, hub_: Hub) -> D
     return data
 
 
+def notes_tool(brain: Brain, args: Mapping[str, Any], where: Where, hub_: Hub) -> Data:
+    """Kept lines only: what Hugo proposes is not the owner's note yet."""
+    about = str(args.get("note") or "")
+    small = {"a", "an", "my", "our", "the"}
+    words = [w for w in re.findall(r"\w+", about.casefold()) if w not in small]
+    kept = [n for n in notes(brain) if n.kept]
+
+    def fits(note: Note, line: Line) -> bool:
+        said = f"{note.title} {line.text} {line.detail}".casefold()
+        return all(w in said for w in words)
+
+    named = [n for n in kept if words and all(w in n.title.casefold() for w in words)]
+    found = [(n, line) for n in (named or kept) for line in n.kept if named or fits(n, line)]
+    found.sort(key=lambda pair: pair[1].said_at, reverse=True)
+    data = Data(
+        "notes",
+        "Your notes" + (f" on {about}" if about else ""),
+        empty="Your notes don't say anything about that." if about else "You have no notes yet.",
+    )
+    data.stats = [Stat("Lines", str(len(found)))]
+    for kind, name in (("person", "People"), ("project", "Projects"), ("plan", "Plans")):
+        n = len({note.id for note, _ in found if note.kind == kind})
+        if n:
+            data.counts.append(Count(name, n, str(n)))
+    for note, line in found[: _limit(args)]:
+        said = ". ".join(p for p in (line.detail, line.text) if p)
+        data.items.append(
+            Item(f"{_day(line.said_at, where)} · {note.kind}", note.title, said, "/notes")
+        )
+        if len(data.records) < REPLY_ROWS:
+            record = {
+                "Date": _day(line.said_at, where),
+                "Kind": note.kind,
+                "Title": note.title,
+                "Source": NOTE_SOURCES[line.source],
+            }
+            if line.detail:
+                record["Detail"] = line.detail
+            if line.text:  # only the owner's own words are not guarded as a sender's
+                record[NOTE_TEXT_KEYS[line.source]] = line.text
+            data.records.append(record)
+    return data
+
+
 def runtime_status(brain: Brain, args: Mapping[str, Any], where: Where, hub_: Hub) -> Data:
     pending = brain.conn.execute("SELECT count(*) FROM events WHERE status = 'pending'").fetchone()[
         0
@@ -557,6 +609,7 @@ TOOL_FUNCTIONS: dict[str, Callable[[Brain, Mapping[str, Any], Where, Hub], Data]
     "sort_counts": sort_counts,
     "emails": emails,
     "waiting": waiting,
+    "notes": notes_tool,
     "runtime_status": runtime_status,
     "applications": applications_tool,
     "holdings": holdings,

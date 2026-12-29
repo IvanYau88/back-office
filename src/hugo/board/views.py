@@ -19,6 +19,7 @@ from hugo.config import MoneyConfig
 from hugo.jobsearch.store import STAGES, applications
 from hugo.money.view import MoneyPage
 from hugo.money.view import money as money_view
+from hugo.notes.store import proposals
 from hugo.runtime.clock import iso, parse_iso
 from hugo.runtime.scheduler import MONEY_DAILY_TIMER, NIGHTLY_TIMER
 from hugo.runtime.store import lease, lease_is_dead, timer
@@ -196,6 +197,7 @@ class Hub:
     model: ModelHealth | None = None  # the last model check, as the model client recorded it
     busy: tuple[str, ...] = ()  # the kinds of the events the worker is running now
     done: list[Done] = field(default_factory=list)  # Hugo's recent work, newest first
+    note_proposals: int = 0  # lines for the owner's notes that wait to be kept or dismissed
 
     def needs(self, desk: str) -> int:
         """What waits on the owner at a desk: Email's decisions on mail, Jobs' follow-ups, and
@@ -205,6 +207,8 @@ class Hub:
             return sum(1 for d in self.decisions if d.kind in ("move", "label"))
         if desk == "jobs":
             return len(self.jobs.attention)
+        if desk == "notes":
+            return self.note_proposals
         if desk == "decisions":
             return len(self.decisions)
         return 0
@@ -262,6 +266,7 @@ def hub(
         model=model_health(conn),
         busy=busy,
         done=work_log(conn),
+        note_proposals=proposals(brain),
     )
 
 
@@ -497,6 +502,8 @@ JOB_NAMES = {
     "application_followup": "Application follow-up",
     "money_daily": "Daily money update",
     "money_brief": "Morning brief",
+    "notes_nightly": "Notes",
+    "point_screen": "Show me where",
     "ask_question": "Ask Hugo question",
 }
 STAGE_WORDS = {

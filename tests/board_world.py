@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 from hugo.brain.mailstate import excerpt
 from hugo.brain.store import Actor, Brain, LogKind, RunStatus
 from hugo.jobsearch import store as jobs
+from hugo.notes.store import keep, notes, owner_line, propose
 from hugo.runtime.clock import iso
 from hugo.runtime.store import add_outbox
 
@@ -365,3 +366,48 @@ def seed(brain: Brain, *, now: datetime) -> dict[str, int]:
         )
     ids.update(seed_jobs(brain, now=now))
     return ids
+
+
+def seed_notes(brain: Brain, *, now: datetime) -> None:
+    """Made-up notes: the owner's own lines, one kept from mail, and two that wait."""
+    said = [
+        ("Alex Moreno", "person", "Shares the flat lease with me until June."),
+        ("Alex Moreno", "person", "Allergic to walnuts."),
+        ("Lease renewal", "plan", "Alex Moreno and I sign before Friday, then I scan both copies."),
+        ("Garden wall", "project", "Budget is 900 dollars. Start after the last frost."),
+    ]
+    with brain.run("note-line", dry_run=False) as run:
+        for title, kind, text in said:
+            owner_line(brain, run, title=title, kind=kind, text=text, now=now)
+        found = [
+            ("Riverside Dental", "Your cleaning is booked for Thursday at 3:40 PM.", 101),
+            ("Trailhead Running Club", "The Saturday group run moves to 8 AM.", 0),
+        ]
+        with brain.transaction():
+            propose(
+                brain,
+                run,
+                title="Northwind Traders",
+                kind="plan",
+                text="Data Analyst",
+                detail="Job application, interviewing",
+                source="application",
+                ref="application:0:interviewing:",
+                said_at=iso(now),
+                now=now,
+            )
+            for title, text, uid in found:
+                propose(
+                    brain,
+                    run,
+                    title=title,
+                    kind="plan",
+                    text=text,
+                    detail="",
+                    source="email",
+                    ref=f"mail:<{uid}@example.invalid>",
+                    said_at=iso(now),
+                    now=now,
+                )
+        club = next(n for n in notes(brain) if n.title == "Trailhead Running Club")
+        keep(brain, run, club.proposed[0].id, now=now)

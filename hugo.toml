@@ -41,6 +41,7 @@ allow_moves = false  # nothing is moved until this is true and the run is starte
 # The always-on runtime (`hugo runtime scheduler` and `hugo runtime worker`).
 time_zone = "America/Chicago"  # the owner's IANA time zone; schedules are stored in UTC
 nightly_triage = "02:30"       # local time of the nightly triage, which is always a dry run
+notes_at = "03:15"             # local time Hugo proposes lines for your notes, after the triage
 poll_minutes = 5               # how often the inbox is checked for new mail (read-only)
 lease_seconds = 90             # a worker silent this long can be taken over
 

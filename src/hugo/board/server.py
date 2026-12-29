@@ -35,6 +35,7 @@ from typing import Any
 from urllib.parse import parse_qs
 
 from hugo.board.home import home_page
+from hugo.board.notes import notes_page
 from hugo.board.page import (
     FIXED_QUESTIONS,
     LABEL_NAMES,
@@ -66,6 +67,17 @@ from hugo.learn.corrections import CorrectionError, correct, review_items
 from hugo.mail.policy import MailPolicyError
 from hugo.money import holdings
 from hugo.money.holdings import MONEY_SKILL
+from hugo.notes.markdown import write_notes
+from hugo.notes.store import (
+    NOTE_SKILL,
+    NotesError,
+    edit,
+    keep,
+    note_mail,
+    notes,
+    owner_line,
+    remove,
+)
 from hugo.runtime.actions import action, approve, reject
 from hugo.runtime.store import RUNTIME_SKILL, mark_shown, outbox
 from hugo.runtime.wake import wake, wake_path
@@ -112,8 +124,9 @@ SECURITY_HEADERS = {
     "Cross-Origin-Opener-Policy": "same-origin",
 }
 _DECISION = re.compile(r"/decisions/(?P<kind>[ame])(?P<id>[1-9]\d{0,9})")
+_NOTE = re.compile(r"/notes/(?P<id>[1-9]\d{0,9})")
 _EMAIL = re.compile(r"/email/(?P<id>[1-9]\d{0,9})")
-PAGES = ("/", "/decisions", "/ask", "/email", "/jobs", "/money", "/settings")
+PAGES = ("/", "/decisions", "/ask", "/email", "/jobs", "/money", "/notes", "/settings")
 MONEY_FORMS = ("/money/account", "/money/buy", "/money/sell", "/money/cash")
 VOICE = "/ask/voice"  # POST one utterance; GET .../status, .../reply, .../hush
 SAMPLE = "/settings/voice/sample"  # GET ?v=<a listed voice's key>: its sample, by fixed name
@@ -408,6 +421,14 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                 brief = load_brief(brain, today) if path == "/" else None
                 picked = _number(args.get("m")) if path == "/email" else None
                 opened = mail_row(brain, picked) if picked is not None else None
+                if path == "/notes":
+                    return notes_page(
+                        data,
+                        ctx,
+                        notes(brain),
+                        picked=_number(args.get("n")),
+                        mail=note_mail(brain),
+                    )
             if path == "/decisions":
                 return decisions_page(data, ctx, selected=args.get("d"), mailbox=mailbox(config))
             if path == "/ask":
@@ -459,7 +480,6 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                 session = app.session(self._sid())
                 assert session is not None  # _refuse_post checked it
                 match = _DECISION.fullmatch(path)
-                email = _EMAIL.fullmatch(path)
                 if path == "/outbox/seen":
                     session.flash = self._seen()
                     self._redirect("/")
@@ -482,15 +502,25 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                     self._redirect(
                         "/decisions" if form.get("do") == "later" else f"/decisions?d={key}"
                     )
-                elif email is not None:
-                    # "Not right" on a sorted email: the owner's label, as a correction.
-                    # Nothing moves; it is the same path as a label decision.
-                    message_id = int(email.group("id"))
-                    with app.brain() as brain:
-                        session.flash = self._label(brain, message_id, form.get("choice", ""))
-                    self._redirect(f"/email?m={message_id}")
-                else:
+                elif not self._record_post(session, path, form):
                     self._plain(HTTPStatus.NOT_FOUND, "not found\n")
+
+        def _record_post(self, session: Session, path: str, form: dict[str, str]) -> bool:
+            """A form on one email or on the notes. False when the path is neither."""
+            email, note = _EMAIL.fullmatch(path), _NOTE.fullmatch(path)
+            if email is not None:
+                # "Not right" on a sorted email: the owner's label, as a correction.
+                # Nothing moves; it is the same path as a label decision.
+                message_id = int(email.group("id"))
+                with app.brain() as brain:
+                    session.flash = self._label(brain, message_id, form.get("choice", ""))
+                self._redirect(f"/email?m={message_id}")
+            elif note is not None or path == "/notes/add":
+                shown, session.flash = self._note(note, form)
+                self._redirect(f"/notes?n={shown}" if shown else "/notes")
+            else:
+                return False
+            return True
 
         def _refuse_post(self) -> tuple[HTTPStatus, str] | None:
             """Why this POST is refused, or None. Only sign-in needs no session."""
@@ -570,6 +600,41 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                 self._plain(HTTPStatus.NOT_FOUND, "no such sample\n")
                 return
             self._send(HTTPStatus.OK, path.read_bytes(), "audio/wav")
+
+        def _note(
+            self, line: re.Match[str] | None, form: dict[str, str]
+        ) -> tuple[int | None, tuple[str, str]]:
+            """The owner's own line, or their word on one of Hugo's. The note to show, and what
+            to say."""
+            now, do = app.clock(), form.get("do", "")
+            try:
+                with app.brain() as brain, brain.run(NOTE_SKILL, dry_run=False) as run:
+                    shown: int | None
+                    if line is None:
+                        shown = owner_line(
+                            brain,
+                            run,
+                            title=form.get("title", ""),
+                            kind=form.get("kind", ""),
+                            text=form.get("text", ""),
+                            now=now,
+                        )
+                        said = "Saved."
+                    elif do == "keep":
+                        shown = keep(brain, run, int(line.group("id")), now=now)
+                        said = "Kept. Hugo can use it now."
+                    elif do == "edit":
+                        shown = edit(brain, run, int(line.group("id")), form.get("text", ""))
+                        said = "Saved."
+                    elif do == "delete":
+                        shown = remove(brain, run, int(line.group("id")))
+                        said = "Gone. Hugo will not propose it again."
+                    else:
+                        raise NotesError("choose what to do with the line")
+                    write_notes(notes(brain), app.config.paths.data_dir / "notes")
+            except NotesError as exc:
+                return None, ("bad", f"Not saved: {exc}.")
+            return shown, ("good", said)
 
         def _pick_voice(self, key: str) -> tuple[str, str]:
             installed = {v.key: v for v in installed_voices(app.config.paths.data_dir)}

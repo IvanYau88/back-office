@@ -43,6 +43,8 @@ class EventKind(StrEnum):
     MONEY_DAILY = "money_daily"
     MONEY_BRIEF = "money_brief"
     ASK_QUESTION = "ask_question"
+    NOTES_NIGHTLY = "notes_nightly"
+    POINT_SCREEN = "point_screen"
 
 
 class TimerAction(StrEnum):
@@ -50,6 +52,7 @@ class TimerAction(StrEnum):
     MAIL_POLL = "mail_poll"  # checks the inbox, and makes a new_mail event if mail arrived
     APPLICATION_FOLLOWUP = "application_followup"  # a quiet application's one follow-up
     MONEY_DAILY = "money_daily"  # prices, metrics, the screen and headlines, after the close
+    NOTES_NIGHTLY = "notes_nightly"  # lines for the owner's notes, each one a proposal
     MONEY_BRIEF = "money_brief"  # the morning brief's headlines and its one nudge
 
 

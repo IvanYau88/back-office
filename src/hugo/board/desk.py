@@ -30,6 +30,8 @@ WORK = {
     "money_daily": ("money", "Updating prices"),
     "money_brief": ("money", "Writing the brief"),
     "ask_question": ("ask", "Answering"),
+    "notes_nightly": ("notes", "Reading for notes"),
+    "point_screen": ("ask", "Looking at your screen"),
 }
 DESK_AREAS = {"email": ("email",), "jobs": ("jobs",), "decisions": ("email", "jobs", "runtime")}
 

@@ -91,6 +91,7 @@ ARGS: dict[str, Arg] = {
         Arg("label", "enum", "one triage label, or needs_owner", choices=LABEL_CHOICES),
         Arg("sender", "text", "a sender's name or address, as the question writes it"),
         Arg("account", "text", "an account name, as the question writes it"),
+        Arg("note", "text", "a person, project, or plan in the notes, as the question writes it"),
         Arg("ticker", "text", "a ticker symbol, as the question writes it"),
         Arg(
             "waiting_for",
@@ -128,6 +129,13 @@ TOOLS: dict[str, ToolSpec] = {
             "applications to follow up",
             frozenset({Shape.ITEMS, Shape.COUNTS, Shape.STATS}),
             ("waiting_for", "limit"),
+        ),
+        ToolSpec(
+            "notes",
+            "the owner's own notes on people, projects, and plans, newest line first: what is "
+            "known about someone or something, and what was planned or agreed",
+            frozenset({Shape.ITEMS, Shape.COUNTS, Shape.STATS}),
+            ("note", "limit"),
         ),
         ToolSpec(
             "runtime_status",

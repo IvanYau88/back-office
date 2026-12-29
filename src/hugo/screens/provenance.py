@@ -38,6 +38,10 @@ CODE_KEYS = frozenset(
         "Area",
         "What",
         "Detail",
+        # the owner's notes: their own words, and code's on where a line is from
+        "Your words",
+        "Source",
+        "Kind",
         # job applications: the company and the role were quoted from an email, so they are
         # the sender's; the stage and the dates are code's
         "Stage",
