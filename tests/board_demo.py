@@ -13,6 +13,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
+from hugo.act.job import ActJob
 from hugo.board.server import BoardApp, serve
 from hugo.brain.store import Brain
 from hugo.brief.write import write_brief
@@ -71,9 +72,9 @@ def make_world(folder: Path, *, port: int, now: datetime, hostile: bool = False)
 
 
 def _answer_questions(config: AppConfig) -> None:
-    """A worker on the made-up database that runs only Ask Hugo's job and Show me where, with
-    the real local model from hugo.toml. Nothing here reads mail. Show me where looks at the
-    real screen."""
+    """A worker on the made-up database that runs only Ask Hugo's job, Show me where, and Do it
+    for me, with the real local model from hugo.toml. Nothing here reads mail. The last two look
+    at the real screen, and Do it for me presses real buttons."""
     real = replace(config, model=load_config(REPO / "hugo.toml").model)
     brain = Brain.open(real.paths.state_db)
     worker = Worker(
@@ -82,6 +83,7 @@ def _answer_questions(config: AppConfig) -> None:
         {
             EventKind.ASK_QUESTION: AskJob(real, open_model=lambda b: model_client(real, b)),
             EventKind.POINT_SCREEN: PointJob(real, open_model=lambda b: model_client(real, b)),
+            EventKind.DO_TASK: ActJob(real, open_model=lambda b: model_client(real, b)),
         },
         clock=lambda: datetime.now(UTC),
         db_path=real.paths.state_db,

@@ -897,6 +897,61 @@ _NOTES_MIGRATION = (
     """
 )
 
+_TASKS_MIGRATION = (
+    """
+    CREATE TABLE new_events (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        source     TEXT NOT NULL CHECK (source IN ('timer', 'mail', 'owner', 'discord')),
+        source_id  TEXT NOT NULL CHECK (length(source_id) BETWEEN 1 AND 200),
+        kind       TEXT NOT NULL CHECK (kind IN ('triage_nightly', 'new_mail',
+                                                 'action_approved', 'discord_reaction',
+                                                 'application_followup', 'money_daily',
+                                                 'money_brief', 'ask_question',
+                                                 'notes_nightly', 'point_screen',
+                                                 'do_task')),
+        payload    TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(payload)),
+        status     TEXT NOT NULL CHECK (status IN ('pending', 'running', 'done', 'needs_owner')),
+        attempts   INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+        last_error TEXT CHECK (last_error IS NULL OR length(last_error) <= 200),
+        run_id     TEXT REFERENCES runs (id),
+        created_at TEXT NOT NULL,
+        not_before TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        done_at    TEXT,
+        UNIQUE (source, source_id),
+        CHECK (status IS NOT 'running' OR run_id IS NOT NULL),
+        CHECK ((status IN ('done', 'needs_owner')) = (done_at IS NOT NULL))
+    ) STRICT;
+    INSERT INTO new_events SELECT id, source, source_id, kind, payload, status, attempts,
+        last_error, run_id, created_at, not_before, updated_at, done_at FROM events ORDER BY id;
+    """
+    + _keep_sequence("events")
+    + """
+    DROP TABLE events;
+    ALTER TABLE new_events RENAME TO events;
+    CREATE INDEX events_status ON events (status, not_before);
+
+    CREATE TABLE tasks (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        goal       TEXT NOT NULL CHECK (length(goal) BETWEEN 1 AND 500),
+        status     TEXT NOT NULL CHECK (status IN ('pending', 'working', 'asking', 'finished',
+                                                   'stuck', 'blocked', 'stopped', 'failed')),
+        doing      TEXT CHECK (doing IS NULL OR length(doing) BETWEEN 1 AND 300),
+        answer     TEXT CHECK (answer IS NULL OR answer IN ('yes', 'no')),
+        stop       INTEGER NOT NULL DEFAULT 0 CHECK (stop IN (0, 1)),
+        steps      INTEGER NOT NULL DEFAULT 0 CHECK (steps >= 0),
+        created_at TEXT NOT NULL,
+        done_at    TEXT,
+        CHECK ((status IN ('pending', 'working', 'asking')) = (done_at IS NULL)),
+        CHECK (status IS NOT 'asking' OR doing IS NOT NULL),
+        CHECK (answer IS NULL OR status IS 'asking'),
+        CHECK (done_at IS NULL OR doing IS NULL)
+    ) STRICT;
+    CREATE UNIQUE INDEX tasks_one_open ON tasks ((1))
+        WHERE status IN ('pending', 'working', 'asking');
+    """
+)
+
 _MIGRATIONS: tuple[str, ...] = (
     # 1: the first schema.
     """
@@ -1331,6 +1386,10 @@ _MIGRATIONS: tuple[str, ...] = (
     # never proposed again. A point is one "show me where" request; the picture is never
     # stored. `events` and `timers` take the new kinds, rebuilt with every row and id kept.
     _NOTES_MIGRATION,
+    # 22: "do it for me". A task is one goal of the owner's that Hugo clicks through. `doing`
+    # says the step under way, or the press that waits for the owner's yes, and is cleared when
+    # the task ends. One task is open at a time. `events` takes the new kind, rebuilt as before.
+    _TASKS_MIGRATION,
 )
 
 SCHEMA_VERSION = len(_MIGRATIONS)

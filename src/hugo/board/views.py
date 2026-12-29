@@ -504,6 +504,7 @@ JOB_NAMES = {
     "money_brief": "Morning brief",
     "notes_nightly": "Notes",
     "point_screen": "Show me where",
+    "do_task": "Do it for me",
     "ask_question": "Ask Hugo question",
 }
 STAGE_WORDS = {

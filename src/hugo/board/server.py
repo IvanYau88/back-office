@@ -34,6 +34,14 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs
 
+from hugo.act.store import (
+    ACT_SKILL,
+    TaskOpenError,
+    add_task,
+    answer_task,
+    stop_task,
+    tasks,
+)
 from hugo.board.home import home_page
 from hugo.board.notes import notes_page
 from hugo.board.page import (
@@ -50,6 +58,7 @@ from hugo.board.page import (
     settings_page,
 )
 from hugo.board.point import point_page
+from hugo.board.task import task_page
 from hugo.board.views import Hub, hub, mail_row
 from hugo.board.voice import (
     HUSH,
@@ -128,7 +137,18 @@ SECURITY_HEADERS = {
 _DECISION = re.compile(r"/decisions/(?P<kind>[ame])(?P<id>[1-9]\d{0,9})")
 _NOTE = re.compile(r"/notes/(?P<id>[1-9]\d{0,9})")
 _EMAIL = re.compile(r"/email/(?P<id>[1-9]\d{0,9})")
-PAGES = ("/", "/decisions", "/ask", "/email", "/jobs", "/money", "/notes", "/point", "/settings")
+PAGES = (
+    "/",
+    "/decisions",
+    "/ask",
+    "/email",
+    "/jobs",
+    "/money",
+    "/notes",
+    "/point",
+    "/do",
+    "/settings",
+)
 MONEY_FORMS = ("/money/account", "/money/buy", "/money/sell", "/money/cash")
 VOICE = "/ask/voice"  # POST one utterance; GET .../status, .../reply, .../hush
 SAMPLE = "/settings/voice/sample"  # GET ?v=<a listed voice's key>: its sample, by fixed name
@@ -425,6 +445,8 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                 opened = mail_row(brain, picked) if picked is not None else None
                 if path == "/point":
                     return point_page(data, ctx, points(brain))
+                if path == "/do":
+                    return task_page(data, ctx, tasks(brain))
                 if path == "/notes":
                     return notes_page(
                         data,
@@ -531,9 +553,30 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                 except PointError as exc:
                     session.flash = ("bad", str(exc).capitalize() + ".")
                 self._redirect("/point")
+            elif path in {"/do", "/do/stop", "/do/answer"}:
+                session.flash = self._task_post(path, form)
+                self._redirect("/do")
             else:
                 return False
             return True
+
+        def _task_post(self, path: str, form: dict[str, str]) -> tuple[str, str] | None:
+            """Ask for a task, stop it, or answer the step that waits. Hugo's worker acts."""
+            now, task = app.clock(), _number(form.get("task")) or 0
+            try:
+                with app.brain() as brain, brain.run(ACT_SKILL, dry_run=False) as run:
+                    if path == "/do":
+                        add_task(brain, run, form.get("goal", ""), now=now)
+                    elif path == "/do/stop":
+                        stop_task(brain, run, task, now=now)
+                    elif form.get("say") in {"yes", "no"}:
+                        step = _number(form.get("step"))
+                        if step is not None:
+                            answer_task(brain, run, task, step, yes=form["say"] == "yes")
+            except (PointError, TaskOpenError) as exc:
+                return ("bad", str(exc).capitalize() + ".")
+            app.wake_worker()
+            return None
 
         def _refuse_post(self) -> tuple[HTTPStatus, str] | None:
             """Why this POST is refused, or None. Only sign-in needs no session."""

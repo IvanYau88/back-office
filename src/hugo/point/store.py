@@ -35,13 +35,19 @@ class Point:
     created_at: str
 
 
-def add_point(brain: Brain, run: Run, goal: str, *, now: datetime) -> int:
-    """Store the goal and the event the worker looks from."""
+def clean_goal(goal: str, most: int) -> str:
+    """The owner's goal as one tidy line, or `PointError`."""
     line = " ".join(goal.split())
-    if not line or len(line) > MAX_GOAL:
-        raise PointError(f"say what you want to do in 1 to {MAX_GOAL} characters")
+    if not line or len(line) > most:
+        raise PointError(f"say what you want to do in 1 to {most} characters")
     if any(unicodedata.category(c) in {"Cc", "Cf"} for c in line):
         raise PointError("the text holds characters that cannot be shown")
+    return line
+
+
+def add_point(brain: Brain, run: Run, goal: str, *, now: datetime) -> int:
+    """Store the goal and the event the worker looks from."""
+    line = clean_goal(goal, MAX_GOAL)
     with brain.transaction():
         cursor = brain.conn.execute(
             "INSERT INTO points (goal, status, created_at) VALUES (?, 'pending', ?)",

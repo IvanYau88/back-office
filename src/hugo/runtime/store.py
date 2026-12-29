@@ -45,6 +45,7 @@ class EventKind(StrEnum):
     ASK_QUESTION = "ask_question"
     NOTES_NIGHTLY = "notes_nightly"
     POINT_SCREEN = "point_screen"
+    DO_TASK = "do_task"
 
 
 class TimerAction(StrEnum):

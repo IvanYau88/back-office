@@ -186,15 +186,14 @@ Hugo improves its skills and lessons only through an eval gate and the owner's t
 
 ## PC actions
 
-Hugo can do a fixed set of things on the owner's Windows PC, never free clicking.
 The first stage is built: Hugo points at a control and the owner presses it (see "Show me where" in the README).
-Clicking is a later stage, with the owner's approval first.
+The second is built too, approved by the owner on 2026-12-29: Hugo presses the controls itself, step by step (see "Do it for me" in the README).
+It chooses among the named controls of a window, never a place in a picture, and code holds back what may not be undone.
+Still to come is a fixed set of quick actions:
 - A menu of typed actions, each a small reviewed piece of code: open an app, focus a window, media play, pause and skip, set volume, lock the PC, open a website in the browser, start a timer.
 - The model only chooses an action from the menu and fills its options, schema-checked; code runs it.
-  It never runs a command, types, or clicks a point that is not on the menu.
 - Actions with consequences (shutting down, closing apps that may have unsaved work) ask first: a spoken yes or a Decisions card (Stage 6c).
-- Never sending email or messages, paying, or deleting; changing that is a hard-rule change for the owner.
-- Hugo runs in WSL, so a small Windows-side helper accepts only menu actions, from this machine only, and logs each one to raw_log.
+- Hugo runs in WSL, so a fixed Windows script does each action, and each one is logged to raw_log.
 - Screen-reading automation ("pilot mode", where a vision model clicks what it sees) stays out: local vision models misread screens too often for actions that matter.
 
 Inspiration: OpenUltron (github.com/codeWithNitish01/OpenUltron), a Windows voice assistant; its local wake word and faster-whisper ideas fit, but its cloud brain by default, plain-text credentials, and free desktop clicking do not, so it is not used.

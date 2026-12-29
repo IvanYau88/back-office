@@ -248,9 +248,10 @@ def test_the_scripts_take_whole_numbers_and_can_only_look_and_draw() -> None:
     here = files("hugo.point")
     code = "".join(p.read_text(encoding="utf-8") for p in here.iterdir() if p.is_file())
     for acts in (
-        "SendInput", "mouse_event", "keybd_event", "SetCursorPos", "SendKeys", "InvokePattern",
-        "PostMessage", "SendMessage", "SetForegroundWindow", "TogglePattern", "SetValue",
-        "SetFocus", "Set-Content", "Out-File", "WriteAllBytes",
+        "SendInput", "mouse_event", "keybd_event", "SetCursorPos", "SendKeys", ".Invoke()",
+        "PostMessage", "SendMessage", "SetForegroundWindow", ".Toggle()", "SetValue", ".Select()",
+        ".Expand()", ".Collapse()", "SetScrollPercent", "ScrollVertical", "SetFocus",
+        "Set-Content", "Out-File", "WriteAllBytes",
     ):  # fmt: skip
         assert acts not in code
 

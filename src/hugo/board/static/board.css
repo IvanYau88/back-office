@@ -1221,7 +1221,7 @@ table.lots td.mono { font-family: var(--mono); }
 @media (max-width: 820px) {
   main:has(.hv) { padding: 0 16px; }
   .hv { height: calc(100dvh - 64px - env(safe-area-inset-top)); min-height: 560px; }
-  .hv-tools { position: static; align-self: stretch; justify-content: flex-end; margin: 0 -8px; }
+  .hv-tools { position: static; align-self: stretch; flex-wrap: wrap; justify-content: flex-end; margin: 0 -8px; }
   .hstage { padding-top: 0; --wide: 112cqw; }  /* the canvas's empty sides may pass the edge */
   .hbottom { gap: 18px; padding: 10px 0 calc(92px + env(safe-area-inset-bottom)); }
   .strip { max-height: 34dvh; gap: 18px; }
@@ -1237,3 +1237,8 @@ table.lots td.mono { font-family: var(--mono); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* Do it for me: the task under way, its step, and the owner's answer. */
+.task-now p { margin: 0 0 12px; }
+.task-now .w { color: var(--t1); font-weight: 500; }
+.task-do { display: flex; gap: 8px; margin-top: 16px; }

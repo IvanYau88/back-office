@@ -18,7 +18,7 @@ no code that clicks or types.
 
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import partial
 from typing import Any
@@ -187,7 +187,7 @@ def usable(controls: Sequence[Control], window: Window) -> list[Control]:
         x, y = (c.box[0] + c.box[2]) // 2, (c.box[1] + c.box[3]) // 2
         name = " ".join(c.name.split())[:MAX_NAME]
         if name and left <= x < right and top <= y < bottom:
-            kept.setdefault((name, (x, y)), Control(name, c.kind, c.box))
+            kept.setdefault((name, (x, y)), replace(c, name=name))
     return list(kept.values())[:MAX_CONTROLS]
 
 

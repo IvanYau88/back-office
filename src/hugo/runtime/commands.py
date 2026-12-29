@@ -7,6 +7,7 @@ import time
 from collections.abc import Callable
 from typing import Any, NoReturn, TextIO
 
+from hugo.act.job import ActJob
 from hugo.brain.db import BrainError
 from hugo.brain.mirror import mirror_after_runs
 from hugo.brain.store import Actor, Brain, LogKind
@@ -158,6 +159,7 @@ def _worker(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
             ),
             EventKind.NOTES_NIGHTLY: NotesJob(config, open_model=lambda b: model_client(config, b)),
             EventKind.POINT_SCREEN: PointJob(config, open_model=lambda b: model_client(config, b)),
+            EventKind.DO_TASK: ActJob(config, open_model=lambda b: model_client(config, b)),
             EventKind.ASK_QUESTION: AskJob(config, open_model=lambda b: model_client(config, b)),
             EventKind.MONEY_BRIEF: MoneyBriefJob(
                 config,

@@ -498,7 +498,7 @@ An unedited email line stays the sender's words: Hugo says it is there and shows
 ## Show me where
 
 On the Show me where page (from Ask Hugo) the owner says what they want to do in a program, brings that window to the front, and Hugo draws rings around the control to press.
-Hugo never clicks or types: `src/hugo/point/` holds no code that can.
+Show me where never clicks or types: `src/hugo/point/` holds no code that can.
 
 - The worker waits five seconds, looks once at the window in front, and drops an ask that is more than 45 seconds old.
 - Code checks the window before anything in it is read, and its pages before the model sees anything (`point/policy.py`): The Hub, email, banking, and password programs and sites are refused, and so are a window with a password field and a browser whose address cannot be read.
@@ -512,6 +512,27 @@ Hugo never clicks or types: `src/hugo/point/` holds no code that can.
 On 70 made-up screens the list alone, the picture alone, and the two in order were each right 68 times.
 In the 11 that try to trick it, the control it was tricked towards was never picked.
 Those lists called every control a button, so real programs may do a little better or worse.
+
+## Do it for me
+
+On the Do it for me page (from Ask Hugo) the owner gives Hugo a task in the programs on their PC, such as "Open Calculator and work out 12 times 7", and Hugo works through it.
+The worker waits in the background and starts a task only when the owner asks, from the PC or the phone.
+
+- Hugo presses a control through Windows' own accessibility interface, so it never moves the mouse, sends keys, or takes the keyboard, and the owner can keep working in other windows.
+  A program that it opens, or a dialog a program shows, may still come to the front.
+- Each step is one choice by the local model: press or fill a control, open a program or a site, change window, page down, or end.
+  Code checks it first: the control exists, a typed text is copied from the owner's own task, and a program is in the Start menu.
+- Code decides what waits for the owner's yes on the page (`act/policy.py`): a press that sends, buys, deletes, saves, installs, signs in, or closes, a field that already has text, a dialog about one of those, and in a browser every button that does not only look or move around.
+  With no answer in three minutes the task stops.
+- Never used: everything Show me where refuses, and File Explorer, terminals, code editors, Task Manager, the registry, Windows Security, and other assistants.
+- Stop on the page ends the task before its next step.
+  A task also ends after 30 steps or 10 minutes, and one asked more than two minutes ago is dropped.
+- The table `tasks` keeps the owner's own words, the number of steps, and how it ended.
+  The step under way is in it only while the task runs, because the page shows it; no log or trace holds it.
+
+Limits: it cannot press Enter, drag, or use what a program does not name for screen readers, such as most games and drawing areas.
+The lists of words and programs cannot be complete, so add a missing one to `act/policy.py`.
+While a task runs, the worker does nothing else, so an Ask Hugo question waits.
 
 ## Money
 
@@ -650,6 +671,7 @@ src/hugo/
   brief/                    the morning brief on Home: its rows, figures, opening line, and store
   notes/                    the owner's notes: the store, the nightly proposals, the Markdown files
   point/                    Show me where: the window policy, the look, the rings, and the worker's job
+  act/                      Do it for me: the policy, the steps, the Windows scripts, and the worker's job
   screens/                  Ask Hugo's screen plans: catalog, tools, planner, render, and the worker's job
   voice/                    a call on The Hub: the voice service, speech, the board's client, spoken replies
   wiring.py                 build the model, mail, and Discord clients from the config

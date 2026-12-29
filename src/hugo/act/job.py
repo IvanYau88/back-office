@@ -1,0 +1,374 @@
+"""The worker's job for a `do_task` event: work through one goal of the owner's, step by step.
+
+Each step is one round:
+1. Code lists the open windows Hugo may use, and the controls of the one it works in. A window
+   that shows email, a bank, a password, or The Hub ends the task before the model sees it.
+2. The model gets the goal, what was done so far, and those numbered names, and chooses one
+   step: press or fill a control, open a program or a site, change window, page down, or end.
+3. Code checks the step: the control exists and can do that, a typed text is the owner's own
+   words from the goal, a program is in the Start menu. What a screen says is untrusted text:
+   it can at worst make Hugo choose a wrong control that code still allows.
+4. A step that may not be undone waits for the owner's yes on The Hub (`policy.needs_yes`).
+5. Windows does the step on that very control, found again by its id and name (`act.ps1`). The
+   owner's mouse and keyboard are never used.
+
+The owner's stop is read before every step, and while one waits. A task starts only from the
+owner's ask, never late, and never twice: one that a dead worker left is ended, not repeated.
+"""
+
+import time
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
+
+from hugo.act.policy import may_open, may_use, needs_yes, site_address
+from hugo.act.store import (
+    ACT_SKILL,
+    OPEN,
+    Task,
+    TaskStatus,
+    finish_task,
+    get_task,
+    progress,
+)
+from hugo.act.windows import FILL, PRESS, SCROLL, Desk, Top, WindowsDesk
+from hugo.brain.store import Brain, Run
+from hugo.config import AppConfig
+from hugo.model.client import DecisionStatus, ModelClient
+from hugo.model.http import ModelError
+from hugo.point.job import MAX_CONTROLS, usable
+from hugo.point.policy import BROWSERS, pages_ok
+from hugo.point.windows import Control, ScreenError, Window
+from hugo.runtime.base import JobResult
+from hugo.runtime.clock import parse_iso, system_clock
+from hugo.runtime.store import Event
+from hugo.skills.loader import load_skill
+
+LATE_S = 120
+MAX_STEPS = 30
+MAX_S = 600  # the worker does nothing else meanwhile, so a task cannot go on for ever
+YES_S = 180
+OPEN_S = 10
+SETTLE_S = 0.7
+MAX_WINDOWS = 20
+MAX_HISTORY = 30
+SAME = 5  # presses of one control in a row, after which Hugo is going round in circles
+
+
+class ActJob:
+    skill = ACT_SKILL
+    dry_run = False  # it presses controls; it never touches mail
+
+    def __init__(
+        self,
+        config: AppConfig,
+        *,
+        open_model: Callable[[Brain], ModelClient],
+        desk: Desk | None = None,
+        clock: Callable[[], datetime] = system_clock,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self._config = config
+        self._open_model = open_model
+        self._desk = desk or WindowsDesk()
+        self._clock = clock
+        self._sleep = sleep
+
+    def __call__(
+        self, brain: Brain, run: Run, events: Sequence[Event], *, earlier: Sequence[str]
+    ) -> JobResult:
+        counts = {"tasks": 0, "finished": 0}
+        for event in events:
+            task = get_task(brain, int(str(event.payload["task"])))
+            if task is None or task.status not in OPEN:
+                continue
+            counts["tasks"] += 1
+            status = self._do(brain, run, task)
+            finish_task(brain, run, task.id, status, now=self._clock())
+            counts["finished"] += status is TaskStatus.FINISHED
+        return JobResult(counts=counts)
+
+    def _do(self, brain: Brain, run: Run, task: Task) -> TaskStatus:
+        started = self._clock()
+        if task.status is not TaskStatus.PENDING:  # a worker died in it: never press again
+            return TaskStatus.FAILED
+        if (started - parse_iso(task.created_at)).total_seconds() > LATE_S:
+            return TaskStatus.FAILED
+        try:
+            model = self._open_model(brain)
+            work = _Work(
+                self._config, self._desk, brain, run, task, model, self._clock, self._sleep
+            )
+            return work.go(started)
+        except _EndError as end:
+            return end.status
+        except ScreenError, ModelError:
+            return TaskStatus.FAILED
+
+
+class _EndError(Exception):
+    def __init__(self, status: TaskStatus) -> None:
+        self.status = status
+
+
+@dataclass(frozen=True)
+class _Spot:
+    """A control, the window that shows it, and what that window says when it is a dialog."""
+
+    window: Window
+    control: Control
+    dialog: tuple[str, ...] | None
+
+    @property
+    def label(self) -> str:
+        state = f", {self.control.state}" if self.control.state else ""
+        return f"{self.control.name} ({self.control.kind}{state})"
+
+
+@dataclass
+class _Work:
+    config: AppConfig
+    desk: Desk
+    brain: Brain
+    run: Run
+    task: Task
+    model: ModelClient
+    clock: Callable[[], datetime]
+    sleep: Callable[[float], None]
+    handle: int = 0  # the window Hugo works in, or 0
+    steps: int = 0
+    done: list[str] = field(default_factory=list)
+    asked: set[int] = field(default_factory=set)  # browsers that have built their tree
+    last: tuple[int, ...] = ()  # the control used last, and how often in a row
+    row: int = 0
+    programs: list[tuple[str, str]] | None = None
+
+    def go(self, started: datetime) -> TaskStatus:
+        self._tell("Looking at your windows")
+        while self.steps < MAX_STEPS and (self.clock() - started).total_seconds() < MAX_S:
+            tops = [t for t in self.desk.tops() if may_use(t.window)]
+            here = next((t for t in tops if t.window.handle == self.handle), None)
+            spots = self._look(here) if here is not None else []
+            if here is None:
+                self.handle = 0
+            mains = [t for t in tops if not t.owner and t.window.title][:MAX_WINDOWS]
+            step = self._choose(here, spots, mains)
+            self._check_stop()
+            if step is None:
+                return TaskStatus.STUCK
+            if step["action"] in {"done", "stuck"}:
+                return TaskStatus.FINISHED if step["action"] == "done" else TaskStatus.STUCK
+            self.steps += 1
+            self._step(step, here, spots, mains, {t.window.handle for t in tops})
+        return TaskStatus.STUCK
+
+    # --- looking --------------------------------------------------------------------------
+
+    def _look(self, here: Top) -> list[_Spot]:
+        """What the window and its dialogs and menus show, the dialogs first."""
+        if here.minimized:
+            self.desk.show(here.window)
+        family, more = {here.window.handle}, True
+        tops = self.desk.tops()  # every one: a dialog Hugo may not use must stop the task
+        while more:
+            found = {t.window.handle for t in tops if t.owner in family} - family
+            family |= found
+            more = bool(found)
+        spots: dict[tuple[int, ...], _Spot] = {}
+        for top in sorted(
+            (t for t in tops if t.window.handle in family), key=lambda t: t.owner == 0
+        ):
+            window = top.window
+            if not may_use(window):
+                raise _EndError(TaskStatus.BLOCKED)
+            browser = window.process.lower() in BROWSERS and window.handle not in self.asked
+            self.asked.add(window.handle)
+            is_dialog = window.handle != here.window.handle
+            inside = self.desk.inside(window, browser=browser, dialog=is_dialog)
+            ok = not is_dialog or bool(inside.addresses)  # a browser's menu shows no page
+            if inside.password or (
+                ok
+                and not pages_ok(
+                    window.process, inside.addresses, board_port=self.config.board.port
+                )
+            ):
+                raise _EndError(TaskStatus.BLOCKED)
+            says = (window.title, *inside.said) if is_dialog else None
+            for control in usable(inside.controls, window):
+                if control.can:
+                    spots.setdefault(control.id, _Spot(window, control, says))
+        return list(spots.values())[:MAX_CONTROLS]
+
+    # --- choosing -------------------------------------------------------------------------
+
+    def _choose(
+        self, here: Top | None, spots: list[_Spot], mains: list[Top]
+    ) -> Mapping[str, Any] | None:
+        payload = {
+            "goal": self.task.goal,
+            "done_so_far": self.done[-MAX_HISTORY:],
+            "window": here.window.title if here is not None else "",
+            "controls": {str(n): s.label for n, s in enumerate(spots, 1)},
+            "windows": {str(n): t.window.title for n, t in enumerate(mains, 1)},
+        }
+
+        def check(output: Mapping[str, Any]) -> list[str]:
+            return self._problems(output, here, spots, mains)
+
+        decision = self.model.decide(
+            self.run,
+            load_skill(
+                self.config.paths.skills_dir, ACT_SKILL, owner=self.brain.owner().display_name
+            ),
+            payload,
+            checks=[check],
+            item_ref=f"task:{self.task.id}",
+            log_output=False,
+            trace_input=False,
+        )
+        if decision.status is DecisionStatus.MODEL_ERROR:
+            raise ScreenError("the model could not be reached")
+        return decision.output if decision.status is DecisionStatus.OK else None
+
+    def _problems(
+        self,
+        output: Mapping[str, Any],
+        here: Top | None,
+        spots: list[_Spot],
+        mains: list[Top],
+    ) -> list[str]:
+        action, number, text = output["action"], int(output["number"]), str(output["text"])
+        choices = {"press": len(spots), "type": len(spots), "window": len(mains)}
+        problem = ""
+        if action in choices and not 1 <= number <= choices[action]:
+            problem = f"number must be 1 to {choices[action]} for this action"
+        elif action in {"press", "type"} and spots[number - 1].control.can != action:
+            problem = f"you cannot {action} control {number}: choose another step"
+        elif action == "type" and self._own_words(text) is None:
+            problem = "text must be copied exactly from the goal"
+        elif action == "open" and self._place(text) is None:
+            problem = "text must name one program in the Start menu, or be a site in the goal"
+        elif action == "scroll" and here is None:
+            problem = "there is no window to scroll: open a program or choose a window first"
+        return [problem] if problem else []
+
+    def _own_words(self, text: str) -> str | None:
+        """The part of the goal that is this text, as the owner wrote it."""
+        at = self.task.goal.lower().find(text.lower()) if text.strip() else -1
+        return None if at < 0 else self.task.goal[at : at + len(text)]
+
+    def _place(self, text: str) -> tuple[str, bool] | None:
+        """Where a program or a site opens from, and whether it is a site."""
+        name = text.strip().lower()
+        if self.programs is None:
+            self.programs = [(n, w) for n, w in self.desk.apps() if may_open(n)]
+        same = [w for n, w in self.programs if n.lower() == name]
+        near = [w for n, w in self.programs if name and name in n.lower()]
+        for found in (same, near):
+            if len(found) == 1:
+                return found[0], False
+        site = site_address(text.strip(), board_port=self.config.board.port)
+        return (site, True) if site is not None and self._own_words(text.strip()) else None
+
+    # --- doing ----------------------------------------------------------------------------
+
+    def _step(
+        self,
+        step: Mapping[str, Any],
+        here: Top | None,
+        spots: list[_Spot],
+        mains: list[Top],
+        before: set[int],
+    ) -> None:
+        action, number, text = step["action"], int(step["number"]), str(step["text"])
+        if action == "open":
+            self._open(text.strip(), before)
+        elif action == "window":
+            top = mains[number - 1]
+            self.handle = top.window.handle
+            self.done.append(f"went to the window {top.window.title[:80]}")
+        elif action == "scroll":
+            assert here is not None  # _problems checked it
+            self._tell("Paging down")
+            worked = self.desk.act(here.window, SCROLL, None)
+            self.done.append("paged down" if worked else "could not page down: nothing scrolls")
+            self.sleep(SETTLE_S)
+        else:
+            self._touch(spots[number - 1], action, text, before)
+
+    def _touch(self, spot: _Spot, action: str, text: str, before: set[int]) -> None:
+        name = spot.control.name
+        self.row = self.row + 1 if spot.control.id == self.last else 1
+        self.last = spot.control.id
+        if self.row > SAME:
+            raise _EndError(TaskStatus.STUCK)
+        words = self._own_words(text) or ""
+        if action == "press":
+            what, doing, did = PRESS, f'Press "{name}"', f'pressed "{name}"'
+        else:
+            what, doing = FILL, f'Put "{words}" in "{name}"'
+            did = f'typed "{words}" into "{name}"'
+        if needs_yes(spot.window, spot.control, dialog=spot.dialog):
+            where = f"{doing} in {spot.window.title[:80] or spot.window.process}"
+            says = " ".join(" ".join(spot.dialog[1:]).split()) if spot.dialog else ""
+            self._wait_for_yes(f"{where}, which says: {says}" if says else where)
+        self._tell(doing)
+        worked = self.desk.act(spot.window, what, spot.control, words)
+        self.done.append(did if worked else f'could not use "{name}"')
+        self.sleep(SETTLE_S)
+        for top in self.desk.tops():  # a window the program just opened is where the work goes on
+            window = top.window
+            fresh = window.handle not in before and not top.owner and window.title
+            if fresh and window.process == spot.window.process and may_use(window):
+                self.handle = window.handle
+
+    def _open(self, text: str, before: set[int]) -> None:
+        place = self._place(text)
+        assert place is not None  # _problems checked it
+        where, site = place
+        self._tell(f"Open {text}")
+        self.desk.open(where, site=site)
+        for _ in range(OPEN_S):
+            self.sleep(1)
+            tops = [
+                t.window
+                for t in self.desk.tops()
+                if may_use(t.window) and not t.owner and t.window.title
+            ]
+            new = [w for w in tops if w.handle not in before]
+            named = [w for w in tops if text.lower() in w.title.lower()]
+            if site:  # a new tab opens in the browser window that is there
+                front = self.desk.front()
+                named = [w for w in tops if front is not None and w.handle == front.handle]
+                named = [w for w in named if w.process.lower() in BROWSERS]
+            found = new or named
+            if found:
+                self.handle = found[0].handle
+                self.sleep(SETTLE_S)
+                self.done.append(f"opened {text}")
+                return
+        self.done.append(f"tried to open {text}, but no window came")
+
+    # --- the owner ------------------------------------------------------------------------
+
+    def _tell(self, doing: str, status: TaskStatus = TaskStatus.WORKING) -> None:
+        self._check_stop()
+        progress(self.brain, self.run, self.task.id, status, doing, steps=self.steps)
+
+    def _check_stop(self) -> None:
+        now = get_task(self.brain, self.task.id)
+        if now is None or now.stop or now.status not in OPEN:
+            raise _EndError(TaskStatus.STOPPED)
+
+    def _wait_for_yes(self, doing: str) -> None:
+        self._tell(doing, TaskStatus.ASKING)
+        for _ in range(YES_S):
+            self._check_stop()
+            now = get_task(self.brain, self.task.id)
+            if now is not None and now.answer is not None:
+                if now.answer == "yes":
+                    return
+                raise _EndError(TaskStatus.STOPPED)
+            self.sleep(1)
+        raise _EndError(TaskStatus.STOPPED)

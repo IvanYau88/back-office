@@ -59,10 +59,15 @@ This file is the project's committed home for project-intrinsic agent knowledge:
   `hugo screens eval` measures the planner on `evals/screen-questions/` against a made-up world (`uv run python -m tests.board_demo --world DIR`), never the real `state.db`.
 - Notes (`src/hugo/notes/`): the job only proposes, and only the owner keeps a line, which the schema enforces for lines from mail.
   An unedited email line is the sender's words, guarded by `provenance.py`; an owner's line or edit is not.
-- Show me where (`src/hugo/point/`) points and never acts: add no code that clicks, types, or moves the mouse or the focus (`tests/test_point.py` checks), until the owner approves the clicking stage.
+- Show me where (`src/hugo/point/`) points and never acts: add no code that clicks, types, or moves the mouse or the focus (`tests/test_point.py` checks); clicking lives in `src/hugo/act/` only.
   `policy.py` runs before a window is read and again before a picture; the picture and the control names never reach a file, a log, or a trace (`trace_input=False`).
   Its PowerShell scripts take whole numbers only.
   Try it on your own test window (a guest browser profile), never on the owner's screen.
+- Do it for me (`src/hugo/act/`, approved by the owner on 2026-12-29) works through a task the owner typed on The Hub, and starts from nothing else: no email, timer, voice call, or model may start one.
+  `act/policy.py` decides in code which programs are never used and which presses wait for the owner's yes; `job.py` lets the model type only words that are in the goal.
+  It presses through Windows' accessibility interface on the control itself: never add code that moves the mouse, sends keys, or takes the focus (`tests/test_act.py` checks).
+  A task that a dead worker left is ended, never run again.
+  Try it only on your own test windows, with a `Desk` whose `tops` returns nothing else.
 - The worker reads `skills/*.md` fresh on each run but keeps its Python in memory, and the board reads `static/` live: after changing a skill together with code, restart the services at once.
   `code_last = true` in a skill puts the boundary code just before the input, so the server can reuse the unchanged start; check it with `scripts/experiments/hidden_orders.py` before using it on another skill.
 - Hugo is user-agnostic: code, stored values, prompts, docs, tests, and `hugo.toml` say "the owner" or `owner`, never a person's name.
