@@ -26,7 +26,7 @@ RULE_TITLES = {
     "diversifier": "Moves differently from the portfolio",
     "quality_on_sale": "A large company on sale",
     "steady_dividend": "A steady dividend",
-    "concentration": "One holding is a large part of the portfolio",
+    "concentration": "A single stock above your single-stock max",
     OVERLAP: "Two holdings overlap heavily",
 }
 MAX_PER_RULE = 5
@@ -87,7 +87,7 @@ _LIMITS: Mapping[str, Mapping[str, tuple[float, float]]] = {
         "max_pe": (0, 1000),
     },
     "steady_dividend": {"min_yield": (0, 100), "max_yield": (0, 100)},
-    "concentration": {"max_weight": (1, 100)},
+    "concentration": {},
 }
 _FLAGS = {"enabled", "below_benchmark_volatility", "overlap"}
 
@@ -171,12 +171,13 @@ class ScreenInput:
     universe: Universe
     rules: Rules
     held: Sequence[str]  # tickers held now
-    weights: Mapping[str, float]  # ticker: share of the portfolio, 0 to 1
+    weights: Mapping[str, float]  # ticker: share of the portfolio, cash included, 0 to 1
     closes: Mapping[str, Sequence[Close]]
     quotes: Mapping[str, Quote]
     portfolio: Any  # the total's daily returns, a pandas Series, or None
     benchmark: str
     today: date
+    single_stock_max: float  # percent of invested value, the owner's [money] setting
 
 
 def screen(data: ScreenInput) -> list[Match]:
@@ -335,16 +336,25 @@ def _dividends(
 
 
 def _concentration(data: ScreenInput) -> list[Match]:
+    """A single stock over the owner's single-stock max, as a share of invested value (the
+    base of the Money tab's targets), and funds of one overlap group held twice. A fund the
+    universe lists is a core fund and is never flagged for its size."""
     rule = data.rules.concentration
-    limit = float(rule.get("max_weight", 25))
+    limit = float(data.single_stock_max)
+    invested = sum(data.weights.values())
+    shares = (
+        {t: w / invested for t, w in data.weights.items() if t not in data.universe.funds}
+        if invested > 0
+        else {}
+    )
     found = [
         Match(
             "concentration",
             ticker,
-            {"share of the portfolio": pct(weight * 100), "limit": pct(limit, 0)},
+            {"share of invested value": pct(share * 100), "single-stock max": pct(limit, 0)},
         )
-        for ticker, weight in sorted(data.weights.items(), key=lambda item: -item[1])
-        if weight * 100 > limit
+        for ticker, share in sorted(shares.items(), key=lambda item: (-item[1], item[0]))
+        if share * 100 > limit
     ]
     if bool(rule.get("overlap", True)):
         funds = data.universe.funds

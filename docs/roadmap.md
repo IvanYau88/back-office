@@ -4,12 +4,6 @@ These skills are out of scope for now.
 Each one plugs in later as its own skill file, with its own eval and release gate, and follows the same rules: local only, one narrow model decision per call, and code for everything else.
 The notes on Inbox Zero come from the [Stage 0 survey](stage0-survey.md).
 
-## Morning briefing
-
-A short daily summary of what triage did and what needs you.
-Code collects the counts and the `needs_owner` items from `raw_log`.
-The model only writes the wording, and a failed model call falls back to a plain list, so the briefing never goes missing.
-
 ## Topics for important mail
 
 Sort important mail by topic, such as recruiting, work, orders, and general, so the owner can see what kind of important mail is waiting.
@@ -85,7 +79,7 @@ If Discord is ever an input, code parses it, accepts only the owner's user id in
   ✅ marks the entries behind a nudge seen and stops reminders; ⏰ brings them back at a set time the next day; with no reaction, Hugo reminds at most once a day for a week.
   Each reaction is an event the worker applies; a reaction can never approve, move, or change mail.
 - The bot posts in one channel of a private server that the owner names in `.env`, not in a direct message as 6c first said: the bot reads only reaction lists on its own messages, never text, and a direct message would need one more endpoint.
-- The private board is a local web page on 127.0.0.1, since redesigned as The Hub (Home, Decisions, Ask Hugo with fixed questions only, Email, Jobs, Settings), with Approve and Reject through 6c's code.
+- The private board is a local web page on 127.0.0.1, since redesigned as The Hub (Home, Decisions, Ask Hugo, Email, Jobs, Money, Settings), with Approve and Reject through 6c's code.
   It needs a token from `.env`, uses CSRF tokens, loads nothing from outside, and reaches a phone only through Tailscale, when the owner turns it on.
 
 ## Job tracking
@@ -100,6 +94,8 @@ It reads all important mail and lets its match decision set aside what is not jo
 
 The first part is built: holdings the owner types in, daily closes, QuantStats metrics, a starter screen, market headlines, and the Money tab (see "Money" in the README).
 QuantStats replaced the owner's qtmath package, because it already covers every metric and is free.
+The owner approved the Money tab and the Hub polish as finished on 2026-12-16 (commits `62550ed` through `e5670a1`).
+Next polish: model reasons that say why rather than repeat the code line, small chart labels and the Roth row on phones, the empty area in Home's "Last night" card, and the repeated start and end values under Ask charts.
 - Still to come: bank data from CSV or OFX imports, with SimpleFIN Bridge as an optional connector, all into `state.db`.
 - The model only explains stored numbers and never computes or types one.
 - Read-only: no brokerage or bank connection that can trade or move money.
@@ -109,6 +105,10 @@ QuantStats replaced the owner's qtmath package, because it already covers every 
 
 The owner wants Hugo to build screens on demand, such as a job-search pipeline or a portfolio risk view, not only a fixed dashboard.
 The design: the model designs the screen, and code fills in the facts.
+The first part is built: Ask Hugo answers free questions with screen plans (see "Ask Hugo's screen plans" in the README), drawn with The Hub's own CSS and inline SVG; OpenUI was not needed.
+The owner approved screen plans as finished on 2026-12-16 (commits `0bcb037`, `31279a4`, `32e5d97`; results in `docs/screen-plans-eval-2026-12-16.md`).
+Next tuning, on the dev set only: keep the summary on the tool the question asks about, and filter interviews by stage.
+- Still to come: the countdown and action-button blocks, and the fixed board's life tiles.
 - A catalog of building blocks: card, table, chart, countdown, comparison, action button.
 - The model answers with a screen plan in schema-constrained JSON: which blocks, in what layout, and where each block's data comes from, as references to typed tools (`query_items`, `get_due_soon`, `portfolio_metrics`, the job tracker).
   It never writes a number, date, or name into a block itself.
@@ -125,6 +125,78 @@ Its renderer could be reused only if it runs offline with its telemetry off, dri
 
 Screen plans are a larger decision than the old rule allowed ("every model call makes one narrow decision").
 The owner approved the new wording, now in `AGENTS.md`: every model call returns schema-checked JSON, and facts and numbers always come from code or the owner, never from the model.
+
+## Voice
+
+The owner talks to Hugo, fully on this machine and free.
+The owner chose a hands-free call on The Hub (2026-12-16), not a Discord voice call: a Discord call would carry spoken details through Discord's servers, its bots cannot officially listen, and it would widen the network allow-list.
+
+### How a call works
+- A call button in Ask Hugo starts the call, and hanging up ends it; push-to-talk on the same button is the fallback.
+- The phone or desktop browser records one utterance at a time, cut by a simple silence detector in `board.js`, and sends it to the board.
+- Speech to text runs locally (faster-whisper on the CPU, or whisper.cpp on the GPU through Vulkan or ROCm, whichever measures better on this machine); never a cloud speech service.
+- The text becomes an Ask Hugo question, planned by the worker's `AskJob` exactly like a typed one.
+- The spoken reply is only text that code wrote or that already passed its checks (the checked summary, or a sentence built by code from the figures), read aloud by Piper; the cards appear on screen at the same time.
+- The call is half-duplex: Hugo does not listen while it speaks, and interrupting Hugo comes later.
+
+### Rules
+- Audio is never stored: it is held in memory, or in a temporary file deleted right after transcription, and never logged.
+- The transcribed question is stored like a typed one (`questions`), and raw_log carries only its id.
+- What the owner says is untrusted input like email text, checked as the model-call rule requires.
+- Voice only asks; it cannot approve a decision, move mail, or take any action, which stay one tap on The Hub.
+- No model call from the board: transcription, planning and speech run in the worker or a local voice service on 127.0.0.1.
+
+### Reaching it from the phone
+- Phones allow the microphone only on HTTPS pages, so the phone reaches The Hub through `tailscale serve`, which gives this PC a free HTTPS certificate and forwards to the board on 127.0.0.1.
+- Tailscale connects the phone and the PC directly with encryption, so the voice never passes through anyone else's server.
+- On the PC itself, the board on 127.0.0.1 already counts as secure, so no setup is needed there.
+
+### Owner decisions before building
+The owner approved all three on 2026-12-16 ("Approve all three").
+- The board's CSP gains `connect-src 'self'` (to send recorded audio) and `media-src 'self'` (to play the reply), and nothing else.
+- Installing the speech tools and downloading their model files once (a Whisper model and one Piper voice), with their sources and licences noted.
+- Setting up Tailscale and `tailscale serve` on the PC and phone.
+
+### Built (2026-12-16)
+- The call, the voice service (`hugo voice serve`), and the spoken eval are built; the tools, files, checksums, licences, and measurements are in [`voice.md`](voice.md).
+- Speech to text is faster-whisper small.en on the CPU: whisper.cpp on the GPU could not be measured without Windows build tools that were not approved.
+- Phone access is set up by the owner, following [`deploy/README.md`](../deploy/README.md).
+
+### Measuring it
+- Each turn's time is measured end to end: speech to text, planning, and speech out, with gemma4 sharing the GPU.
+- A spoken test set comes free: Piper reads the existing screen-plan questions aloud, Whisper transcribes them, and the planner is scored on the transcripts against the same 80% first-try gate.
+- Then the owner tries real calls and says what felt slow or wrong.
+
+### Later
+- Follow-up questions that rely on the previous turn ("and the Roth?"), which needs the planner to see the call's recent questions.
+- Interrupting Hugo while it speaks.
+- A local wake word ("Hugo"), switched on or off in Settings.
+
+## Weekly improvement check
+
+Planned to come after voice; the owner asked for it on 2026-12-16.
+Hugo improves its skills and lessons only through an eval gate and the owner's tap, never on its own: agent-written skills alone tend to make scores worse, and the eval is the ceiling of what can improve.
+- Once a week, Hugo gathers the week's corrections: mail the owner moved out of a `Hugo/` folder, job stage corrections, and Ask Hugo answers the owner flagged with a "not what I asked" button.
+- Code drafts candidate fixes from them: a new lesson, or a new example in a skill.
+- Each candidate runs on the dev set and is kept only if dev improves and nothing that was right before breaks.
+- Survivors become a Decisions card with the change and its numbers (for example "dev 89% to 92%, 0 new misses"), and the owner keeps or drops it with one tap.
+- The test set is never used to tune; it is checked only now and then and reported, as the eval rules require.
+- Corrected emails become candidates for the dev set, which the owner labels, with no suggested label.
+- Hugo never changes its own code or its model; finance stays code-only, because a stock idea cannot be scored cheaply.
+
+## PC actions
+
+The first stage is built: Hugo points at a control and the owner presses it (see "Show me where" in the README).
+The second is built too, approved by the owner on 2026-12-29: Hugo presses the controls itself, step by step (see "Do it for me" in the README).
+It chooses among the named controls of a window, never a place in a picture, and code holds back what may not be undone.
+Still to come is a fixed set of quick actions:
+- A menu of typed actions, each a small reviewed piece of code: open an app, focus a window, media play, pause and skip, set volume, lock the PC, open a website in the browser, start a timer.
+- The model only chooses an action from the menu and fills its options, schema-checked; code runs it.
+- Actions with consequences (shutting down, closing apps that may have unsaved work) ask first: a spoken yes or a Decisions card (Stage 6c).
+- Hugo runs in WSL, so a fixed Windows script does each action, and each one is logged to raw_log.
+- Screen-reading automation ("pilot mode", where a vision model clicks what it sees) stays out: local vision models misread screens too often for actions that matter.
+
+Inspiration: OpenUltron (github.com/codeWithNitish01/OpenUltron), a Windows voice assistant; its local wake word and faster-whisper ideas fit, but its cloud brain by default, plain-text credentials, and free desktop clicking do not, so it is not used.
 
 ## Browsing
 

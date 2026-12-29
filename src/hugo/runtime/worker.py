@@ -11,6 +11,9 @@
 - An event that fails `max_retries + 1` times goes to the owner (`needs_owner`).
 - Each finished batch puts what newly needs the owner in the outbox, or logs that there is
   nothing to send. In 6a the outbox is only shown locally.
+- Idle, the worker looks for due events every `IDLE_SECONDS`, or at once when the board nudges
+  it after storing a question (`runtime/wake.py`); the nudge carries nothing, so the look
+  stays the source of truth.
 """
 
 import os
@@ -27,6 +30,7 @@ from pathlib import Path
 
 from hugo.brain.store import Brain, Run, RunStatus
 from hugo.config import AppConfig
+from hugo.model.http import failure_cause
 from hugo.runtime.base import (
     ACTION_WAITING,
     APPLICATION_QUIET,
@@ -54,6 +58,7 @@ from hugo.runtime.store import (
     release_lease,
     take_lease,
 )
+from hugo.runtime.wake import Waker
 
 EVENT_NEEDS_OWNER = "event_needs_owner"
 IDLE_SECONDS = 5.0
@@ -90,6 +95,7 @@ class Worker:
         after_commit: Callable[[Brain], object] | None = None,
         holder: str | None = None,
         pid: int | None = None,
+        wake_file: Path | None = None,
     ) -> None:
         self._brain = brain
         self._config = config
@@ -102,6 +108,7 @@ class Worker:
         self._stop = threading.Event()
         self._lost = threading.Event()
         self._beat: threading.Thread | None = None
+        self._waker = None if wake_file is None else Waker(wake_file)
 
     @property
     def max_attempts(self) -> int:
@@ -125,6 +132,8 @@ class Worker:
                 raise LeaseHeldError("another worker holds a live lease")
             recovered = recover_lost(brain, run, max_attempts=self.max_attempts, now=now)
             self._report_needs_owner(run, recovered, now=now)
+        if self._waker is not None:  # only the lease holder listens for a nudge
+            self._waker.open()
         if self._db_path is not None:
             self._beat = threading.Thread(target=self._heartbeat, daemon=True)
             self._beat.start()
@@ -134,6 +143,8 @@ class Worker:
         self._stop.set()
         if self._beat is not None:
             self._beat.join(timeout=5)
+        if self._waker is not None:
+            self._waker.close()
         if not self._lost.is_set():
             with self._brain.run(RUNTIME_SKILL, dry_run=True) as run:
                 release_lease(self._brain, run, holder=self.holder)
@@ -223,7 +234,7 @@ class Worker:
 
     def _fail(self, run: Run, claimed: list[Event], exc: Exception, report: BatchReport) -> None:
         brain, now = self._brain, self._clock()
-        report.status, report.error = "failed", type(exc).__name__
+        report.status, report.error = "failed", failure_cause(exc)
         needs: list[int] = []
         with brain.transaction():
             for item in claimed:
@@ -231,7 +242,7 @@ class Worker:
                     brain,
                     run,
                     item,
-                    error=type(exc).__name__,
+                    error=report.error,
                     max_attempts=self.max_attempts,
                     now=now,
                 )
@@ -273,10 +284,13 @@ class Worker:
         on_batch: Callable[[BatchReport], None] | None = None,
         idle: Callable[[], None] | None = None,
         once: bool = False,
-        sleep: Callable[[float], None] = time.sleep,
+        sleep: Callable[[float], object] | None = None,
     ) -> None:
         """Run batches until stopped. `idle` runs after every batch and every idle wait,
-        under the lease, which is how notifications go out."""
+        under the lease, which is how notifications go out. An idle wait lasts
+        `IDLE_SECONDS`, or ends early when the board nudges the worker (`runtime/wake.py`)."""
+        if sleep is None:
+            sleep = time.sleep if self._waker is None else self._waker.wait
         while True:
             report = self.run_once()
             if idle is not None:

@@ -13,6 +13,10 @@ num_ctx = 8192  # with llama-server, the server's own context (-c) must be at le
 temperature = 0.0
 connect_timeout_s = 5.0
 request_timeout_s = 300.0
+# Minutes the model stays on the graphics card after its last use. -1 keeps it there always, which
+# saves 8 to 16 seconds on a question but holds about 10 GB of the card. For games, set 5 and run
+# `systemctl --user restart hugo-worker`, or free it once with `ollama stop gemma4:12b-it-q4_K_M`.
+keep_loaded_minutes = -1
 
 [limits]
 # A failed check is retried with its exact error at most this often, then the item needs the owner.
@@ -37,6 +41,7 @@ allow_moves = false  # nothing is moved until this is true and the run is starte
 # The always-on runtime (`hugo runtime scheduler` and `hugo runtime worker`).
 time_zone = "America/Chicago"  # the owner's IANA time zone; schedules are stored in UTC
 nightly_triage = "02:30"       # local time of the nightly triage, which is always a dry run
+notes_at = "03:15"             # local time Hugo proposes lines for your notes, after the triage
 poll_minutes = 5               # how often the inbox is checked for new mail (read-only)
 lease_seconds = 90             # a worker silent this long can be taken over
 
@@ -46,7 +51,8 @@ lease_seconds = 90             # a worker silent this long can be taken over
 # own Discord bot, which needs DISCORD_BOT_TOKEN, DISCORD_OWNER_ID and DISCORD_CHANNEL_ID in
 # .env, and nothing is sent until all three are there. The bot adds a check mark (seen) and an
 # alarm clock (snooze) under each nudge; only the owner's own reactions count.
-channel = "discord"
+# Off at the owner's request on 2026-12-18; set back to "discord" to turn it on.
+channel = "none"
 quiet_hours = "22:00-07:00"  # local times when nothing is sent; held sends go out after
 max_per_day = 6              # sends in any 24 hours, reminders included
 timeout_s = 10.0
@@ -59,7 +65,7 @@ reaction_poll_minutes = 3    # how often the bot checks its own messages for rea
 # Tailscale address (100.x.y.z); any other address is refused.
 listen = "127.0.0.1"
 port = 8765
-tailscale = false
+tailscale = true
 
 [jobs]
 # Job tracking (`hugo jobs`), built from important mail and the owner's own entries.
@@ -69,7 +75,14 @@ quiet_days = 14      # an open application with no news this long gets one follo
 [money]
 # Finance (`hugo money`): the owner's own holdings, entered by hand, never an account number.
 # A daily job after the US market closes fetches closes, computes the metrics, runs the screen
-# and reads headlines; the morning brief nudge follows. Both are local times in time_zone.
+# and reads headlines; the morning brief follows the next day. Both are local times in time_zone.
 daily_at = "17:00"  # after the 15:00 Central close, so the day's closes are final
-brief_at = "07:30"  # after quiet hours end
+brief_at = "06:30"  # the morning brief on Home: after the nightly sort, before 7:00
 dir = "money"       # the committed universe and example rules; your rules: data/money-rules.toml
+# Your settings for the Money tab, shown there as "your setting". The targets are an aggressive
+# profile from common guidance: mostly broad funds, no single stock above about 10%.
+emergency_fund = 5000  # dollars your cash accounts should hold
+profile = "aggressive"
+core_target = 70       # percent of invested value in core funds (in money/universe.toml)
+single_stock_max = 10  # percent of invested value in any one stock
+rebalance_band = 5     # points a share may drift from its target before it is flagged

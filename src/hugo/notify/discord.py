@@ -32,7 +32,7 @@ from hugo.notify.policy import (
 from hugo.secret import Secret
 
 MAX_BODY = 64 * 1024
-MAX_WAIT_S = 3.0  # a short 429 between the bot's two reactions is waited out once
+MAX_WAIT_S = 3.0  # a short 429 on a reaction request is waited out once, a longer one is not
 
 
 @dataclass(frozen=True)
@@ -104,6 +104,9 @@ class DiscordBot:
         """Whether the owner reacted to the bot's message with this emoji."""
         path = reaction_list_path(self.channel, message_id, reaction)
         result, body = self._request("GET", path, None)
+        if result.status == 429 and (result.retry_after or 0) <= MAX_WAIT_S:
+            self._sleep(max(result.retry_after or 0.5, 0.25))
+            result, body = self._request("GET", path, None)
         if not result.ok:
             return Seen(result)
         try:

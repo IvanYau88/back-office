@@ -94,6 +94,7 @@ class FakeOllama:
     show_extra: dict[str, Any] = field(default_factory=dict)
     answers: list[str | dict[str, Any]] = field(default_factory=list)
     requests: list[tuple[str, str, dict[str, Any] | None]] = field(default_factory=list)
+    listed: tuple[str, ...] | None = None  # the models /api/tags lists, if not just `name`
 
     def __call__(self, method: str, path: str, body: dict[str, Any] | None) -> dict[str, Any]:
         self.requests.append((method, path, body))
@@ -110,7 +111,8 @@ class FakeOllama:
                 **self.show_extra,
             }
         if path == "/api/tags":
-            return {"models": [{"name": self.name, "model": self.name, "size": self.size}]}
+            names = (self.name,) if self.listed is None else self.listed
+            return {"models": [{"name": n, "model": n, "size": self.size} for n in names]}
         if path == "/api/chat":
             if not self.answers:
                 raise AssertionError("the model was asked more often than the test scripted")

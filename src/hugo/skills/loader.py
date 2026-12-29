@@ -72,6 +72,7 @@ _EXAMPLE = re.compile(r"^### (?P<title>.+?)\s*$", re.M)
 _JSON_BLOCK = re.compile(r"```json\n(?P<json>.*?)\n```", re.S)
 _REQUIRED_SECTIONS = ("Steps", "Output schema", "NEVER", "Examples")
 _META_KEYS = {"name", "description", "version", "thinking", "memory"}
+_OPTIONAL_META_KEYS = {"code_last"}
 
 
 class SkillError(Exception):
@@ -97,6 +98,9 @@ class Skill:
     never: tuple[str, ...]
     examples: tuple[Example, ...]
     path: Path
+    # Announce the data's boundary code in the last message, not the system message, so the
+    # server can keep the instructions it has read between calls (`model/prompt.py`).
+    code_last: bool = False
 
     def check_output(self, value: Any) -> list[str]:
         """Every way `value` breaks the output schema, as short messages. Empty means valid."""
@@ -158,6 +162,7 @@ def parse_skill(text: str, *, path: Path, expected_name: str, owner: str | None 
         never=tuple(fill(rule) for rule in _bullets(sections["NEVER"], where)),
         examples=(),
         path=path,
+        code_last=meta["code_last"],
     )
     examples = _examples(sections["Examples"], where)
     for example in examples:
@@ -175,7 +180,7 @@ def _meta(block: str, where: str) -> dict[str, Any]:
         meta = tomllib.loads(block)
     except tomllib.TOMLDecodeError as exc:
         raise SkillError(f"{where}: the +++ block is not valid TOML: {exc}") from exc
-    unknown = set(meta) - _META_KEYS
+    unknown = set(meta) - _META_KEYS - _OPTIONAL_META_KEYS
     missing = _META_KEYS - set(meta)
     if unknown or missing:
         raise SkillError(
@@ -192,6 +197,8 @@ def _meta(block: str, where: str) -> dict[str, Any]:
         raise SkillError(f"{where}: version must be a whole number from 1")
     if not isinstance(meta["thinking"], bool):
         raise SkillError(f"{where}: thinking must be true or false")
+    if not isinstance(meta.setdefault("code_last", False), bool):
+        raise SkillError(f"{where}: code_last must be true or false")
     memory = meta["memory"]
     if not isinstance(memory, list) or any(kind not in SCOPE_KINDS for kind in memory):
         raise SkillError(f"{where}: memory must be a list drawn from {list(SCOPE_KINDS)}")

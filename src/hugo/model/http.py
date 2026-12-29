@@ -27,8 +27,32 @@ class ContextOverflowError(ModelError):
     """The prompt does not fit in the context window, and the server refused it."""
 
 
+class ModelUnreachableError(ModelError):
+    """Nothing answered at the model server's address: no server runs there."""
+
+
 class LocalModelError(ModelError):
     """The configured model is not a model file on this machine, so nothing was sent to it."""
+
+
+class ModelMissingError(LocalModelError):
+    """A server answers at the address, but it does not serve the configured model: it lists
+    none or others, or it is not the kind of server the config names. Its message is built by
+    code and names the cause, for `hugo model check`, the worker's log, and The Hub."""
+
+
+def failure_cause(exc: BaseException) -> str:
+    """Why the model could not be used, in words safe to log and show: the message of an
+    error whose text code builds (the address, the model, the model list), else its class."""
+    if isinstance(exc, LocalModelError | ModelUnreachableError | ModelTimeoutError):
+        return f"{type(exc).__name__}: {exc}"[:200]
+    return type(exc).__name__
+
+
+def server_name(address: LoopbackAddress) -> str:
+    """The address as people write it: `127.0.0.1:11434`, or `[::1]:11434`."""
+    host = f"[{address.host}]" if ":" in address.host else address.host
+    return f"{host}:{address.port}"
 
 
 def send_json(
@@ -43,11 +67,7 @@ def send_json(
     An error answer from the server raises `ModelError` (or `ContextOverflowError`), with the
     server's own error text, never the request.
     """
-    where = (
-        f"[{address.host}]:{address.port}"
-        if ":" in address.host
-        else f"{address.host}:{address.port}"
-    )
+    where = server_name(address)
     connection = http.client.HTTPConnection(
         address.host, address.port, timeout=config.connect_timeout_s
     )
@@ -64,7 +84,7 @@ def send_json(
         except TimeoutError as exc:
             raise ModelTimeoutError(f"timed out talking to the model server at {where}") from exc
         except OSError as exc:
-            raise ModelError(
+            raise ModelUnreachableError(
                 f"cannot reach the model server at {where}: {exc.strerror or type(exc).__name__}"
             ) from exc
         except http.client.HTTPException as exc:

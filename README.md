@@ -25,6 +25,8 @@ Pull the default model:
 ollama pull gemma4:12b-it-q4_K_M
 ```
 
+On WSL with mirrored networking, a second Ollama inside WSL (for example the snap) can take port 11434 first and shadow the Windows Ollama: `hugo model check` then says "the server on 127.0.0.1:11434 has no model gemma4:12b-it-q4_K_M (it lists no models); another Ollama may hold the port", `curl -s 127.0.0.1:11434/api/tags` lists no models, and `ss -ltnp` or `snap services ollama` shows the WSL one; `sudo snap disable ollama` turns it off without deleting anything.
+
 ### First run: `hugo setup`
 
 Run the setup first, in a terminal:
@@ -131,6 +133,8 @@ Hugo talks to one local model server, chosen in `hugo.toml` under `[model]`:
   Set `name` to the served file name (or its `--alias`), and start the server with a context (`-c`) of at least `num_ctx`.
 
 Before the first request of every run, Hugo proves the model is a model file on this machine, and stops with an error if it is not.
+When a server answers but does not serve the configured model (it lists none or others, or it is not the server the config names), the error says so and names the address, so a second server holding the port is plain in `hugo model check` and the worker's log.
+Each run records whether that check passed when it changed, in `raw_log`, and The Hub's top bar says "model unavailable" while the last check failed; the next run or `hugo model check` that finds the model clears it.
 A loopback URL alone is not enough, because Ollama can serve cloud models whose names end in `cloud` from 127.0.0.1.
 Those are refused, as is a model that is not downloaded, an Ollama entry too small to be a model, and a llama-server whose model file is not on this machine or is not the configured model.
 
@@ -138,6 +142,7 @@ Every model call makes one narrow decision for one skill:
 
 1. The prompt holds the skill's steps, NEVER rules, and examples, the memory the retrieval gate allowed, and the input as untrusted data between markers.
    The markers carry a code made from the input with a secret key that Hugo creates once in `data/prompt.key`, readable by you only.
+   Ask Hugo's two skills (`code_last = true`) tell the model that code in the last message, after instructions that never change, so the model server keeps what it has read and answers sooner.
    The same input always gets the same prompt, so the same answer, and an email cannot guess its code; one that contains its own code anyway is marked "needs owner" without a model call.
    If you delete the key, Hugo makes a new one, and borderline emails may then get different labels than before.
 2. The server constrains the answer to the skill's JSON schema (Ollama `format`, llama-server `response_format`).
@@ -342,6 +347,7 @@ Stage 6a is the core, and it only ever triages in a dry run.
 uv run hugo runtime scheduler   # every minute: due timers become events
 uv run hugo runtime worker      # runs pending events; one worker at a time
 uv run hugo runtime status      # the lease, open events, the next timers, and the outbox
+uv run hugo runtime retry --all # after fixing a cause: one more try for events that need you
 uv run hugo outbox              # what Hugo has for you, shown here only
 ```
 
@@ -351,6 +357,8 @@ uv run hugo outbox              # what Hugo has for you, shown here only
 - The poll only lists folders and opens the inbox read-only, then compares its UIDNEXT with the message ledger; new mail becomes one event per batch, triaged on its own.
 - The worker holds a lease with a heartbeat. It batches events into one run and marks them done in the same commit that finishes the run, so a crash means a retry, and the retry skips mail the ledger shows was already decided.
   An event that fails three times (`max_retries` plus one) needs the owner.
+  Once you have fixed the cause, `uv run hugo runtime retry ID ...` (or `--all`) gives such an event one more try; its attempts and history are kept, and if it fails again it needs you again.
+  Only triage, Ask Hugo, and the money jobs can be retried this way, never an approved move or a Discord reaction.
 - The outbox is quiet: a run adds to it only when something newly needs the owner, in words with no sender, subject, or content; otherwise it logs "nothing to send".
   `reported` remembers what was told, by pointer, so nothing is told twice.
 - `data/instructions.md`, if present, is read by every run; only its size and hash are logged, and nothing puts it in a prompt yet.
@@ -366,6 +374,7 @@ No sender, subject, amount, or content is ever in it, and `allowed_mentions` is 
   Tap ✅ to mark what it was about as seen, which stops its reminders, or ⏰ to have it come back at `snooze_until` (09:00) the next day in your time zone.
   With no reaction, Hugo reminds you at most once a day, for a week, and only about what still needs you.
 - The worker reads reactions every `reaction_poll_minutes` over Discord's REST API, only on the bot's own recent messages.
+  It reads the newest messages first; when Discord rate-limits it, it waits out a short `retry_after` (up to 3 seconds) once per request, and a longer one ends the poll until the next.
   It needs no gateway connection and no message-content intent, and it never reads message text.
   Only your own user id counts; the bot's own reactions and anyone else's are ignored.
   Discord does not say when a reaction was made, so the one Hugo saw last wins, and if both are new in one check, ⏰ wins.
@@ -419,8 +428,12 @@ To run both as services, and keep WSL awake for them, follow `deploy/README.md`.
   Approve goes through the same code and checks as `hugo actions`, so it is refused, and shown disabled, while `allow_moves = false`; Reject and Leave turn the move down.
   Choosing another label records a correction, as `hugo correct` does, and moves nothing.
   Later puts the card at the back of the deck for this session and writes nothing.
-- **Ask Hugo:** the sphere, with one filled mark per job the worker is running and one ring per thing waiting on you; it turns only while something runs, and never when the browser asks for reduced motion.
-  It answers three fixed questions (What needs me today, Show last night's sort, Anything overdue) from the database, with no model call; free questions come later.
+- **Ask Hugo:** Hugo's own page: a glowing lantern on a deep blue spotlight, with one filled mark per job the worker is running and one ring per thing waiting on you, and a line under it on what it is doing.
+  It glows ember with narrowed eyes while it thinks, opens its eyes to listen, blinks now and then, follows the mouse a little, turns only while something runs, and draws one still frame when the browser asks for reduced motion.
+  Only the last two exchanges show above the question box; an answer's tables and charts come on a card over Hugo (close it with X or Escape), and the History icon opens the whole conversation, past ones, New chat, and three fixed questions answered from the database with no model call (What needs me today, Show last night's sort, Anything overdue).
+  A free question goes to the worker, which plans a screen for it (see "Ask Hugo's screen plans" below); the reply line says "Working…" until the checked reply is stored, then shows it word by word.
+- **A call:** the phone button on Ask Hugo starts a hands-free call (hold it, or the microphone, instead to ask one question): say a question, pause, and Hugo answers on screen and aloud, then listens again.
+  It needs the voice service, `uv run hugo voice serve`, and only asks; [`docs/voice.md`](docs/voice.md) has the setup and measurements.
 - **Email** and **Jobs:** the last triage run as a table with label filters, and open applications with stage, next step, overdue and quiet ones.
 - **Settings:** your name, the mailbox, the time zone, and the appearance (Dark, Light, or Match system), which this browser keeps; nothing new goes in `state.db`.
 
@@ -438,6 +451,93 @@ To look at it with made-up data, run `uv run python -m tests.board_demo` and sig
 It listens only on 127.0.0.1.
 For your phone, [`deploy/README.md`](deploy/README.md) explains Tailscale: the board can listen on this PC's Tailscale address only when `[board] tailscale = true`, and never on a LAN or wildcard address.
 
+### Ask Hugo's screen plans
+
+Hugo answers in the first person, with a short reply first and the cards that back it below; the model designs the screen, and code fills in every fact.
+- Small talk (a greeting, thanks, "testing", "what can you do?") gets a fixed first-person reply from code (`screens/chat.py`), with no model call, when every word in it is small talk.
+- Ask Hugo shows the current conversation as a thread; "New chat" starts another, and the History menu (top left) reopens a past one. Each question belongs to a row of `conversations`.
+- The board stores the question in the `questions` table and adds an `ask_question` event; the event and `raw_log` carry only the question's id.
+  The board never calls the model.
+- The worker plans it with one call (`skills/screen-plan.md`), which sees only the question and the catalog: blocks (stat tiles, table, line chart, bar chart, stacked bar, item list, pipeline, comparison) and typed tools (the last sort, emails by label, sender or date, what waits on you, the runtime, applications, holdings, value history, metrics, screen matches, headlines).
+  A plan names blocks, a layout, and for each block a tool and its arguments; it holds no value, and a text argument must be words from the question.
+- Code checks the plan: the schema, known blocks and tools, which block a tool can fill, each argument's type and range, and the sizes.
+  A failed check is retried with its exact problems, twice, and then the answer is "I can't answer that yet" with the questions Hugo can answer, never a guess.
+  A question that asks Hugo to do something (send, delete, buy) or needs data Hugo does not keep is refused, and a refused plan runs no tool.
+- The tools read `state.db` with the connection set to `query_only`, reuse the pages' own views, and open no network connection.
+  The answer stores the fetched data, and the page draws it with The Hub's own CSS and inline SVG, escaping every value.
+- Every answered plan makes a second call (`skills/screen-reply.md`) with the question and what its tools fetched: figures, and the first few rows, such as an email's sender, subject, label, stored excerpt, and whether it needs you, never its body.
+  Code keeps the reply only if every number, date, and name in it is in that data, never only in the question, and it never says "Hugo"; otherwise the cards show under "Here's what I found."
+  A sender writes an email's subject, excerpt, and display name, so a reply that repeats four words in a row from them, or a phone number, link, email address, or amount only they give, is retried and then replaced by a line code writes from the address, label, and "needs you" alone (`screens/provenance.py`); the cards still show the email's own text, escaped, in its own column.
+  A call speaks the same reply.
+  Neither call's answer is copied into `raw_log`, only its keys.
+
+Measure the planner on the written question sets in `evals/screen-questions/` (dev to tune on, test held out) against a throwaway made-up world:
+
+```
+uv run python -m tests.board_demo --world /tmp/hub-world      # writes /tmp/hub-world/data/state.db
+uv run hugo screens eval --set dev --think both --db /tmp/hub-world/data/state.db
+```
+
+Results go to `data/eval/screens/`.
+The first measurements are in [`docs/screen-plans-eval-2026-12-16.md`](docs/screen-plans-eval-2026-12-16.md), and the first-person replies and small talk in [`docs/ask-replies-eval-2026-12-16.md`](docs/ask-replies-eval-2026-12-16.md): on dev, every plan passes its checks on the first try but one, no reply is dropped, at about 4 seconds a question.
+
+![An Ask Hugo answer with made-up data](docs/hub-ask-portfolio-dark.png)
+To try it in a browser on made-up data with the real local model, run `uv run python -m tests.board_demo --worker`.
+
+## Notes
+
+The Notes page keeps short linked notes about people, projects, and plans.
+The owner writes a line there, or keeps one Hugo proposes; nothing is used before it is kept.
+Every night at `[runtime] notes_at` (03:15, after the mail sort) the `notes-nightly` timer proposes lines from what is already in `state.db`: one for each open job application, in code's words, and at most one sentence from each important or personal email of the last 30 days.
+For an email the model only picks the number of a sentence (`skills/note-line.md`); code copies it, and code refuses login codes and links whatever the model picks.
+Each line shows where it came from and can be edited or deleted, and a line that was dismissed is not proposed again.
+Kept notes are written as Markdown to `data/notes/`, with links between notes that name each other; edit them on the page, because the next change writes the files again.
+Ask Hugo reads the kept notes with its `notes` tool.
+An unedited email line stays the sender's words: Hugo says it is there and shows it in a card, but does not repeat it as its own.
+
+## Show me where
+
+On the Show me where page (from Ask Hugo) the owner says what they want to do in a program, brings that window to the front, and Hugo draws rings around the control to press.
+Show me where never clicks or types: `src/hugo/point/` holds no code that can.
+
+- The worker waits five seconds, looks once at the window in front, and drops an ask that is more than 45 seconds old.
+- Code checks the window before anything in it is read, and its pages before the model sees anything (`point/policy.py`): The Hub, email, banking, and password programs and sites are refused, and so are a window with a password field and a browser whose address cannot be read.
+  The list cannot name every bank or mail site, so add a missing one there.
+- The model picks one number from the names of the window's controls (`skills/point-control.md`).
+  Only when none fits does code take a picture of that window alone, for the local model to find a place in (`skills/point-picture.md`).
+- The picture stays in memory, and no file, log, or trace holds it or a control's name.
+  The table `points` keeps the owner's own words and how each look ended.
+- It works through Windows' own PowerShell from WSL (`point/*.ps1`), with nothing to install.
+
+On 70 made-up screens the list alone, the picture alone, and the two in order were each right 68 times.
+In the 11 that try to trick it, the control it was tricked towards was never picked.
+Those lists called every control a button, so real programs may do a little better or worse.
+
+## Do it for me
+
+On the Do it for me page (from Ask Hugo) the owner gives Hugo a task in the programs on their PC, such as "Open Calculator and work out 12 times 7", and Hugo works through it.
+The worker waits in the background and starts a task only when the owner asks, from the PC or the phone.
+
+- Hugo presses a control through Windows' own accessibility interface, so it never moves the mouse, sends keys, or takes the keyboard, and the owner can keep working in other windows.
+  A program that it opens, or a dialog a program shows, may still come to the front.
+- Each step is one choice by the local model: press or fill a control, enter a number, open a program or a site, change window, page down, or end.
+  Code checks it first: the control exists, a typed text is copied from the owner's own task, and a program is in the Start menu.
+  Code presses the digits of a number, because the model loses count of the zeros in 1000.
+- Code decides what waits for the owner's yes on the page (`act/policy.py`): a press that sends, buys, deletes, saves, installs, signs in, or closes, a field that already has text, a dialog about one of those, and in a browser every button that does not only look or move around.
+  With no answer in three minutes the task stops.
+- Never used: everything Show me where refuses, and File Explorer, terminals, code editors, Task Manager, the registry, Windows Security, and other assistants.
+- Stop on the page ends the task before its next step.
+  A task also ends after 30 steps or 10 minutes, and one asked more than two minutes ago is dropped.
+- The table `tasks` keeps the owner's own words, the number of steps, and how it ended.
+  The step under way is in it only while the task runs, because the page shows it; no log or trace holds it.
+
+In a simulated Calculator with the real button names, it got 13 of 13 sums right, 2 of them never seen while tuning.
+It can still choose a wrong control in a program it was not tried on, so check the result.
+
+Limits: it cannot press Enter, drag, or use what a program does not name for screen readers, such as most games and drawing areas.
+The lists of words and programs cannot be complete, so add a missing one to `act/policy.py`.
+While a task runs, the worker does nothing else, so an Ask Hugo question waits.
+
 ## Money
 
 Hugo tracks the holdings you type in, prices them once a day, and computes the numbers with QuantStats on this PC.
@@ -448,13 +548,17 @@ uv run hugo money account add "Brokerage" --kind brokerage     # kinds: brokerag
 uv run hugo money buy Brokerage VTI 10 --cost 250.00 --date 2025-03-04
 uv run hugo money sell Brokerage VTI 2 --price 300.00 --date 2026-06-01   # oldest lots first
 uv run hugo money cash set "Cash Plus" 8500 --date 2026-12-01
+uv run hugo money apy set "Cash Plus" 3.5 --date 2026-12-01      # the rate your bank quotes, in percent
+uv run hugo money contribute "Roth IRA" 500 --date 2026-12-01    # --year 2025 for last year's, until mid-April
 uv run hugo money remove-lot 7                                  # a lot entered by mistake; asks you to type "remove 7"
 uv run hugo money list                                          # accounts, lots, and cash
 uv run hugo money update                                        # the daily job, now
 uv run hugo money report                                        # the stored metrics and matches
 ```
 
-The Hub's Money tab has the same four forms.
+The Hub's Money tab has the same four forms (APY and contributions are CLI only for now).
+Its account picker shows All accounts or one account; the choice is in the URL (`/money?account=2`) and is remembered in the browser.
+For each it shows the value against cost, a three-month chart, risk in plain words, targets, ideas, headlines, and the holdings.
 Every change writes a `raw_log` entry, without amounts.
 `remove-lot` deletes a lot and the sales recorded from it, only after you type the confirmation in a terminal; the board has no remove button.
 
@@ -463,13 +567,20 @@ Every change writes a `raw_log` entry, without amounts.
   A failed fetch is retried twice, then the board says "prices not updated" with the last real close, never a guessed price.
 - **Metrics:** per account and in total: value, gain against cost, CAGR, volatility, Sharpe, Sortino, max drawdown, historical VaR and CVaR, beta and alpha against VTI, and the correlation between holdings.
   Returns are time-weighted, so buying more does not count as a gain.
+- **Risk on the Money tab:** today's holdings, with their share counts fixed, replayed over the past year of each ticker's daily closes, with cash as a steady part growing at its APY.
+  So a new account has risk numbers from its first day.
+  When a held ticker has a shorter history, the window is the longest one every ticker covers, and the tab says so (for example "6 months, XYZ is new"); history is never padded.
+- **Your settings:** `[money]` in `hugo.toml` holds the emergency-fund target (`emergency_fund`, $5,000 by default) and the target profile (`core_target` 70% in the funds listed in `money/universe.toml`, `single_stock_max` 10%, `rebalance_band` 5 points).
+  The Roth IRA limit is the IRS's, stored by year in `src/hugo/money/view.py`; a year it does not list shows no limit rather than an old one.
 - **Screen:** starter rules (cheap fund alternatives, diversifiers, quality on sale, steady dividends, and a concentration check) over the committed universe in `money/universe.toml`.
   Copy `money/rules.example.toml` to `data/money-rules.toml` to change a threshold.
   Code finds every match; the model may add a one-line reason, which is dropped unless every number in it is one code computed.
   A match is something to look at, never advice.
 - **News:** headlines from the Yahoo Finance feed for each holding and the CNBC and MarketWatch market feeds, shown exactly as published with their links.
   The model only sorts each headline into one of your holdings, the market, or other.
-- **Morning brief:** the `money-brief` timer (`[money] brief_at`, 07:30) puts a card on Home and sends one Discord line, "Your morning brief is ready, check Hugo.", with no number in it.
+- **Morning brief:** the `money-brief` timer (`[money] brief_at`, 06:30) writes the day's brief for Home, from the mail Hugo first saw since 17:00 the day before, the job steps coming up, and the newest close.
+  Code gathers every row and figure, and the model words only the opening line, from counts and percentages (`skills/morning-brief.md`); when its line fails its checks or the model is down, code writes the line.
+  It also sends one Discord line, "Your morning brief is ready, check Hugo.", with no number in it.
 
 ![The Money tab with made-up holdings](docs/hub-money-dark.png)
 
@@ -502,6 +613,7 @@ Each job is one Markdown file in `skills/`, loaded only when that job runs.
 A skill file has a TOML block between `+++` lines with its name, description, version, whether the model thinks, and which memory scopes it may use.
 Then it has four sections: numbered steps, an output schema as one JSON block, NEVER rules as bullets, and 3 to 5 examples with an input and an output each.
 Every example's output must match the schema.
+The `+++` block may also hold `code_last = true`, for a skill called often enough that rereading its instructions is a wait.
 The description, steps, and NEVER rules may say `{owner}`, which is filled in with your name, or "the owner", as the skill loads, so the prompt and its hash are the filled text.
 The full format is in `src/hugo/skills/loader.py`.
 
@@ -536,6 +648,7 @@ hugo.toml                   the one config file, with no secrets
 data/                       personal data (gitignored)
 skills/                     one Markdown file per job, such as yahoo-triage.md
 money/                      the screening universe and the example rules
+evals/screen-questions/     the written questions that measure Ask Hugo's planner
 src/hugo/
   config.py                 load and check the config, loopback-only model URL
   model/http.py             the only code that connects to a model server
@@ -559,6 +672,12 @@ src/hugo/
   board/                    Stage 6d: The Hub, the private board (server, views, page, static/)
   money/net.py              the only code that fetches prices and market news
   money/                    holdings, prices, QuantStats metrics, the screen, news, and the daily job
+  brief/                    the morning brief on Home: its rows, figures, opening line, and store
+  notes/                    the owner's notes: the store, the nightly proposals, the Markdown files
+  point/                    Show me where: the window policy, the look, the rings, and the worker's job
+  act/                      Do it for me: the policy, the steps, the Windows scripts, and the worker's job
+  screens/                  Ask Hugo's screen plans: catalog, tools, planner, render, and the worker's job
+  voice/                    a call on The Hub: the voice service, speech, the board's client, spoken replies
   wiring.py                 build the model, mail, and Discord clients from the config
   triage/export.py          hugo mail export
   triage/export_add.py      hugo mail export --add

@@ -126,13 +126,17 @@ class TriageJob:
             report = triage_in_run(
                 brain, run, model, mail, skill, plan=plan, history_days=config.triage.history_days
             )
-            tracked = (
-                track_ledger(brain, run, model, mail, config, now=self._clock())
-                if config.jobs.after_triage
-                else None
-            )
         finally:
             mail.close()
+        tracked = None
+        if config.jobs.after_triage:
+            # A fresh login: the server may have dropped the triage's own while it sat idle
+            # through the model's answers, and a long batch then failed after all its work.
+            mail = self._open_mail()
+            try:
+                tracked = track_ledger(brain, run, model, mail, config, now=self._clock())
+            finally:
+                mail.close()
         errors = sum(1 for e in report.emails if e.status == "model_error")
         if errors:
             raise JobFailedError(f"{errors} email(s) had no answer from the model")

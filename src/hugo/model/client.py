@@ -23,19 +23,21 @@ statuses only.
 import json
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import Any
 
+from hugo.brain.health import record_model_health
 from hugo.brain.retrieval import Recall
 from hugo.brain.store import Actor, Brain, LogKind, Run, UnsafeLogDataError, check_log_data
 from hugo.model.backends import LocalModelInfo, Message, ModelBackend, RawReply
-from hugo.model.http import LocalModelError, ModelError
+from hugo.model.http import LocalModelError, ModelError, failure_cause
 from hugo.model.prompt import (
     boundary,
     build_messages,
     cap_strings,
     contains_boundary,
+    example_code,
     retry_messages,
 )
 from hugo.model.trace import MAX_TRACE_STRING, TraceWriter
@@ -92,15 +94,27 @@ class ModelClient:
         self._brain = brain
         self._traces = traces
         self._info: LocalModelInfo | None = None
+        self._health_told = False
 
     @property
     def backend(self) -> ModelBackend:
         return self._backend
 
-    def verify_local(self) -> LocalModelInfo:
-        """Prove the model is local, once per client. Raises `LocalModelError` if it is not."""
+    def verify_local(self, run: Run | None = None) -> LocalModelInfo:
+        """Prove the model is local, once per client. Raises `LocalModelError` if it is not.
+
+        Given the run it is for, the result is recorded as the model's health when that
+        changed (`brain/health.py`), so The Hub can say "model unavailable" while it lasts."""
         if self._info is None:
-            self._info = self._backend.verify_local()
+            try:
+                self._info = self._backend.verify_local()
+            except ModelError as exc:
+                if run is not None and self._brain is not None:
+                    record_model_health(self._brain, run, ok=False, cause=failure_cause(exc))
+                raise
+        if run is not None and self._brain is not None and not self._health_told:
+            record_model_health(self._brain, run, ok=True)
+            self._health_told = True
         return self._info
 
     def decide(
@@ -114,19 +128,33 @@ class ModelClient:
         item_ref: str | None = None,
         think: bool | None = None,
         boundary_key: Secret | None = None,
+        log_output: bool = True,
+        picture: str | None = None,
+        trace_input: bool = True,
     ) -> Decision:
         """One checked decision. `boundary_key` replaces the install's key for this call only,
-        so a caller can rerun an input under other keys to see how stable its answer is."""
-        info = self.verify_local()
+        so a caller can rerun an input under other keys to see how stable its answer is.
+        With `log_output` false, raw_log gets the answer's keys only, never its values: for an
+        answer that may quote what the owner typed. `picture` is a base64 PNG the model sees
+        with the input; no record ever holds it. With `trace_input` false, the trace gets the
+        keys of the input and of the answer only: for an input that holds what is on the owner's
+        screen, which the answer may repeat."""
+        info = self.verify_local(run)
         thinking = skill.thinking if think is None else think
         if thinking and info.supports_thinking is False:
             raise LocalModelError(
                 f"{info.model} does not support thinking, but this call asks for it"
             )
         started = time.perf_counter()
-        delimiter = boundary(boundary_key or self._boundary_key, skill, payload)
-        messages = build_messages(skill, payload, recall=recall, delimiter=delimiter)
-        if contains_boundary(payload, delimiter):
+        key = boundary_key or self._boundary_key
+        delimiter = boundary(key, skill, payload)
+        shown = example_code(key, skill) if skill.code_last else delimiter
+        messages = build_messages(
+            skill, payload, recall=recall, delimiter=delimiter, example_delimiter=shown
+        )
+        if picture is not None:
+            messages[-1] = self._backend.with_picture(messages[-1], picture)
+        if contains_boundary(payload, delimiter) or contains_boundary(payload, shown):
             problem = "the input contains its own data boundary code, so it could end its block"
             self._log_check_failed(run, item_ref, 0, 1)  # attempt 0: before any model call
             decision = Decision(DecisionStatus.NEEDS_OWNER, None, (), problems=(problem,))
@@ -147,16 +175,16 @@ class ModelClient:
             wall_ms=(time.perf_counter() - started) * 1000,
             problems=decision.problems,
         )
-        self._log_decision(run, skill, item_ref, decision)
+        self._log_decision(run, skill, item_ref, decision, log_output=log_output)
         self._trace(
             run,
             skill=skill,
-            payload=payload,
+            payload=payload if trace_input else {"input_keys": sorted(payload)},
             recall=recall,
             item_ref=item_ref,
             thinking=thinking,
             info=info,
-            decision=decision,
+            decision=decision if trace_input else _without_answers(decision),
         )
         return decision
 
@@ -210,7 +238,13 @@ class ModelClient:
             )
 
     def _log_decision(
-        self, run: Run, skill: Skill, item_ref: str | None, decision: Decision
+        self,
+        run: Run,
+        skill: Skill,
+        item_ref: str | None,
+        decision: Decision,
+        *,
+        log_output: bool = True,
     ) -> None:
         if self._brain is None:
             return
@@ -221,7 +255,9 @@ class ModelClient:
             "attempts": len(decision.attempts),
             "wall_ms": round(decision.wall_ms),
         }
-        if decision.output is not None:
+        if decision.output is not None and not log_output:
+            data["output_keys"] = sorted(decision.output)
+        elif decision.output is not None:
             try:
                 check_log_data({"output": decision.output})
                 data["output"] = dict(decision.output)
@@ -286,6 +322,15 @@ def check_answer(
     for check in checks:
         problems.extend(check(output))
     return (None, problems) if problems else (output, [])
+
+
+def _without_answers(decision: Decision) -> Decision:
+    attempts = tuple(
+        replace(a, reply=None if a.reply is None else replace(a.reply, content="", thinking=""))
+        for a in decision.attempts
+    )
+    keys = None if decision.output is None else {"output_keys": sorted(decision.output)}
+    return replace(decision, attempts=attempts, output=keys)
 
 
 def _attempt_record(attempt: Attempt) -> dict[str, Any]:

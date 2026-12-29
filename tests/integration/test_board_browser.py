@@ -1,5 +1,5 @@
-"""The Hub in a real browser: the appearance switch, kept in the browser and nowhere else, and
-the sphere standing still unless the worker is running something. Skips itself without
+"""The Hub in a real browser: the shell's command bar and status panel, and the sphere standing
+still unless the worker is running something. Skips itself without
 Playwright for Python or a Chrome or Chromium to drive; run it with
 `uv run --with playwright pytest tests/integration/test_board_browser.py`."""
 
@@ -56,37 +56,76 @@ def page(hub: Board) -> Iterator[Any]:
         browser.close()
 
 
-def theme(tab: Any) -> str:
-    return str(tab.evaluate("document.documentElement.dataset.theme"))
-
-
-def background(tab: Any) -> str:
-    return str(tab.evaluate("getComputedStyle(document.body).backgroundColor"))
-
-
-def test_appearance_switches_and_is_kept_in_the_browser(page: Any, hub: Board) -> None:
+def test_the_shell_opens_the_command_bar_and_the_status_panel(page: Any, hub: Board) -> None:
+    """Ctrl+K opens the command bar wherever the page has no Ask box of its own, the status
+    panel opens and closes, and the rail's selection follows the page."""
     base = f"http://127.0.0.1:{hub.port}"
-    assert theme(page) == "dark"
-    dark = background(page)
-    page.goto(f"{base}/settings")
-    page.click('button[data-theme="light"]')
-    assert theme(page) == "light"
-    assert background(page) != dark
-    assert page.get_attribute('button[data-theme="light"]', "aria-pressed") == "true"
-    page.goto(f"{base}/jobs")  # another page, the same choice
-    assert theme(page) == "light"
-    assert page.evaluate("localStorage.getItem('hub-theme')") == "light"
-    page.goto(f"{base}/settings")
-    page.emulate_media(color_scheme="dark")
-    page.click('button[data-theme="system"]')
-    assert background(page) == dark
-    page.emulate_media(color_scheme="light")
-    assert background(page) != dark
-    page.click('button[data-theme="dark"]')
-    assert background(page) == dark
+    page.goto(f"{base}/jobs")
+    assert page.get_attribute(".rail-nav", "data-at") == "4"
+    assert page.is_hidden("#cmdk")
+    page.keyboard.press("Control+k")
+    assert page.is_visible("#cmdk")
+    assert page.evaluate("document.activeElement.closest('#cmdk') !== null")
+    page.keyboard.press("Escape")
+    assert page.is_hidden("#cmdk")
+    page.click("#ask-open")  # the floating button opens it too, instead of leaving the page
+    assert page.is_visible("#cmdk")
+    assert page.url == f"{base}/jobs"
+    page.keyboard.press("Escape")
+    page.click("#hub-status > summary")
+    assert page.is_visible(".status-panel")
+    page.mouse.click(700, 400)  # a press elsewhere closes it
+    assert page.is_hidden(".status-panel")
+    page.goto(f"{base}/")
+    assert page.get_attribute(".rail-nav", "data-at") == "0"
+    page.keyboard.press("Control+k")  # Home has its own Ask bar
+    assert page.evaluate("document.activeElement.closest('.dock') !== null")
+    assert page.evaluate("localStorage.getItem('hub-theme')") is None
 
 
 def test_the_sphere_is_still_while_nothing_runs(page: Any, hub: Board) -> None:
     page.goto(f"http://127.0.0.1:{hub.port}/ask")
     page.wait_for_selector("#hugo[data-turning]")
     assert page.get_attribute("#hugo", "data-turning") == "false"
+
+
+def test_a_reply_shows_only_once_stored_and_escape_closes_its_card(page: Any, hub: Board) -> None:
+    from tests.test_screens import _answer_with_cards  # noqa: PLC0415
+
+    page.goto(f"http://127.0.0.1:{hub.port}/ask")
+    page.fill('input[name="text"]', "Show my applications")
+    page.keyboard.press("Enter")
+    page.wait_for_selector("#strip[data-pending]")
+    assert page.text_content("#strip .r.hu .rl") == "Working…"
+    # Every reply line the page ever shows: the waiting line, or words of the stored reply.
+    page.evaluate(
+        """() => {
+        window.seen = [];
+        new MutationObserver(() => {
+            for (const line of document.querySelectorAll('#strip .r.hu .rl')) {
+                window.seen.push(line.textContent);
+            }
+        }).observe(document.body, {subtree: true, childList: true, characterData: true});
+    }"""
+    )
+    summary = "You have one application in interviews."
+    _answer_with_cards(hub.db, summary)
+    page.wait_for_function(
+        """(said) => {
+            const line = document.querySelector('#strip .ex:last-child .rl');
+            return line?.textContent === said && !line.querySelector('.w');
+        }""",
+        arg=summary,
+        timeout=10000,
+    )
+    seen = page.evaluate("window.seen")
+    assert seen
+    assert all(line == "Working…" or summary.startswith(line) for line in seen)
+    assert page.is_visible("#rcard")
+    assert page.get_attribute("#hugo", "data-mood") is None  # blue again
+    page.keyboard.press("Escape")
+    assert page.is_hidden("#rcard")
+    page.click(".show-card")
+    assert page.is_visible("#rcard")
+    page.click("#rcard-x")
+    assert page.is_hidden("#rcard")

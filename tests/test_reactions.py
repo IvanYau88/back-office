@@ -246,6 +246,73 @@ def test_a_rate_limited_poll_stops_and_tries_next_time(setup: Setup) -> None:
     assert len(setup.poll()) == 1
 
 
+def messages_with_acks(setup: Setup, count: int) -> list[str]:
+    """`count` nudges, oldest first, each with the owner's check mark under it."""
+    sent = []
+    for _ in range(count):
+        setup.add(email())
+        sent.append(sent_message(setup))
+        setup.discord.react(sent[-1], ACK)
+        setup.later(hours=2)
+    return sent
+
+
+def waiting_bot(setup: Setup, slept: list[float]) -> DiscordBot:
+    def sleep(seconds: float) -> None:
+        slept.append(seconds)
+        setup.discord.seconds += seconds
+
+    return DiscordBot(token(), channel=CHANNEL, owner=OWNER, timeout=5.0, sleep=sleep)
+
+
+def test_a_poll_waits_out_discords_retry_after_and_reads_every_message(setup: Setup) -> None:
+    """Before: every poll hit 429 after 2 messages and never read the later ones."""
+    sent = messages_with_acks(setup, 5)
+    setup.discord.get_bucket = 4  # four reaction lists a second, as Discord answered
+    slept: list[float] = []
+    report = poll_reactions(
+        setup.brain, waiting_bot(setup, slept), holder=HOLDER, now=setup.clock.now
+    )
+    assert report.checked == 5
+    assert report.error is None
+    assert len(report.events) == 5
+    assert slept == [1.0, 1.0]  # Discord's own retry_after, twice, each well under the cap
+    listed = [r["path"] for r in setup.discord.requests if r["method"] == "GET"]
+    assert sent[-1] in listed[0]  # the newest message is read first
+    assert sent[0] in listed[-1]
+
+
+def test_a_long_retry_after_ends_the_poll_with_the_newest_messages_read(setup: Setup) -> None:
+    sent = messages_with_acks(setup, 5)
+    setup.discord.get_bucket = 4
+    setup.discord.get_window = 30.0  # longer than the bot waits inside a poll
+    slept: list[float] = []
+    report = poll_reactions(
+        setup.brain, waiting_bot(setup, slept), holder=HOLDER, now=setup.clock.now
+    )
+    assert slept == []
+    assert report.error == "http 429"
+    assert report.checked == 2
+    noted = {
+        row["send_id"] for row in setup.brain.conn.execute("SELECT send_id FROM discord_reactions")
+    }
+    sends = {
+        row["discord_message"]: row["id"]
+        for row in setup.brain.conn.execute("SELECT id, discord_message FROM notify_sends")
+    }
+    assert noted == {sends[sent[-1]], sends[sent[-2]]}
+    setup.discord.seconds += 30.0  # the next poll, once Discord's window has passed
+    setup.discord.get_window = 1.0  # and Discord asks for a short wait again
+    assert (
+        len(
+            poll_reactions(
+                setup.brain, waiting_bot(setup, slept), holder=HOLDER, now=setup.clock.now
+            ).events
+        )
+        == 3
+    )
+
+
 def test_only_the_lease_holder_polls(setup: Setup) -> None:
     with pytest.raises(LeaseLostError):
         poll_reactions(setup.brain, setup.bot(), holder="other", now=setup.clock.now)

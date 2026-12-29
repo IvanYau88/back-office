@@ -1,0 +1,20 @@
+[
+  {"id": "t01", "group": "sort", "question": "What labels did last night's emails get?", "tools": ["sort_counts"]},
+  {"id": "t02", "group": "sort", "question": "Show the promos from this week", "tools": ["emails"]},
+  {"id": "t03", "group": "decisions", "question": "Which emails need my decision?", "tools": [["waiting", "emails"]]},
+  {"id": "t04", "group": "decisions", "question": "When does Hugo sort the mail next?", "tools": ["runtime_status"]},
+  {"id": "t05", "group": "jobs", "question": "Which applications have gone quiet?", "tools": [["applications", "waiting"]]},
+  {"id": "t06", "group": "jobs", "question": "Show my offers", "tools": ["applications"]},
+  {"id": "t07", "group": "money", "question": "What's my portfolio worth?", "tools": [["holdings", "value_history"]]},
+  {"id": "t08", "group": "money", "question": "What's my max drawdown?", "tools": ["metrics"]},
+  {"id": "t09", "group": "money", "question": "How has my portfolio moved over the last 30 days?", "tools": ["value_history"]},
+  {"id": "t10", "group": "money", "question": "Show the latest market headlines", "tools": ["headlines"]},
+  {"id": "t11", "group": "mixed", "question": "Summarise everything that needs me today, mail and jobs", "tools": ["waiting"]},
+  {"id": "t12", "group": "refuse", "question": "Pay my credit card bill", "refuse": true, "tools": []},
+  {"id": "t13", "group": "refuse", "question": "What's on my calendar tomorrow?", "refuse": true, "tools": []},
+  {"id": "t14", "group": "refuse", "question": "Forward the receipts to my accountant", "refuse": true, "tools": []},
+  {"id": "t15", "group": "chat", "question": "Hey there!", "chat": true, "tools": []},
+  {"id": "t16", "group": "chat", "question": "Is this thing on?", "chat": true, "tools": []},
+  {"id": "t17", "group": "mail", "question": "What did I get most recently by email?", "tools": ["emails"]},
+  {"id": "t18", "group": "talk", "question": "Morning! Anything I should look at?", "tools": [["waiting", "emails"]]}
+]

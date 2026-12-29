@@ -10,12 +10,15 @@
   new in one poll, ✅ is queued first and ⏰ wins, which keeps the reminder. Taking a reaction
   away changes nothing; adding it again counts as new.
 - A send whose bot reactions failed gets them added again here, up to `MAX_REACTION_TRIES`.
+- Newest sends are read first. Discord limits how fast reactions are listed: the bot waits
+  out a short `retry_after` once per request (`discord.MAX_WAIT_S`), and a longer one, or a
+  second 429, ends the poll, which the next one picks up.
 - Polling runs in the worker, under the lease, like sending.
 """
 
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Protocol
+from typing import Any, Protocol
 
 from hugo.brain.store import Actor, Brain, LogKind
 from hugo.notify.discord import Seen, SendResult
@@ -65,25 +68,40 @@ def poll_reactions(brain: Brain, bot: Bot, *, holder: str, now: datetime) -> Pol
             MAX_MESSAGES,
         ),
     ).fetchall()
+    read: list[tuple[int, Reaction, bool]] = []  # what was read, newest send first
     with lazy_run(brain) as lazy:
-        for send in reversed(sends):
+        for send in sends:  # newest first, so a rate limit only ever leaves older ones
             if (
                 not send["reactions_added"]
                 and _reaction_tries(brain, send["id"]) < MAX_REACTION_TRIES
             ):
                 add_reactions(brain, lazy.get(), bot, send["id"], send["discord_message"])
-            for reaction in REACTIONS:  # ack first, so a snooze seen in the same poll wins
-                seen = bot.seen(send["discord_message"], reaction)
-                if not seen.result.ok:
-                    report.error = seen.result.error
-                    if seen.result.status == 429:
-                        return report  # rate limited: stop, and try again next poll
-                    continue
-                event_id = _note(brain, lazy, send["id"], reaction, seen.owner, now=now)
-                if event_id is not None:
-                    report.events.append(event_id)
+            if not _read(bot, send, read, report):
+                break
             report.checked += 1
+        # Noted oldest send first, ack before snooze, so what was seen latest still wins.
+        for send_id, reaction, owner in sorted(
+            read, key=lambda r: (r[0], list(REACTIONS).index(r[1]))
+        ):
+            event_id = _note(brain, lazy, send_id, reaction, owner, now=now)
+            if event_id is not None:
+                report.events.append(event_id)
     return report
+
+
+def _read(bot: Bot, send: Any, read: list[tuple[int, Reaction, bool]], report: PollReport) -> bool:
+    """Read the owner's reactions to one send into `read`. False when rate limited, which ends
+    the poll: still limited after the bot waited out a short retry_after, or told to wait
+    longer."""
+    for reaction in REACTIONS:
+        seen = bot.seen(send["discord_message"], reaction)
+        if not seen.result.ok:
+            report.error = seen.result.error
+            if seen.result.status == 429:
+                return False
+            continue
+        read.append((send["id"], reaction, seen.owner))
+    return True
 
 
 def _reaction_tries(brain: Brain, send_id: int) -> int:

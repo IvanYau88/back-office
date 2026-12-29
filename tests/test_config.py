@@ -113,6 +113,9 @@ def test_missing_section(tmp_path: Path) -> None:
         ("model", "backend", ""),
         ("model", "request_timeout_s", 0),
         ("model", "temperature", -0.1),
+        ("model", "keep_loaded_minutes", 0),
+        ("model", "keep_loaded_minutes", -2),
+        ("model", "keep_loaded_minutes", "always"),
     ],
 )
 def test_bad_values_are_rejected(tmp_path: Path, section: str, key: str, value: object) -> None:
@@ -126,6 +129,14 @@ def test_zero_retries_is_allowed(tmp_path: Path) -> None:
     raw = raw_config()
     raw["limits"]["max_retries"] = 0
     assert parse_config(raw, base_dir=tmp_path).limits.max_retries == 0
+
+
+@pytest.mark.parametrize("minutes", [-1, 30])
+def test_the_model_can_stay_loaded(tmp_path: Path, minutes: int) -> None:
+    raw = raw_config()
+    assert parse_config(raw, base_dir=tmp_path).model.keep_loaded_minutes == 5
+    raw["model"]["keep_loaded_minutes"] = minutes
+    assert parse_config(raw, base_dir=tmp_path).model.keep_loaded_minutes == minutes
 
 
 def test_thinking_control_defaults_to_enable_thinking(tmp_path: Path) -> None:

@@ -66,13 +66,13 @@ Output:
 Input:
 ```json
 {
-  "rule": "One holding is a large part of the portfolio",
-  "ticker": "VTI",
-  "name": "Vanguard Total Stock Market Index Fund ETF",
-  "facts": {"share of the portfolio": "62.4%", "limit": "25%"}
+  "rule": "A single stock above your single-stock max",
+  "ticker": "XOM",
+  "name": "Exxon Mobil Corporation",
+  "facts": {"share of invested value": "12.4%", "single-stock max": "10%"}
 }
 ```
 Output:
 ```json
-{"reason": "VTI is 62.4% of the portfolio, above the 25% limit set in the rules."}
+{"reason": "XOM is 12.4% of invested value, above the 10% single-stock max in your settings."}
 ```

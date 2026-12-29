@@ -24,10 +24,13 @@ os.environ.setdefault("MPLBACKEND", "Agg")  # QuantStats imports matplotlib; nev
 import pandas as pd
 import quantstats as qs
 
-from hugo.money.holdings import Account, Cash, Lot, cash_on
+from hugo.money.holdings import Account, Apy, Cash, Lot, cash_on
 from hugo.money.net import Close
 
 MIN_RETURNS = 20  # fewer daily returns than this give no metrics
+MIX_DAYS = 365  # today's mix is replayed over this many calendar days of closes
+MIX_SHORT_DAYS = 14  # a window shorter than MIX_DAYS by more than this names the newest ticker
+MIX_PREFIX = "mix_"
 YEAR_DAYS = 252
 CONFIDENCE = 0.95
 TOTAL = "total"
@@ -242,6 +245,112 @@ def _metrics(value: Any, securities: Any, cost: Any, returns: Any, bench: Any) -
     return {k: v for k, v in out.items() if math.isfinite(v)}
 
 
+def mix_risk(
+    accounts: Sequence[Account],
+    lots: Sequence[Lot],
+    cash: Sequence[Cash],
+    apys: Mapping[int, Apy],
+    prices: Mapping[str, Sequence[Close]],
+    *,
+    benchmark: str,
+    end: date,
+) -> dict[str, dict[str, float]]:
+    """Risk of today's mix: the shares held at `end`, held fixed, replayed over the past year
+    of each ticker's daily closes, with cash as a steady part growing at its stored APY.
+
+    So a new account has risk numbers from its first day. The window is the longest one every
+    held ticker has closes for, never padded: when a ticker's closes start later than a year
+    ago, the window starts there and `mix_new:TICKER` names it. Each scope gets `mix_days`
+    (calendar days in the window), and with enough returns `mix_volatility`,
+    `mix_max_drawdown`, `mix_beta`, `mix_var_95` and `mix_var_95_usd`. A scope of cash alone
+    does not swing and gets nothing.
+    """
+    found: dict[str, dict[str, float]] = {}
+    scopes = [(TOTAL, [a.id for a in accounts])] + [(a.scope, [a.id]) for a in accounts]
+    bench_rows = [c for c in prices.get(benchmark, []) if c.day <= end]
+    bench = _returns(_series(bench_rows, adjusted=True)) if bench_rows else None
+    for scope, account_ids in scopes:
+        shares: dict[str, float] = {}
+        for lot in lots:
+            if lot.account_id in account_ids:
+                held = lot.held_on(end)
+                if held > 0:
+                    shares[lot.ticker] = shares.get(lot.ticker, 0.0) + held
+        if not shares or any(not prices.get(t) for t in shares):
+            continue
+        metrics = _mix_metrics(
+            shares,
+            {a: cash_on(cash, a, end) for a in account_ids},
+            {a: apys[a].apy for a in account_ids if a in apys},
+            prices,
+            bench,
+            end,
+        )
+        if metrics:
+            found[scope] = metrics
+    return found
+
+
+def _mix_metrics(  # noqa: PLR0917 - one replay's inputs, each a different kind
+    shares: Mapping[str, float],
+    cash_now: Mapping[int, float],
+    apy: Mapping[int, float],
+    prices: Mapping[str, Sequence[Close]],
+    bench: Any,
+    end: date,
+) -> dict[str, float]:
+    cutoff = pd.Timestamp(date.fromordinal(end.toordinal() - MIX_DAYS))
+    adjusted: dict[str, Any] = {}
+    scale: dict[str, float] = {}
+    for ticker in shares:
+        rows = [c for c in prices[ticker] if c.day <= end]
+        if not rows:
+            return {}
+        series = _series(rows, adjusted=True)
+        adjusted[ticker] = series[series.index >= cutoff]
+        # Adjusted closes carry dividends; scaled so the last day is today's real value.
+        last = max(rows, key=lambda c: c.day)
+        scale[ticker] = last.close / last.adj_close
+    firsts = {t: s.index[0] for t, s in adjusted.items() if len(s)}
+    if len(firsts) < len(adjusted):
+        return {}
+    start = max(firsts.values())
+    frame = pd.DataFrame(adjusted)
+    frame = frame[frame.index >= start].ffill().dropna()
+    if frame.empty:
+        return {}
+    end_ts = pd.Timestamp(end)
+    securities = sum(frame[t] * shares[t] * scale[t] for t in shares)
+    years_back = pd.Series([(end_ts - d).days / 365.0 for d in frame.index], index=frame.index)
+    steady = pd.Series(0.0, index=frame.index)
+    for account, amount in cash_now.items():
+        if amount > 0:
+            steady += amount * (1 + apy.get(account, 0.0)) ** (-years_back)
+    value = securities + steady
+    out: dict[str, float] = {"mix_days": float((frame.index[-1] - frame.index[0]).days)}
+    if (start - cutoff).days > MIX_SHORT_DAYS:
+        newest = max(firsts, key=lambda t: (firsts[t], t))
+        out[f"mix_new:{newest}"[:40]] = float(out["mix_days"])
+    returns = _returns(value)
+    returns.name = "returns"
+    if len(returns) < MIN_RETURNS or float(returns.std()) == 0.0:
+        return out
+    now_value = float(value.iloc[-1])
+    out["mix_value"] = now_value
+    out["mix_volatility"] = float(_qs(qs.stats.volatility, returns, periods=YEAR_DAYS))
+    out["mix_max_drawdown"] = float(_qs(qs.stats.max_drawdown, returns))
+    out["mix_var_95"] = float(returns.quantile(1 - CONFIDENCE))
+    out["mix_var_95_usd"] = out["mix_var_95"] * now_value
+    if bench is not None:
+        joined = pd.concat([returns, bench.rename("bench")], axis=1, join="inner").dropna()
+        if len(joined) >= MIN_RETURNS:
+            greeks = _qs(
+                qs.stats.greeks, joined["returns"], joined["bench"], periods=float(YEAR_DAYS)
+            )
+            out["mix_beta"] = float(greeks["beta"])
+    return {k: v for k, v in out.items() if math.isfinite(v)}
+
+
 def daily_returns(rows: Sequence[Close], *, end: date, days: int = 365) -> Any:
     """One ticker's daily returns, from adjusted closes, over the year to `end`."""
     series = _series([c for c in rows if c.day <= end], adjusted=True)
@@ -303,5 +412,6 @@ __all__ = [
     "correlation_with",
     "correlations",
     "high_52w",
+    "mix_risk",
     "volatility",
 ]

@@ -1,0 +1,77 @@
+"""The owner's programs, through Windows' own PowerShell: which windows are open, and one step in
+one of them. Like Show me where, each fixed script takes numbers only, so no text from a screen,
+the owner, or the model ever becomes part of a command. Looking inside is `point/windows.py`."""
+
+from dataclasses import dataclass
+from typing import Any, Protocol
+
+from hugo.point.windows import (
+    Control,
+    Inside,
+    Number,
+    ScreenError,
+    Window,
+    WindowsScreen,
+    run_script,
+)
+
+PRESS, FILL, SCROLL = 1, 2, 3
+
+
+@dataclass(frozen=True)
+class Top:
+    """An open window, the window that owns it (0 for none), and whether it is minimized."""
+
+    window: Window
+    owner: int
+    minimized: bool
+
+
+class Desk(Protocol):
+    def front(self) -> Window | None: ...
+    def inside(self, window: Window, *, browser: bool, dialog: bool = False) -> Inside: ...
+    def tops(self) -> list[Top]: ...
+    def apps(self) -> list[tuple[str, str]]: ...
+    def open(self, where: str, *, site: bool) -> None: ...
+    def show(self, window: Window) -> None: ...
+    def act(self, window: Window, what: int, control: Control | None, text: str = "") -> bool: ...
+
+
+class WindowsDesk(WindowsScreen):
+    def tops(self) -> list[Top]:
+        return [
+            Top(
+                Window(int(w[0]), str(w[2]), str(w[3] or ""), (w[4], w[5], w[6], w[7])),
+                int(w[1]),
+                bool(w[8]),
+            )
+            for w in _run("windows")["windows"]
+        ]
+
+    def apps(self) -> list[tuple[str, str]]:
+        return [(str(name), str(where)) for name, where in _run("apps")["apps"]]
+
+    def open(self, where: str, *, site: bool) -> None:
+        _run("open", WHERE=_codes(where), SITE=int(site))
+
+    def show(self, window: Window) -> None:
+        _run("show", HANDLE=window.handle)
+
+    def act(self, window: Window, what: int, control: Control | None, text: str = "") -> bool:
+        """Do one step, and say whether it was done. False: the control is gone or refused it."""
+        ids = control.id if control is not None else ()
+        name = _codes(control.name if control is not None else "")
+        numbers: dict[str, Number] = {"HANDLE": window.handle, "WHAT": what, "ID": ids}
+        return bool(_run("act", **numbers, NAME=name, TEXT=_codes(text))["how"] == "done")
+
+
+def _codes(text: str) -> list[int]:
+    raw = text.encode("utf-16-le")
+    return [int.from_bytes(raw[i : i + 2], "little") for i in range(0, len(raw), 2)]
+
+
+def _run(name: str, **numbers: Number) -> dict[str, Any]:
+    raw = run_script(name, package="hugo.act", **numbers)
+    if raw is None:
+        raise ScreenError(f"the {name} script gave no answer")
+    return raw

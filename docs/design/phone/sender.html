@@ -1,0 +1,35 @@
+<!doctype html><html><head><meta charset="utf-8"><style>@font-face{font-family:Geist;src:url(../../../src/hugo/board/static/fonts/Geist-Regular.woff2);font-weight:400}@font-face{font-family:Geist;src:url(../../../src/hugo/board/static/fonts/Geist-Medium.woff2);font-weight:500}@font-face{font-family:GM;src:url(../../../src/hugo/board/static/fonts/GeistMono-Regular.woff2)}
+:root{--deep:#0f0f10;--bg:#141415;--card:#19191b;--raised:#232325;--t1:#ededed;--t2:#a1a1a6;--t3:#85858b;--line:rgba(237,237,237,.08);--acc:#7cc4ef}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--t1);font:400 16px/22px Geist,sans-serif;width:390px;height:844px;overflow:hidden;position:relative}
+.i{width:22px;height:22px}.tabs{position:absolute;bottom:0;left:0;right:0;display:flex;justify-content:space-around;padding:8px 8px 28px;background:var(--deep);border-top:1px solid var(--line);z-index:5}
+.tab{position:relative;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:11px;color:var(--t3);width:68px}.tab.on{color:var(--t1)}.badge{position:absolute;top:-4px;right:12px;background:var(--acc);color:#0b1a24;font:500 10px/16px Geist;padding:0 5px;border-radius:999px}
+.page{position:absolute;top:44px;left:0;right:0;bottom:84px;overflow:hidden;padding:12px 16px}
+h1{font-size:28px;font-weight:500;margin:8px 0 2px}.meta{font:12px GM;color:var(--t3)}.meta i{display:inline-block;width:7px;height:7px;border-radius:9px;background:#4cc38a;margin-right:6px}
+.rev{background:var(--card);border:1px solid var(--line);border-radius:18px;margin:18px 0 6px;overflow:hidden}
+.ill{height:116px;display:grid;place-items:center;background:var(--raised)}
+.stack{position:relative;width:150px;height:76px}.stack i{position:absolute;left:0;right:0;height:56px;border-radius:8px;background:#2c2c2f;border:1px solid var(--line)}.stack i:nth-child(1){top:0;transform:scale(.86)}.stack i:nth-child(2){top:8px;transform:scale(.93)}
+.stack i:nth-child(3){top:18px;background:var(--card);border-top:6px solid var(--acc)}.stack b{position:absolute;top:34px;left:18px;width:22px;height:24px;border-radius:4px;background:var(--acc);opacity:.9}.stack s{position:absolute;left:52px;right:16px;height:6px;border-radius:3px;background:var(--raised)}.stack s.a{top:36px}.stack s.b{top:48px;right:44px}
+.rev .tx{padding:14px 18px 4px;text-align:center}.rev h3{margin:0 0 4px;font-size:17px;font-weight:500}.rev p{margin:0;color:var(--t2);font-size:14px;line-height:20px}
+.two{display:flex;border-top:1px solid var(--line);margin-top:14px}.two span{flex:1;text-align:center;padding:12px 0;font-size:15px;color:var(--t2)}.two span+span{border-left:1px solid var(--line);color:var(--acc);font-weight:500}
+h2{font-size:18px;font-weight:500;margin:20px 0 10px;display:flex;justify-content:space-between;align-items:baseline}h2 span{font:12px GM;color:var(--t3);font-weight:400}
+.nc{background:var(--card);border:1px solid var(--line);border-radius:18px;margin-bottom:10px}.nc .in{display:flex;gap:12px;padding:14px 16px 10px}
+.av{flex:none;width:40px;height:40px;border-radius:99px;display:grid;place-items:center;font-weight:500;color:#0b1a24}.av.n,.av.c,.av.u{background:var(--raised);color:var(--t1)}
+.nc .f{font-weight:500}.nc .s{font-size:14px;color:var(--t2);line-height:19px}.nc .tag{font:11px GM;color:var(--acc)}
+.nc .two{margin-top:0}
+.sheet{position:absolute;top:44px;left:0;right:0;bottom:0;background:var(--bg);padding:8px 16px}
+.sh{display:flex;align-items:center;gap:12px;height:44px}.prog{flex:1;height:4px;border-radius:4px;background:var(--raised);overflow:hidden}.prog i{display:block;height:100%;width:16%;background:var(--acc)}.sh .n{font:12px GM;color:var(--t3)}.sh .x{color:var(--t2)}
+.big{background:var(--card);border:1px solid var(--line);border-radius:20px;margin-top:10px;overflow:hidden}
+.who{text-align:center;padding:22px 16px 16px;border-bottom:1px solid var(--line)}.who .av{width:72px;height:72px;font-size:30px;margin:0 auto 10px}.who .d{font-weight:500;font-size:17px}.who .e{font:12px GM;color:var(--t3);margin-top:2px}
+.who .lab{display:inline-block;margin-top:10px;font:12px GM;color:var(--t2);background:var(--raised);padding:4px 10px;border-radius:8px}
+.m{padding:12px 16px;border-bottom:1px solid var(--line)}.m .r{display:flex;justify-content:space-between;gap:10px}.m .sj{font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.m .dt{font:12px GM;color:var(--t3)}.m .ex{font-size:13px;color:var(--t2);line-height:18px;margin-top:2px}
+.btns{display:flex;gap:10px;padding:14px 16px}.btns span{flex:1;text-align:center;border-radius:12px;padding:12px 0;font-size:15px;font-weight:500}.keep{border:1px solid var(--line);color:var(--t1)}.move{background:var(--t1);color:var(--bg)}
+.hint{text-align:center;font-size:12px;color:var(--t3);padding:0 16px 14px}.never{text-align:center;font:12px GM;color:var(--t3);margin-top:14px}</style></head><body><div class="sheet">
+<div class="sh"><span class="n">3 of 19</span><span class="prog"><i></i></span><span class="x">✕</span></div>
+<div class="big"><div class="who"><div class="av u">M</div><div class="d">Maple Street Books</div><div class="e">hello@maplestreet.example</div><span class="lab">Hugo thinks: promo · 6 emails this month</span></div>
+<div class="m"><div class="r"><span class="sj">20% off every paperback this weekend</span><span class="dt">12/16</span></div><div class="ex">Stock up for the holidays with our biggest sale…</div></div>
+<div class="m"><div class="r"><span class="sj">New arrivals you might like</span><span class="dt">12/12</span></div><div class="ex">Hand-picked by our staff this week…</div></div>
+<div class="m"><div class="r"><span class="sj">Your reading list is waiting</span><span class="dt">12/08</span></div><div class="ex">You left 2 books in your cart…</div></div>
+<div class="btns"><span class="keep">Keep in inbox</span><span class="move">Move to Promos</span></div>
+<div class="hint">Your choice also applies to this sender's new mail. Undo anytime in Settings.</div></div>
+<div class="never">Hugo moves mail into Hugo/ folders only. It never unsubscribes, deletes or sends.</div>
+</div></body></html>

@@ -60,6 +60,8 @@ class ModelConfig:
     thinking_control: ThinkingControl = ThinkingControl.ENABLE_THINKING
     reasoning_effort_off: Effort = "none"
     reasoning_effort_on: Effort = "high"
+    # Ollama only: minutes the model stays on the graphics card after a call; -1 is always.
+    keep_loaded_minutes: int = 5
 
     def __post_init__(self) -> None:
         # Checked on every ModelConfig, however it is made, because the model client sends
@@ -110,6 +112,7 @@ class RuntimeConfig:
 
     time_zone: str = "UTC"  # an IANA name, such as "America/Chicago"
     nightly_triage: str = "02:30"  # local time, HH:MM
+    notes_at: str = "03:15"  # local time: Hugo proposes lines for the owner's notes
     poll_minutes: int = 5  # how often the inbox is checked for new mail
     lease_seconds: int = 90  # a worker that misses heartbeats this long can be taken over
 
@@ -119,6 +122,7 @@ class RuntimeConfig:
         except (ZoneInfoNotFoundError, ValueError) as exc:
             raise ConfigError(f"[runtime] time_zone {self.time_zone!r} is not a time zone") from exc
         local_time(self.nightly_triage)
+        local_time(self.notes_at)
         if not 1 <= self.poll_minutes <= 1440:
             raise ConfigError("[runtime] poll_minutes must be 1 to 1440")
         if not 30 <= self.lease_seconds <= 3600:
@@ -185,6 +189,18 @@ class BoardConfig:
 
 
 TAILSCALE_NETWORK = ipaddress.ip_network("100.64.0.0/10")
+
+
+@dataclass(frozen=True)
+class VoiceConfig:
+    """The voice service (`hugo voice serve`): speech to text and text to speech for a call on
+    The Hub. It always listens on 127.0.0.1, and only the board talks to it."""
+
+    port: int = 8766
+
+    def __post_init__(self) -> None:
+        if not 1024 <= self.port <= 65_535:
+            raise ConfigError("[voice] port must be 1024 to 65535")
 
 
 def check_board_address(text: str, *, tailscale: bool) -> str:
@@ -278,11 +294,24 @@ class MoneyConfig:
 
     dir: Path
     daily_at: str = "17:00"
-    brief_at: str = "07:30"
+    brief_at: str = "06:30"
+    # The owner's own settings for the Money tab, shown there as "your setting". The target
+    # numbers are an aggressive profile from common guidance: mostly broad funds, no single
+    # stock above about 10%, and a rebalance once a share drifts about 5 points.
+    emergency_fund: float = 5000.0  # dollars the cash accounts should hold
+    profile: str = "aggressive"
+    core_target: int = 70  # percent of invested value in core funds; single stocks get the rest
+    single_stock_max: int = 10  # percent of invested value in any one stock
+    rebalance_band: int = 5  # points a share may drift from its target before it is flagged
 
     def __post_init__(self) -> None:
         local_time(self.daily_at)
         local_time(self.brief_at)
+        if not 0 <= self.emergency_fund <= 1e9:
+            raise ConfigError("[money] emergency_fund must be 0 or more dollars")
+        for name in ("core_target", "single_stock_max", "rebalance_band"):
+            if not 0 <= getattr(self, name) <= 100:
+                raise ConfigError(f"[money] {name} must be a percent from 0 to 100")
 
     @property
     def universe(self) -> Path:
@@ -305,6 +334,7 @@ class AppConfig:
     board: BoardConfig = field(default_factory=BoardConfig)
     jobs: JobsConfig = field(default_factory=JobsConfig)
     money: MoneyConfig = field(default_factory=lambda: MoneyConfig(dir=Path("money")))
+    voice: VoiceConfig = field(default_factory=VoiceConfig)
 
 
 _KNOWN_KEYS: dict[str, frozenset[str]] = {
@@ -320,13 +350,16 @@ _KNOWN_KEYS: dict[str, frozenset[str]] = {
             "thinking_control",
             "reasoning_effort_off",
             "reasoning_effort_on",
+            "keep_loaded_minutes",
         }
     ),
     "limits": frozenset({"max_retries"}),
     "paths": frozenset({"data_dir", "skills_dir", "env_file"}),
     "mail": frozenset({"host", "timeout_s"}),
     "triage": frozenset({"inbox_limit", "spam_limit", "history_days", "allow_moves"}),
-    "runtime": frozenset({"time_zone", "nightly_triage", "poll_minutes", "lease_seconds"}),
+    "runtime": frozenset(
+        {"time_zone", "nightly_triage", "notes_at", "poll_minutes", "lease_seconds"}
+    ),
     "notify": frozenset(
         {
             "channel",
@@ -338,8 +371,20 @@ _KNOWN_KEYS: dict[str, frozenset[str]] = {
         }
     ),
     "board": frozenset({"listen", "port", "tailscale"}),
+    "voice": frozenset({"port"}),
     "jobs": frozenset({"after_triage", "quiet_days"}),
-    "money": frozenset({"dir", "daily_at", "brief_at"}),
+    "money": frozenset(
+        {
+            "dir",
+            "daily_at",
+            "brief_at",
+            "emergency_fund",
+            "profile",
+            "core_target",
+            "single_stock_max",
+            "rebalance_band",
+        }
+    ),
 }
 
 
@@ -367,6 +412,7 @@ def parse_config(raw: dict[str, Any], *, base_dir: Path) -> AppConfig:
     board = _section(raw, "board") if "board" in raw else {}
     jobs = _section(raw, "jobs") if "jobs" in raw else {}
     money = _section(raw, "money") if "money" in raw else {}
+    voice = _section(raw, "voice") if "voice" in raw else {}
     return AppConfig(
         model=ModelConfig(
             backend=_backend(model),
@@ -377,6 +423,9 @@ def parse_config(raw: dict[str, Any], *, base_dir: Path) -> AppConfig:
             connect_timeout_s=_float(model, "connect_timeout_s", "model", positive=True),
             request_timeout_s=_float(model, "request_timeout_s", "model", positive=True),
             **_thinking(model),
+            keep_loaded_minutes=-1
+            if model.get("keep_loaded_minutes") == -1
+            else _pos_int({"keep_loaded_minutes": 5, **model}, "keep_loaded_minutes", "model"),
         ),
         limits=Limits(max_retries=_pos_int(limits, "max_retries", "limits", allow_zero=True)),
         paths=PathsConfig(
@@ -406,9 +455,26 @@ def parse_config(raw: dict[str, Any], *, base_dir: Path) -> AppConfig:
             if "dir" in money
             else (base_dir / "money").resolve(),
             daily_at=_str(money, "daily_at", "money") if "daily_at" in money else "17:00",
-            brief_at=_str(money, "brief_at", "money") if "brief_at" in money else "07:30",
+            brief_at=_str(money, "brief_at", "money") if "brief_at" in money else "06:30",
+            **_money_settings(money),
         ),
+        voice=VoiceConfig(port=_pos_int(voice, "port", "voice"))
+        if "port" in voice
+        else VoiceConfig(),
     )
+
+
+def _money_settings(money: dict[str, Any]) -> dict[str, Any]:
+    """The Money tab's optional settings; a missing key keeps its default."""
+    found: dict[str, Any] = {}
+    if "emergency_fund" in money:
+        found["emergency_fund"] = _float(money, "emergency_fund", "money")
+    if "profile" in money:
+        found["profile"] = _str(money, "profile", "money")
+    for key in ("core_target", "single_stock_max", "rebalance_band"):
+        if key in money:
+            found[key] = _pos_int(money, key, "money", allow_zero=True)
+    return found
 
 
 def _runtime(section: dict[str, Any]) -> RuntimeConfig:
@@ -421,6 +487,9 @@ def _runtime(section: dict[str, Any]) -> RuntimeConfig:
         nightly_triage=_str(section, "nightly_triage", "runtime")
         if "nightly_triage" in section
         else default.nightly_triage,
+        notes_at=_str(section, "notes_at", "runtime")
+        if "notes_at" in section
+        else default.notes_at,
         poll_minutes=_pos_int(section, "poll_minutes", "runtime")
         if "poll_minutes" in section
         else default.poll_minutes,
