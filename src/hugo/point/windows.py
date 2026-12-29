@@ -50,7 +50,7 @@ class Screen(Protocol):
     def front(self) -> Window | None: ...
     def inside(self, window: Window, *, browser: bool) -> Inside: ...
     def picture(self, window: Window) -> str: ...
-    def ring(self, window: Window, x: int, y: int, *, size: int, seconds: int) -> bool: ...
+    def ring(self, window: Window, box: Box, *, seconds: int) -> bool: ...
 
 
 class WindowsScreen:
@@ -71,8 +71,10 @@ class WindowsScreen:
     def picture(self, window: Window) -> str:
         return str((_run("picture", HANDLE=window.handle) or {})["png"])
 
-    def ring(self, window: Window, x: int, y: int, *, size: int, seconds: int) -> bool:
-        raw = _run("ring", HANDLE=window.handle, X=x, Y=y, SIZE=size, SECONDS=seconds) or {}
+    def ring(self, window: Window, box: Box, *, seconds: int) -> bool:
+        left, top, right, bottom = box
+        place = {"X": left, "Y": top, "WIDE": right - left, "HIGH": bottom - top}
+        raw = _run("ring", HANDLE=window.handle, SECONDS=seconds, **place) or {}
         return bool(raw["drawn"])
 
 
@@ -85,7 +87,7 @@ def script(name: str, **numbers: int) -> str:
     here = files("hugo.point")
     body = here.joinpath(f"{name}.ps1").read_text(encoding="utf-8")
     for key, value in numbers.items():
-        body = re.sub(rf"\b{key}\b", f"({int(value)})" if key != "SIZE" else str(int(value)), body)
+        body = re.sub(rf"\b{key}\b", f"({int(value)})", body)
     return here.joinpath("common.ps1").read_text(encoding="utf-8") + body
 
 

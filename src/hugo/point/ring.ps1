@@ -1,4 +1,4 @@
-# Rings around the point X, Y, in real pixels, for SECONDS. The window over the screen lets every
+# Rings around the box at X, Y, WIDE by HIGH real pixels, for SECONDS. The window over the screen lets every
 # click through, never takes the focus, and closes itself. It goes away when the front window
 # is not HANDLE any more. Nothing is drawn if it already is not.
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
@@ -7,19 +7,17 @@ if ([Win]::GetForegroundWindow().ToInt64() -ne HANDLE) { ConvertTo-Json -Compres
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" WindowStyle="None"
   AllowsTransparency="True" Background="Transparent" Topmost="True" ShowInTaskbar="False"
   ShowActivated="False" IsHitTestVisible="False" ResizeMode="NoResize" Left="-32000" Top="-32000"
-  Width="SIZE" Height="SIZE">
-  <Viewbox><Grid Width="200" Height="200">
-    <Ellipse Width="120" Height="120" Stroke="#CCFFFFFF" StrokeThickness="11"/>
-    <Ellipse Width="117" Height="117" Stroke="#FF1F6FEB" StrokeThickness="7"/>
-    <Ellipse Width="117" Height="117" Stroke="#FF1F6FEB" StrokeThickness="4" RenderTransformOrigin="0.5,0.5">
-      <Ellipse.RenderTransform><ScaleTransform/></Ellipse.RenderTransform>
-      <Ellipse.Triggers><EventTrigger RoutedEvent="Loaded"><BeginStoryboard><Storyboard RepeatBehavior="Forever">
-        <DoubleAnimation Storyboard.TargetProperty="RenderTransform.ScaleX" From="1" To="1.65" Duration="0:0:1.4"/>
-        <DoubleAnimation Storyboard.TargetProperty="RenderTransform.ScaleY" From="1" To="1.65" Duration="0:0:1.4"/>
+  Width="200" Height="200">
+  <Grid>
+    <Border Margin="20" BorderBrush="#CCFFFFFF" BorderThickness="8" CornerRadius="18"/>
+    <Border Margin="22" BorderBrush="#FF1F6FEB" BorderThickness="4" CornerRadius="16"/>
+    <Border Margin="22" BorderBrush="#FF1F6FEB" BorderThickness="3" CornerRadius="16">
+      <Border.Triggers><EventTrigger RoutedEvent="Loaded"><BeginStoryboard><Storyboard RepeatBehavior="Forever">
+        <ThicknessAnimation Storyboard.TargetProperty="Margin" From="22" To="0" Duration="0:0:1.4"/>
         <DoubleAnimation Storyboard.TargetProperty="Opacity" From="0.9" To="0" Duration="0:0:1.4"/>
-      </Storyboard></BeginStoryboard></EventTrigger></Ellipse.Triggers>
-    </Ellipse>
-  </Grid></Viewbox>
+      </Storyboard></BeginStoryboard></EventTrigger></Border.Triggers>
+    </Border>
+  </Grid>
 </Window>
 '@
 $w = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $x))
@@ -31,7 +29,10 @@ $w.Add_SourceInitialized({
 $w.Add_ContentRendered({
     $h = (New-Object System.Windows.Interop.WindowInteropHelper $w).Handle
     # Twice: a move to a screen with another scale resizes the window once.
-    foreach ($i in 1, 2) { [void][Win]::SetWindowPos($h, [IntPtr](-1), X - SIZE / 2, Y - SIZE / 2, SIZE, SIZE, 0x10) }
+    foreach ($i in 1, 2) { [void][Win]::SetWindowPos($h, [IntPtr](-1), X - 32, Y - 32, WIDE + 64, HIGH + 64, 0x10) }
+    # The drawing is in real pixels too, whatever the scale of the screen it landed on.
+    $k = 1 / [System.Windows.PresentationSource]::FromVisual($w).CompositionTarget.TransformToDevice.M11
+    $w.Content.LayoutTransform = New-Object System.Windows.Media.ScaleTransform $k, $k
   })
 $end = (Get-Date).AddSeconds(SECONDS)
 $clock = New-Object System.Windows.Threading.DispatcherTimer

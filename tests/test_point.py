@@ -20,7 +20,7 @@ from hugo.model.trace import TraceWriter
 from hugo.point.job import LATE_S, SWITCH_S, PointJob
 from hugo.point.policy import pages_ok, window_ok
 from hugo.point.store import POINT_SKILL, PointError, PointStatus, add_point, get_point
-from hugo.point.windows import Control, Inside, ScreenError, Window, script
+from hugo.point.windows import Box, Control, Inside, ScreenError, Window, script
 from hugo.runtime.store import EventKind, events
 from tests.fakes import TEST_KEY, FakeLlamaServer, FakeOllama, model_config
 from tests.test_board import Board, board  # noqa: F401  the fixture
@@ -40,7 +40,7 @@ class FakeScreen:
     password: bool = False
     after: Window | None = None  # what is in front from the second look on
     calls: list[str] = field(default_factory=list)
-    rings: list[tuple[int, int, int]] = field(default_factory=list)
+    rings: list[Box] = field(default_factory=list)
 
     def front(self) -> Window:
         self.calls.append("front")
@@ -55,8 +55,8 @@ class FakeScreen:
         self.calls.append("picture")
         return PNG
 
-    def ring(self, window: Window, x: int, y: int, *, size: int, seconds: int) -> bool:
-        self.rings.append((x, y, size))
+    def ring(self, window: Window, box: Box, *, seconds: int) -> bool:
+        self.rings.append(box)
         return True
 
 
@@ -107,8 +107,7 @@ def test_the_ring_goes_around_the_control_the_model_picked(world: tuple[Brain, A
     screen = FakeScreen()
     status, ollama = look(world, screen, [{"control": 2}])
     assert status is PointStatus.SHOWN
-    [(x, y, _)] = screen.rings
-    assert (x, y) == (230, 135)
+    assert screen.rings == [SAVE.box]
     assert "picture" not in screen.calls  # the list was enough
     assert "images" not in json.dumps(ollama.chats)
 
@@ -121,7 +120,7 @@ def test_a_picture_is_the_second_way_and_no_record_holds_what_was_seen(
     answers = [{"control": 0}, {"found": True, "x": 500, "y": 250}]
     status, ollama = look(world, screen, answers)
     assert status is PointStatus.SHOWN
-    assert screen.rings[0][:2] == (600, 300)
+    assert screen.rings == [(572, 272, 628, 328)]
     assert ollama.chats[1]["messages"][-1]["images"] == [PNG]
     kept = "".join(brain.conn.iterdump())
     traces = [p for p in (config.paths.data_dir / "traces").rglob("*") if p.is_file()]
@@ -242,8 +241,8 @@ def test_pages_that_are_never_looked_into(address: str) -> None:
 
 
 def test_the_scripts_take_whole_numbers_and_can_only_look_and_draw() -> None:
-    made = script("ring", HANDLE=5, X=-10, Y=20, SIZE=130, SECONDS=7)
-    assert not re.search(r"\b(?:HANDLE|SIZE|SECONDS)\b", made)
+    made = script("ring", HANDLE=5, X=-10, Y=20, WIDE=90, HIGH=30, SECONDS=7)
+    assert not re.search(r"\b(?:HANDLE|X|Y|WIDE|HIGH|SECONDS)\b", made)
     with pytest.raises(ValueError, match="invalid literal"):
         script("ring", HANDLE="1; calc")  # type: ignore[arg-type]
     here = files("hugo.point")

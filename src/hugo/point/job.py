@@ -29,7 +29,7 @@ from hugo.model.client import DecisionStatus, ModelClient
 from hugo.model.http import ModelError
 from hugo.point.policy import BROWSERS, pages_ok, window_ok
 from hugo.point.store import POINT_SKILL, Point, PointStatus, finish, get_point
-from hugo.point.windows import Control, Screen, ScreenError, Window, WindowsScreen
+from hugo.point.windows import Box, Control, Screen, ScreenError, Window, WindowsScreen
 from hugo.runtime.base import JobResult
 from hugo.runtime.clock import parse_iso, system_clock
 from hugo.runtime.store import Event
@@ -39,7 +39,7 @@ PICTURE_SKILL = "point-picture"
 SWITCH_S = 5
 LATE_S = 45
 RING_S = 7
-MIN_RING, MAX_RING = 130, 420  # pixels across, with the space the moving ring needs
+SPOT = 28  # pixels each way around a place found in a picture
 MAX_CONTROLS = 150
 MAX_NAME = 80
 
@@ -104,9 +104,6 @@ class BlockedError(Exception):
     """The window shows something Hugo never looks at."""
 
 
-type Place = tuple[int, int, int]  # the middle, and how wide to draw
-
-
 @dataclass(frozen=True)
 class _Look:
     """One look at one window, for one goal."""
@@ -127,7 +124,7 @@ class _Look:
             raise BlockedError
         return usable(inside.controls, self.window)
 
-    def from_list(self, model: ModelClient, controls: list[Control]) -> Place | None:
+    def from_list(self, model: ModelClient, controls: list[Control]) -> Box | None:
         if not controls:
             return None
         names = {str(n): f"{c.name} ({c.kind})" for n, c in enumerate(controls, 1)}
@@ -135,14 +132,9 @@ class _Look:
         answer = self._ask(model, POINT_SKILL, {"goal": self.point.goal, "controls": names}, check)
         if answer is None or not answer["control"]:
             return None
-        left, top, right, bottom = controls[int(answer["control"]) - 1].box
-        # The still ring is 0.6 of the drawing across: it goes round the control's height, and
-        # round a small control's width.
-        across = max(bottom - top, min(right - left, 120)) + 30
-        size = max(MIN_RING, min(MAX_RING, round(across / 0.6)))
-        return (left + right) // 2, (top + bottom) // 2, size
+        return controls[int(answer["control"]) - 1].box
 
-    def from_picture(self, model: ModelClient) -> Place | None:
+    def from_picture(self, model: ModelClient) -> Box | None:
         self.controls(first=False)  # the page may have changed: check it again, right before
         self._same()
         png = self.screen.picture(self.window)
@@ -152,12 +144,11 @@ class _Look:
         left, top, right, bottom = self.window.box
         x = left + (right - left) * int(answer["x"]) // 1000
         y = top + (bottom - top) * int(answer["y"]) // 1000
-        return x, y, MIN_RING
+        return x - SPOT, y - SPOT, x + SPOT, y + SPOT
 
-    def ring(self, place: Place) -> bool:
+    def ring(self, place: Box) -> bool:
         self._same()
-        x, y, size = place
-        return self.screen.ring(self.window, x, y, size=size, seconds=RING_S)
+        return self.screen.ring(self.window, place, seconds=RING_S)
 
     def _same(self) -> None:
         if self.screen.front() != self.window:
