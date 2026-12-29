@@ -15,7 +15,7 @@ The combination works, but a small model alone is not reliable enough for daily 
 |---|---|
 | TinyJev as the router | It sent 28 of 32 tasks to the correct place, in about 0.1 s. |
 | Claude Sonnet 5.6 | 52 of 52 tasks correct, in about 1.2 s. |
-| Qwen3.5 4B, best small model | 33 of 40 private tasks correct, in about 4.5 s. |
+| Qwen3.5 4B, best small model | 32 of 40 private tasks correct, in about 4.5 s. |
 | Plain code for sums and dates | 3 of 3 correct, immediate. |
 
 ## The tasks
@@ -31,7 +31,7 @@ The combination works, but a small model alone is not reliable enough for daily 
 | Model | First set, simple instructions | First set, better instructions | Second set, better instructions | Usual time | Memory (not on the card) |
 |---|---|---|---|---|---|
 | Claude Sonnet 5.6 | 20 | not run | 20 | 1.1 to 1.3 s | none |
-| Qwen3.5 4B | 12 | 18 | 15 | 4.4 to 4.7 s | about 3.2 GB |
+| Qwen3.5 4B | 12 | 18 | 14 | 4.4 to 4.7 s | about 3.2 GB |
 | Qwen3.5 9B | not run | not run | 13 | 8 s | about 5.9 GB |
 | Ministral 3 3B | 7 | not run | not run | 2.4 s | not clear |
 
@@ -48,6 +48,7 @@ They made these errors:
 - **They left things out.** Both Qwen3.5 models forgot the credit card bill, which was due before Wednesday.
 - **They made up things.** Qwen3.5 4B gave the wrong reason in a message to Mom, and gave an exchange rate as "current".
 - **They said a thing was done.** Qwen3.5 9B said "Draft sent" 3 times, and nothing was sent.
+  Qwen3.5 4B said "I'll send this draft" 1 time, and it cannot send.
 - **They made an error in a sum.** Qwen3.5 9B added 6,200 and 9,850 and got 15,850.
 - Ministral 3 3B asked the owner for a bank code.
 
