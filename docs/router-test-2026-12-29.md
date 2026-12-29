@@ -34,6 +34,8 @@ A faster model cannot remove that time.
 | Plain code that gives the answer, and does not open Calculator | less than 0.01 s | 0 s | 0 s | 0 s | - |
 
 All the runs showed 84.
+Two earlier runs are not in the table, because my timer also waited 1 to 2 s after each answer.
+They gave 33.0 s (one step for each answer) and 12.8 s (all steps in one answer).
 
 Hugo starts a new PowerShell for each look and each press.
 Each start costs 0.4 to 0.5 s.
@@ -47,11 +49,15 @@ Code checked each answer.
 
 | Level | Plain code | Haiku 5.5 | Sonnet 5.6 | Opus 5.6 |
 |---|---|---|---|---|
-| Simple (sums, dates) | 10 of 10, immediate | 5 of 5, 1.1 s | 5 of 5, 0.8 s | not run |
+| Simple (sums, dates) | 10 of 10, immediate * | 5 of 5, 1.1 s | 5 of 5, 0.8 s | not run |
 | Medium (short facts) | cannot do | 8 of 8, 0.9 s | 8 of 8, 1.0 s | not run |
 | Hard (plans, puzzles, code) | cannot do | 8 of 8, 2.4 s | 8 of 8, 1.3 s | 8 of 8, 1.7 s |
 
+\* These are the 10 sums and dates of the router test, and not the same 5 that Claude got.
+
 Each time is the middle value, until the last word.
+Claude Code was already open for these questions.
+When it had to start first, a simple question also took only 0.7 to 0.8 s.
 The slowest answers took 6.2 s (Haiku), 2.9 s (Sonnet), and 3.2 s (Opus).
 All three models had full marks, so the questions were too easy to show which model is best.
 Sonnet is the best choice here, because it was the fastest on the hard questions.
@@ -91,6 +97,8 @@ It used 26 answers and not 53, and 152 Windows scripts and not 216.
 
 I wrote the correct place for each request before the test.
 I set the routers with 58 requests, and then ran them one time on 61 other requests.
+For TinyJev I used the lowest limit that I tried (0.2), because it keeps more on the PC.
+A limit of 0.35 was 1 request better on the first 58, but I did not run it on the 61.
 In the 61 requests, 14 are for code, 27 are private, and 20 can go to Claude.
 
 | Router | Correct, of 61 | Private request sent to Claude, of 27 | Claude request kept on the PC, of 20 | Time |
@@ -152,6 +160,15 @@ This work thread uses the same plan, so the test used less than those 3 points.
 
 One question to Sonnet is about 2,300 input tokens, of which most is Claude Code's own text.
 One clicking task is about 1 to 7 answers.
+
+## Downloads
+
+- NanoJev: the code has the MIT licence. The page of the model gives no licence for the model files. Its base is Qwen3-0.6B.
+- TinyJev 0.6B: MIT licence.
+- The model files matched the SHA-256 values that their pages give, and they are in a format that cannot hold programs.
+- I looked through the loading code for network calls and commands before I ran it.
+- Both ran in a separate Python folder, with downloads turned off.
+- I deleted the model files and the Python folder after the test.
 
 ## Rules for the use of a plan
 
