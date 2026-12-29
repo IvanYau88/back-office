@@ -168,6 +168,7 @@ class OllamaBackend:
             "think": think,
             "format": dict(schema),
             "truncate": False,
+            "keep_alive": f"{self._config.keep_loaded_minutes}m",
             "options": {
                 "num_ctx": self._config.num_ctx,
                 "temperature": self._config.temperature,

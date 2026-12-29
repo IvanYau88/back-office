@@ -13,6 +13,10 @@ num_ctx = 8192  # with llama-server, the server's own context (-c) must be at le
 temperature = 0.0
 connect_timeout_s = 5.0
 request_timeout_s = 300.0
+# Minutes the model stays on the graphics card after its last use. -1 keeps it there always, which
+# saves 8 to 16 seconds on a question but holds about 10 GB of the card. For games, set 5 and run
+# `systemctl --user restart hugo-worker`, or free it once with `ollama stop gemma4:12b-it-q4_K_M`.
+keep_loaded_minutes = -1
 
 [limits]
 # A failed check is retried with its exact error at most this often, then the item needs the owner.

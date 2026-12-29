@@ -37,6 +37,7 @@ from hugo.model.prompt import (
     build_messages,
     cap_strings,
     contains_boundary,
+    example_code,
     retry_messages,
 )
 from hugo.model.trace import MAX_TRACE_STRING, TraceWriter
@@ -140,9 +141,13 @@ class ModelClient:
                 f"{info.model} does not support thinking, but this call asks for it"
             )
         started = time.perf_counter()
-        delimiter = boundary(boundary_key or self._boundary_key, skill, payload)
-        messages = build_messages(skill, payload, recall=recall, delimiter=delimiter)
-        if contains_boundary(payload, delimiter):
+        key = boundary_key or self._boundary_key
+        delimiter = boundary(key, skill, payload)
+        shown = example_code(key, skill) if skill.code_last else delimiter
+        messages = build_messages(
+            skill, payload, recall=recall, delimiter=delimiter, example_delimiter=shown
+        )
+        if contains_boundary(payload, delimiter) or contains_boundary(payload, shown):
             problem = "the input contains its own data boundary code, so it could end its block"
             self._log_check_failed(run, item_ref, 0, 1)  # attempt 0: before any model call
             decision = Decision(DecisionStatus.NEEDS_OWNER, None, (), problems=(problem,))

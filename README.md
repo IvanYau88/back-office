@@ -142,6 +142,7 @@ Every model call makes one narrow decision for one skill:
 
 1. The prompt holds the skill's steps, NEVER rules, and examples, the memory the retrieval gate allowed, and the input as untrusted data between markers.
    The markers carry a code made from the input with a secret key that Hugo creates once in `data/prompt.key`, readable by you only.
+   Ask Hugo's two skills (`code_last = true`) tell the model that code in the last message, after instructions that never change, so the model server keeps what it has read and answers sooner.
    The same input always gets the same prompt, so the same answer, and an email cannot guess its code; one that contains its own code anyway is marked "needs owner" without a model call.
    If you delete the key, Hugo makes a new one, and borderline emails may then get different labels than before.
 2. The server constrains the answer to the skill's JSON schema (Ollama `format`, llama-server `response_format`).
@@ -558,6 +559,7 @@ Each job is one Markdown file in `skills/`, loaded only when that job runs.
 A skill file has a TOML block between `+++` lines with its name, description, version, whether the model thinks, and which memory scopes it may use.
 Then it has four sections: numbered steps, an output schema as one JSON block, NEVER rules as bullets, and 3 to 5 examples with an input and an output each.
 Every example's output must match the schema.
+The `+++` block may also hold `code_last = true`, for a skill called often enough that rereading its instructions is a wait.
 The description, steps, and NEVER rules may say `{owner}`, which is filled in with your name, or "the owner", as the skill loads, so the prompt and its hash are the filled text.
 The full format is in `src/hugo/skills/loader.py`.
 

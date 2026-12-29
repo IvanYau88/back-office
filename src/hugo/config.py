@@ -60,6 +60,8 @@ class ModelConfig:
     thinking_control: ThinkingControl = ThinkingControl.ENABLE_THINKING
     reasoning_effort_off: Effort = "none"
     reasoning_effort_on: Effort = "high"
+    # Ollama only: minutes the model stays on the graphics card after a call; -1 is always.
+    keep_loaded_minutes: int = 5
 
     def __post_init__(self) -> None:
         # Checked on every ModelConfig, however it is made, because the model client sends
@@ -346,6 +348,7 @@ _KNOWN_KEYS: dict[str, frozenset[str]] = {
             "thinking_control",
             "reasoning_effort_off",
             "reasoning_effort_on",
+            "keep_loaded_minutes",
         }
     ),
     "limits": frozenset({"max_retries"}),
@@ -416,6 +419,9 @@ def parse_config(raw: dict[str, Any], *, base_dir: Path) -> AppConfig:
             connect_timeout_s=_float(model, "connect_timeout_s", "model", positive=True),
             request_timeout_s=_float(model, "request_timeout_s", "model", positive=True),
             **_thinking(model),
+            keep_loaded_minutes=-1
+            if model.get("keep_loaded_minutes") == -1
+            else _pos_int({"keep_loaded_minutes": 5, **model}, "keep_loaded_minutes", "model"),
         ),
         limits=Limits(max_retries=_pos_int(limits, "max_retries", "limits", allow_zero=True)),
         paths=PathsConfig(

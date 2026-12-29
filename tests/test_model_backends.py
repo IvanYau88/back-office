@@ -139,6 +139,7 @@ def test_the_ollama_chat_request_constrains_output_to_the_schema() -> None:
     assert body["think"] is True
     assert body["stream"] is False
     assert body["truncate"] is False
+    assert body["keep_alive"] == "5m"
     assert body["options"] == {"num_ctx": 4096, "temperature": 0.0}
     assert reply.content == '{"label": "promo"}'
     assert (reply.prompt_tokens, reply.completion_tokens) == (600, 12)

@@ -3,6 +3,7 @@ name = "screen-plan"
 description = "Plan the screen that answers one question from {owner}: which blocks, in what layout, and which tool fills each one."
 version = 3
 thinking = false
+code_last = true
 memory = []
 +++
 

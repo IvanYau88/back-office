@@ -3,6 +3,7 @@ name = "screen-reply"
 description = "Answer {owner}'s question in the first person, in one to three short sentences, from what code fetched."
 version = 3
 thinking = false
+code_last = true
 memory = []
 +++
 
