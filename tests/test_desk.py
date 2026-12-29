@@ -258,6 +258,7 @@ def test_waiting_is_typed_as_the_views_build_it() -> None:
         title="t",
         detail="d",
         href="/jobs",
+        kind="late",
         action="next step 2 days overdue",
         company="<b>X</b>",
     )

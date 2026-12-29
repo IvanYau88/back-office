@@ -155,6 +155,11 @@ class Jobs:
         return self.overdue + [j for j in self.quiet if j.id not in seen]
 
 
+# What can wait on the owner, most pressing first: what may be lost, what only the owner can
+# answer, what broke, what is late, then what can wait.
+WAITING_KINDS = ("rescue", "label", "stuck", "late", "move", "quiet")
+
+
 @dataclass(frozen=True)
 class Waiting:
     """One line of "Waiting on you", with the moment it started waiting."""
@@ -164,6 +169,7 @@ class Waiting:
     title: str
     detail: str
     href: str
+    kind: str  # one of WAITING_KINDS
     # An email's line, field by field, so Ask Hugo's reply can tell its sender's own text
     # (display name, subject) from code's words (`screens/provenance.py`); `action` is code's.
     action: str = ""
@@ -410,6 +416,7 @@ def waiting(decks: list[Decision], jobs: Jobs) -> list[Waiting]:
                     title,
                     card.subject,
                     f"/decisions?d={card.key}",
+                    "rescue" if card.target == RESCUED else "move",
                     action=f"A move{where} to approve",
                     sender=address,
                     sender_name=name,
@@ -431,6 +438,7 @@ def waiting(decks: list[Decision], jobs: Jobs) -> list[Waiting]:
                     f"{card.subject or '(no subject)'}",
                     why,
                     f"/decisions?d={card.key}",
+                    "label",
                     action="An email to label: "
                     + (
                         "I couldn't decide after my checks"
@@ -450,15 +458,17 @@ def waiting(decks: list[Decision], jobs: Jobs) -> list[Waiting]:
                     f"{JOB_NAMES.get(card.status, card.status)} kept failing",
                     f"Tried {card.attempts} times",
                     f"/decisions?d={card.key}",
+                    "stuck",
                 )
             )
     for job in jobs.attention:
         if job.days_to_next is not None and job.days_to_next < 0:
-            late = -job.days_to_next
+            kind, late = "late", -job.days_to_next
             action = f"next step {late} day{'s' if late != 1 else ''} overdue"
             title = f"{job.company}: {action}"
             at = job.next_step_due or job.last_activity
         else:
+            kind = "quiet"
             action = f"quiet for {job.days_quiet} days"
             title = f"{job.company} has been {action}"
             at = job.last_activity
@@ -470,6 +480,7 @@ def waiting(decks: list[Decision], jobs: Jobs) -> list[Waiting]:
                 title,
                 detail,
                 "/jobs",
+                kind,
                 action=f"{STAGE_WORDS[job.stage]}, {action}",
                 company=job.company,
                 role=job.role,

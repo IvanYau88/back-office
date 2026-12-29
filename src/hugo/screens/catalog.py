@@ -81,7 +81,7 @@ BLOCKS: dict[str, BlockSpec] = {
 }
 
 LAYOUTS = ("stack", "grid")
-WAITING_AREAS = ("email", "jobs", "runtime")
+WAITING_CHOICES = ("rescue", "label", "stuck", "move", "follow_up")
 STAGE_CHOICES = (*(s for s in STAGES if s in OPEN_STAGES), "ended")
 LABEL_CHOICES = (*LABELS, "needs_owner")
 
@@ -92,7 +92,14 @@ ARGS: dict[str, Arg] = {
         Arg("sender", "text", "a sender's name or address, as the question writes it"),
         Arg("account", "text", "an account name, as the question writes it"),
         Arg("ticker", "text", "a ticker symbol, as the question writes it"),
-        Arg("area", "enum", "where it waits", choices=WAITING_AREAS),
+        Arg(
+            "waiting_for",
+            "enum",
+            "one kind of thing that waits: an email to rescue from spam, an email to label "
+            "because Hugo was unsure, one of Hugo's own stuck jobs, a move to approve, or a job "
+            "application to follow up",
+            choices=WAITING_CHOICES,
+        ),
         Arg("stage", "enum", "an application stage", choices=STAGE_CHOICES),
         Arg("days", "int", "how many days back", low=1, high=3650),
         Arg("limit", "int", "the most rows to show", low=1, high=25),
@@ -116,10 +123,11 @@ TOOLS: dict[str, ToolSpec] = {
         ),
         ToolSpec(
             "waiting",
-            "what waits on the owner: emails Hugo could not decide, moves to approve, "
-            "job follow-ups, and stuck jobs",
+            "what waits on the owner, most pressing first, and a count of each kind: emails to "
+            "rescue from spam, emails to label, Hugo's stuck jobs, moves to approve, and job "
+            "applications to follow up",
             frozenset({Shape.ITEMS, Shape.COUNTS, Shape.STATS}),
-            ("area", "limit"),
+            ("waiting_for", "limit"),
         ),
         ToolSpec(
             "runtime_status",

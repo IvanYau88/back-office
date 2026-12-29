@@ -16,6 +16,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from hugo.board.views import (
+    WAITING_KINDS,
     Hub,
     hub,
     last_triage_run,
@@ -52,6 +53,15 @@ STAGE_TITLES = {
 }
 DEFAULT_LIMIT = 8
 REPLY_ROWS = 3  # rows of a tool the reply sees; the rest are on screen
+MORE = "These rows are only a few of them. The figures count all of them."
+WAITING_NAMES = {
+    "rescue": "Emails to rescue from spam",
+    "label": "Emails to label, I was unsure",
+    "stuck": "My stuck jobs",
+    "late": "Job applications with an overdue step",
+    "move": "Email moves to approve",
+    "quiet": "Quiet job applications",
+}
 EXCERPT_CHARS = 160  # of an email's stored excerpt, for the reply
 
 
@@ -151,6 +161,8 @@ class Data:
             ]
         if rows:
             out["rows"] = rows
+            if len(self.items or self.rows) > len(rows):
+                out["more"] = MORE
         if self.series_text:
             out["first"], out["latest"] = self.series_text[0], self.series_text[-1]
         if len(out) == 1:
@@ -297,23 +309,30 @@ def _label_word(label: str | None) -> str:
 
 
 def waiting(brain: Brain, args: Mapping[str, Any], where: Where, hub_: Hub) -> Data:
-    area = args.get("area")
-    found = [w for w in hub_.waiting if not area or w.area == area]
+    only = args.get("waiting_for")
+    kinds = {"follow_up": ("late", "quiet")}.get(str(only), (only,)) if only else WAITING_KINDS
+    title = "job applications to follow up" if len(kinds) > 1 else WAITING_NAMES[kinds[0]]
+    found = sorted(  # most pressing first, and newest first within a kind
+        (w for w in hub_.waiting if w.kind in kinds), key=lambda w: WAITING_KINDS.index(w.kind)
+    )
     data = Data(
         "waiting",
-        "Waiting on you" + (f": {area}" if area else ""),
-        empty="Nothing is waiting on you.",
+        "Waiting on you" + (f": {title}" if only else ""),
+        empty="Nothing like that is waiting on you." if only else "Nothing is waiting on you.",
     )
-    data.stats = [Stat("Waiting", str(len(found)))]
-    for name in ("email", "jobs", "runtime"):
-        n = sum(1 for w in found if w.area == name)
+    data.stats = [Stat("Waiting in all", str(len(found)))]
+    for kind in kinds:
+        n = sum(1 for w in found if w.kind == kind)
         if n:
-            data.counts.append(Count(name.capitalize(), n, str(n)))
+            data.counts.append(Count(WAITING_NAMES[kind], n, str(n)))
     data.items = [
         Item(f"{_day(w.at, where)} · {w.area}", w.title, w.detail, w.href)
         for w in found[: _limit(args)]
     ]
-    for w in found[:REPLY_ROWS]:
+    # The reply sees a few rows only, so they are one of each kind before a second of any.
+    firsts = {w.kind: w for w in reversed(found)}.values()
+    shown = sorted(found, key=lambda w: w not in firsts)[:REPLY_ROWS]
+    for w in shown:
         # an email's line holds its sender's name and subject, and a job's its company and role,
         # quoted from mail: the reply sees them apart, so `provenance` knows them as the sender's
         record = {"When": _day(w.at, where), "Area": w.area}

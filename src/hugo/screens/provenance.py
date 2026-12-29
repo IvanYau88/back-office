@@ -57,7 +57,7 @@ CODE_KEYS = frozenset(
     }
 )
 # Top-level keys of a reply fact: all written by code.
-_TOP_KEYS = frozenset({"about", "figures", "first", "latest", "nothing"})
+_TOP_KEYS = frozenset({"about", "figures", "first", "latest", "more", "nothing"})
 
 # What a retry is told, by the field it quoted.
 _QUOTED = {

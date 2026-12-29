@@ -18,7 +18,7 @@ from dataclasses import dataclass
 
 from hugo.board.hugo_mark import hugo_mark
 from hugo.board.page import Context, _e, _plural, clock
-from hugo.board.views import RESCUED, Decision, Hub, Waiting, sender_parts
+from hugo.board.views import WAITING_KINDS, Decision, Hub, Waiting, sender_parts
 from hugo.board.worklog import Done
 
 # A running event's kind: the desk Hugo works at, and what it is doing, in code's words.
@@ -83,9 +83,6 @@ def desk_head(title: str, state: DeskState, *, heading_id: str) -> str:
 
 # --- What needs you ----------------------------------------------------------------------------
 
-# Most pressing first: what may be lost, what only the owner can answer, what broke, what is
-# late, then what can wait.
-PRIORITY = ("rescue", "label", "stuck", "late", "move", "quiet")
 CHIPS = {
     "rescue": ("Rescue", "warn"),
     "label": ("Label", "key"),
@@ -100,22 +97,12 @@ def _card_of(item: Waiting, cards: dict[str, Decision]) -> Decision | None:
     return cards.get(item.href.partition("d=")[2]) if "/decisions" in item.href else None
 
 
-def waiting_kind(item: Waiting, cards: dict[str, Decision]) -> str:
-    if item.area == "jobs":
-        return "late" if "overdue" in item.action else "quiet"
-    card = _card_of(item, cards)
-    if card is None:
-        return "move"
-    return ("rescue" if card.target == RESCUED else "move") if card.kind == "move" else card.kind
-
-
 def ranked(data: Hub, desk: str | None = None) -> list[Waiting]:
     """What waits at a desk (every desk with None), most pressing first; newest first within
     a kind, as `views.waiting` orders them."""
-    cards = {d.key: d for d in data.decisions}
     areas = DESK_AREAS.get(desk or "decisions", ())
     items = [w for w in data.waiting if w.area in areas]
-    return sorted(items, key=lambda w: PRIORITY.index(waiting_kind(w, cards)))
+    return sorted(items, key=lambda w: WAITING_KINDS.index(w.kind))
 
 
 def _preview(item: Waiting, kind: str, card: Decision | None, ctx: Context) -> str:
@@ -140,10 +127,7 @@ def _preview(item: Waiting, kind: str, card: Decision | None, ctx: Context) -> s
 def needs_list(data: Hub, ctx: Context, *, desk: str | None = None, limit: int = 4) -> str:
     """The first `limit` things waiting at a desk, each a link to where it is answered."""
     cards = {d.key: d for d in data.decisions}
-    rows = "".join(
-        _preview(w, waiting_kind(w, cards), _card_of(w, cards), ctx)
-        for w in ranked(data, desk)[:limit]
-    )
+    rows = "".join(_preview(w, w.kind, _card_of(w, cards), ctx) for w in ranked(data, desk)[:limit])
     return f'<ul class="previews">{rows}</ul>' if rows else ""
 
 

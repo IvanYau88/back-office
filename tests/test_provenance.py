@@ -105,6 +105,34 @@ def test_the_waiting_tool_keeps_an_emails_subject_apart(world: Brain) -> None:
     assert not any(row["Subject"] in c for row in mail for c in code)
 
 
+def test_the_reply_sees_every_kind_that_waits_under_many_new_moves(world: Brain) -> None:
+    """The bug: the reply saw a count per area and the newest three rows, so 40 new promo moves
+    hid the one email to label, and Hugo called every waiting email one it was unsure about."""
+    with world.run("seed", dry_run=True) as run:
+        for n in range(40):
+            world.conn.execute(
+                "INSERT INTO pending_actions (kind, account, folder, uidvalidity, uid, "
+                "message_id, target, label, status, run_id, created_at, expires_at) "
+                "SELECT 'move', account, folder, uidvalidity, ?, ?, 'Hugo/Promo', 'promo', "
+                "'pending', ?, '2099-01-01T00:00:00Z', '2099-01-02T00:00:00Z' "
+                "FROM messages LIMIT 1",
+                (9000 + n, f"<b{n}@x>", run.id),
+            )
+    steps = tuple(Step("item_list", "waiting", a) for a in ({}, {"waiting_for": "label"}))
+    everything, labels = run_tools(world, Plan(True, "none", "stack", steps), WHERE)
+    facts = everything.reply_facts()
+    assert facts["figures"]["Emails to label, I was unsure"] == "1"
+    assert facts["figures"]["Email moves to approve"] == "44"
+    assert [r["What"].split(":")[0] for r in facts["rows"]] == [
+        "A move from spam to approve",
+        "An email to label",
+        "New-mail check kept failing",
+    ]
+    assert "only a few" in facts["more"]
+    assert "more" not in labels.reply_facts()
+    assert labels.reply_facts()["figures"]["Waiting in all"] == "1"
+
+
 def test_a_jobs_company_and_role_are_the_senders(world: Brain) -> None:
     """Job tracking quotes them from an email, so a hostile one is guarded like a subject."""
     found = [
@@ -124,9 +152,12 @@ def test_a_jobs_company_and_role_are_the_senders(world: Brain) -> None:
     assert sender_text_problems("Initech says call 555-0100 now.", found)
     assert sender_text_problems("It's Applied at Initech.", found) == []
     [waiting] = run_tools(
-        world, Plan(True, "none", "stack", (Step("item_list", "waiting", {}),)), WHERE
+        world,
+        Plan(True, "none", "stack", (Step("item_list", "waiting", {"waiting_for": "follow_up"}),)),
+        WHERE,
     )
     jobs = [r for r in waiting.reply_facts()["rows"] if r["Area"] == "jobs"]
+    assert jobs
     for row in jobs:
         assert row["Company"] not in row["What"]
 
