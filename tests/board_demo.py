@@ -24,6 +24,7 @@ from hugo.config import (
     VoiceConfig,
     load_config,
 )
+from hugo.point.job import PointJob
 from hugo.runtime.clock import iso
 from hugo.runtime.scheduler import ensure_timers
 from hugo.runtime.store import EventKind
@@ -70,14 +71,18 @@ def make_world(folder: Path, *, port: int, now: datetime, hostile: bool = False)
 
 
 def _answer_questions(config: AppConfig) -> None:
-    """A worker on the made-up database that runs only Ask Hugo's job, with the real local
-    model from hugo.toml. Nothing here reads mail."""
+    """A worker on the made-up database that runs only Ask Hugo's job and Show me where, with
+    the real local model from hugo.toml. Nothing here reads mail. Show me where looks at the
+    real screen."""
     real = replace(config, model=load_config(REPO / "hugo.toml").model)
     brain = Brain.open(real.paths.state_db)
     worker = Worker(
         brain,
         real,
-        {EventKind.ASK_QUESTION: AskJob(real, open_model=lambda b: model_client(real, b))},
+        {
+            EventKind.ASK_QUESTION: AskJob(real, open_model=lambda b: model_client(real, b)),
+            EventKind.POINT_SCREEN: PointJob(real, open_model=lambda b: model_client(real, b)),
+        },
         clock=lambda: datetime.now(UTC),
         db_path=real.paths.state_db,
         wake_file=wake_path(real.paths.state_db),
