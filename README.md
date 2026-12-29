@@ -523,7 +523,9 @@ Every change writes a `raw_log` entry, without amounts.
   A match is something to look at, never advice.
 - **News:** headlines from the Yahoo Finance feed for each holding and the CNBC and MarketWatch market feeds, shown exactly as published with their links.
   The model only sorts each headline into one of your holdings, the market, or other.
-- **Morning brief:** the `money-brief` timer (`[money] brief_at`, 07:30) puts a card on Home and sends one Discord line, "Your morning brief is ready, check Hugo.", with no number in it.
+- **Morning brief:** the `money-brief` timer (`[money] brief_at`, 06:30) writes the day's brief for Home, from the mail Hugo first saw since 17:00 the day before, the job steps coming up, and the newest close.
+  Code gathers every row and figure, and the model words only the opening line, from counts and percentages (`skills/morning-brief.md`); when its line fails its checks or the model is down, code writes the line.
+  It also sends one Discord line, "Your morning brief is ready, check Hugo.", with no number in it.
 
 ![The Money tab with made-up holdings](docs/hub-money-dark.png)
 

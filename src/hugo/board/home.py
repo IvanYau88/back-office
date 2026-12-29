@@ -1,8 +1,8 @@
-"""Home: the day in one line, then a bento grid of what waits, money, mail, jobs, dates, and the
-system. Every figure is counted by code from `views.Hub`, and every sentence is code's own
-words with code's own numbers: the headline never repeats a sender, subject, or company,
-because those came from email. Stored values that do show (a sender in a preview, a company
-in a date) are escaped in `page._e`.
+"""Home: the day in one line, the morning brief once it is written, then a bento grid of what
+waits, money, mail, jobs, dates, and the system. Every figure is counted by code from
+`views.Hub`, and every sentence is code's own words with code's own numbers: the headline
+never repeats a sender, subject, or company, because those came from email. Stored values that
+do show (a sender in a preview, a company in a date) are escaped in `page._e`.
 
 Charts and bars are inline SVG with classes and attributes only, because the board's CSP
 allows no inline style. They simply appear: nothing counts up or draws on load.
@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from hugo.board.desk import desk_state, last_done, needs_list, state_badge
-from hugo.board.money import _thin
+from hugo.board.money import _short, _thin, headline_row
 from hugo.board.page import (
     LABEL_NAMES,
     MARK,
@@ -29,6 +29,7 @@ from hugo.board.page import (
     soon,
 )
 from hugo.board.views import RESCUED, Decision, Hub, Job
+from hugo.brief.store import MorningBrief
 from hugo.money.view import ALL, MoneyPage, dollars, percent
 from hugo.screens.catalog import MAX_QUESTION
 
@@ -36,6 +37,8 @@ BIG_MOVE = 0.02  # a day's portfolio change, as a share, that leads the headline
 PREVIEWS = 4  # items "Waiting on you" shows in full
 DESTINATIONS = 3  # move destinations listed by name before "Other moves"
 DUE_ON_HOME = 5
+BRIEF_MAIL = 6  # overnight emails the brief shows in full
+MATCHES = 6  # new screen matches it names
 RECENT_DAYS = 7  # an application counts as recently updated within this many days
 SPARK_POINTS = 120
 SPARK_W, SPARK_H = 480, 96
@@ -141,7 +144,7 @@ def _money_words(page: MoneyPage, *, said: bool) -> str:
 # --- the page --------------------------------------------------------------------------------
 
 
-def home_page(data: Hub, ctx: Context) -> str:
+def home_page(data: Hub, ctx: Context, brief: MorningBrief | None = None) -> str:
     head = headline(data, ctx)
     primary, secondary = ("/decisions", "Review decisions"), ("/ask", "Ask Hugo")
     if not data.decisions:
@@ -160,7 +163,108 @@ def home_page(data: Hub, ctx: Context) -> str:
         f"{_waiting_card(data, ctx)}{_portfolio_card(data, ctx)}{_email_card(data, ctx)}"
         f"{_jobs_card(data, ctx)}{_due_card(data, ctx)}{_system_card(data, ctx)}</div>"
     )
-    return shell("The Hub", "home", data, ctx, f'<div class="home">{hello}{grid}</div>{_dock(ctx)}')
+    morning = brief_card(brief, ctx) if brief is not None else ""
+    main = f'<div class="home">{hello}{morning}{grid}</div>{_dock(ctx)}'
+    return shell("The Hub", "home", data, ctx, main)
+
+
+# --- the morning brief -------------------------------------------------------------------------
+
+
+def brief_card(brief: MorningBrief, ctx: Context) -> str:
+    """Today's brief: Hugo's opening line, then the night's important mail beside the money.
+    Senders, subjects, and headlines are other people's words, escaped in their own rows."""
+    late = (
+        ""
+        if brief.sorted_ok
+        else '<p class="warn-line">Last night\'s sort had not finished, so an email may be '
+        "missing here.</p>"
+    )
+    return (
+        '<section class="card c-brief" aria-labelledby="brief-h">'
+        '<div class="card-h"><h2 id="brief-h">Morning brief</h2>'
+        f'<span class="brief-at">{_e(clock(brief.created_at, ctx))}</span></div>'
+        f'<p class="brief-say">{_e(brief.opening)}</p>{late}'
+        f'<div class="brief-cols"><div>{_brief_mail(brief, ctx)}{_brief_steps(brief)}</div>'
+        f"<div>{_brief_money(brief)}</div></div></section>"
+    )
+
+
+def _brief_mail(brief: MorningBrief, ctx: Context) -> str:
+    rows = "".join(
+        f'<li><a class="pv" href="/email?m={m.id}">'
+        f'<span class="chip {"warn" if m.undecided else "key"}">'
+        f"{'Unsure' if m.undecided else 'Important'}</span>"
+        f'<span class="t">{_e(m.sender_name or m.sender or "(no sender)")}</span>'
+        f'<span class="tm">{_e(clock(m.at, ctx))}</span>'
+        f'<span class="s">{_e(m.subject or "(no subject)")}</span>'
+        + (f'<span class="x">{_e(m.excerpt)}</span>' if m.excerpt else "")
+        + "</a></li>"
+        for m in brief.mail[:BRIEF_MAIL]
+    )
+    body = (
+        f'<ul class="previews">{rows}</ul>'
+        if rows
+        else '<p class="calm">No important email came in overnight.</p>'
+    )
+    more = len(brief.mail) - BRIEF_MAIL
+    left = [f"{more} more like these"] if more > 0 else []
+    left.append(f"{_plural(brief.other_mail, 'other email')} sorted")
+    return (
+        f'<h3 class="sub-h">Overnight email</h3>{body}'
+        f'<p class="brief-foot"><a class="more-link" href="/email">{_e(", ".join(left))}</a></p>'
+    )
+
+
+def _brief_steps(brief: MorningBrief) -> str:
+    if not brief.steps:
+        return ""
+    rows = "".join(
+        f'<li><a class="pv" href="/jobs"><span class="chip {"bad" if s.due < brief.day else ""}">'
+        f"{'Overdue' if s.due < brief.day else 'Interview' if s.interview else 'Next step'}</span>"
+        f'<span class="t">{_e(s.company)}</span>'
+        f'<span class="tm">{datetime.fromisoformat(s.due):%b %-d}</span></a></li>'
+        for s in brief.steps[:DUE_ON_HOME]
+    )
+    return f'<h3 class="sub-h">Job steps</h3><ul class="previews">{rows}</ul>'
+
+
+def _brief_money(brief: MorningBrief) -> str:
+    if brief.value is None or brief.close_day is None:
+        return (
+            '<h3 class="sub-h">Money</h3>'
+            '<p class="calm">No portfolio value yet. It shows after the first close.</p>'
+        )
+    change = ""
+    if brief.day_change is not None and brief.day_return is not None:
+        tone = "good" if brief.day_change > 0 else "bad" if brief.day_change < 0 else ""
+        change = (
+            f'<p class="chg {tone}">{_secret(_e(dollars(brief.day_change, sign=True)), "$•••")}'
+            f'<span class="pct">{_e(percent(brief.day_return, places=2, sign=True))}</span>'
+            f'<span class="when">on {_e(_short(brief.close_day))}</span></p>'
+        )
+    stale = (
+        '<p class="warn-line">Prices not updated: the last fetch failed.</p>'
+        if brief.prices_stale
+        else ""
+    )
+    news = "".join(headline_row(h) for h in brief.news)
+    found = (
+        f"New screen matches: {', '.join(brief.matches[:MATCHES])}"
+        if brief.matches
+        else "No new screen matches"
+    )
+    return (
+        f'<h3 class="sub-h">Money</h3><div class="big">{_secret(_count(dollars(brief.value)))}'
+        f"</div>{change}{stale}"
+        '<h3 class="sub-h">Headlines on your holdings</h3>'
+        + (
+            f'<ul class="newslist">{news}</ul>'
+            if news
+            else '<p class="calm">No headline matters today.</p>'
+        )
+        + f'<p class="brief-foot"><a class="more-link" href="/money">{_e(found)}</a></p>'
+    )
 
 
 GO = "\N{SINGLE RIGHT-POINTING ANGLE QUOTATION MARK}"  # a desk name's "open" arrow
@@ -561,4 +665,4 @@ def _dock(ctx: Context) -> str:
     )
 
 
-__all__ = ["day_move", "headline", "home_page", "spark"]
+__all__ = ["brief_card", "day_move", "headline", "home_page", "spark"]

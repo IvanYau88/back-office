@@ -298,6 +298,16 @@ h2 { font: 500 17px/24px var(--sans); margin: 0; }
 .hello .greet { color: var(--t2); }
 .hello .rest { margin: 16px 0 0; font-size: 17px; line-height: 26px; color: var(--t2); }
 .hello-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 28px; }
+/* The morning brief: Hugo's line, then mail beside money. */
+.c-brief { margin-bottom: var(--gap); }
+.brief-at { margin-left: auto; font: 13px/20px var(--mono); color: var(--t3); }
+.brief-say { margin: 0; max-width: 62ch; font-size: 22px; line-height: 32px; letter-spacing: -.01em;
+  text-wrap: pretty; }
+.brief-cols { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 0 56px; }
+.brief-cols .chg { margin-top: 8px; }
+.brief-foot { margin: 14px 0 0; }
+.c-brief .pv .x { grid-column: 2 / 4; color: var(--t3); font-size: 13.5px; line-height: 20px;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .bento { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: var(--gap); }
 .card { position: relative; display: flex; flex-direction: column; min-width: 0;
   padding: var(--pad); border-radius: var(--r-card); background: var(--glass);
@@ -1048,9 +1058,6 @@ h2.sec { margin: 0 0 16px; display: flex; justify-content: space-between; align-
 .hl:last-child { border-bottom: 0; }
 .hl a:hover { color: var(--accent); }
 table.lots td.mono { font-family: var(--mono); }
-.brief .figure { margin-bottom: 4px; }
-.brief .s { color: var(--t2); margin: 12px 0 0; }
-.brief .s a:hover { color: var(--accent); }
 
 /* --- Sign in ----------------------------------------------------------------------------- */
 .login { max-width: 400px; margin: 0 auto; padding: 15vh 20px 48px; }
@@ -1083,7 +1090,7 @@ table.lots td.mono { font-family: var(--mono); }
   .sys { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 900px) {
-  .home .bento, .dgrid, .grid2 { grid-template-columns: minmax(0, 1fr); }
+  .home .bento, .brief-cols, .dgrid, .grid2 { grid-template-columns: minmax(0, 1fr); }
   .bento > .card { grid-column: 1 / -1; }
   .numbers.three { grid-template-columns: minmax(0, 1fr); }
   .numbers.three .stat { border-left: 0; border-top: 1px solid var(--line); }

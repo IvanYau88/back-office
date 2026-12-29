@@ -28,7 +28,6 @@ from hugo.money import holdings, net, news, quant, screen, view
 from hugo.money.daily import (
     MoneyBriefJob,
     MoneyDailyJob,
-    brief_pointer,
     run_daily,
     write_reasons,
 )
@@ -813,7 +812,6 @@ def test_the_money_tab_escapes_stored_values(brain: Brain, money_config: AppConf
     brain.conn.execute("UPDATE money_quotes SET name = ?", (evil,))
     data = view.money(brain, zone=money_config.runtime.zone, now=NOW)
     html = page.main(data, csrf='"><b>', today="2026-12-16")
-    html += page.brief_card(data.brief, stale=False)
     assert "<img" not in html
     assert "<script" not in html
     assert "&lt;img src=x onerror=&quot;alert(1)&quot;&gt;" in html
@@ -867,7 +865,6 @@ def test_with_no_holdings_the_daily_job_writes_no_brief(
         now=NOW,
     )
     assert brain.conn.execute("SELECT count(*) FROM money_briefs").fetchone()[0] == 0
-    assert brief_pointer(brain) is None
 
 
 # --- removing a lot entered by mistake ---------------------------------------------------------

@@ -15,6 +15,7 @@ from pathlib import Path
 
 from hugo.board.server import BoardApp, serve
 from hugo.brain.store import Brain
+from hugo.brief.write import write_brief
 from hugo.config import (
     AppConfig,
     BoardConfig,
@@ -60,6 +61,8 @@ def make_world(folder: Path, *, port: int, now: datetime, hostile: bool = False)
             seed_hostile(brain, now=now)
         seed_money(brain, config, now=now)
         ensure_timers(brain, config, now=now)
+        with brain.run("money-brief", dry_run=False) as run:
+            write_brief(brain, run, config, None, now=now)
     finally:
         brain.close()
     return config

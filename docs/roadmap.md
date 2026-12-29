@@ -4,12 +4,6 @@ These skills are out of scope for now.
 Each one plugs in later as its own skill file, with its own eval and release gate, and follows the same rules: local only, one narrow model decision per call, and code for everything else.
 The notes on Inbox Zero come from the [Stage 0 survey](stage0-survey.md).
 
-## Morning briefing
-
-A short daily summary of what triage did and what needs you.
-Code collects the counts and the `needs_owner` items from `raw_log`.
-The model only writes the wording, and a failed model call falls back to a plain list, so the briefing never goes missing.
-
 ## Topics for important mail
 
 Sort important mail by topic, such as recruiting, work, orders, and general, so the owner can see what kind of important mail is waiting.

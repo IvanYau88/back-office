@@ -60,6 +60,7 @@ from hugo.board.voice import (
 )
 from hugo.brain.db import BrainError
 from hugo.brain.store import Brain
+from hugo.brief.store import load as load_brief
 from hugo.config import AppConfig, check_board_address
 from hugo.learn.corrections import CorrectionError, correct, review_items
 from hugo.mail.policy import MailPolicyError
@@ -403,6 +404,10 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                     if path == "/ask"
                     else AskView()
                 )
+                today = now.astimezone(ctx.zone).date()
+                brief = load_brief(brain, today) if path == "/" else None
+                picked = _number(args.get("m")) if path == "/email" else None
+                opened = mail_row(brain, picked) if picked is not None else None
             if path == "/decisions":
                 return decisions_page(data, ctx, selected=args.get("d"), mailbox=mailbox(config))
             if path == "/ask":
@@ -414,7 +419,7 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                     view=view,
                 )
             pages: dict[str, Callable[[], str]] = {
-                "/email": lambda: email_page(data, ctx, selected=_number(args.get("m"))),
+                "/email": lambda: email_page(data, ctx, opened=opened),
                 "/jobs": lambda: jobs_page(data, ctx),
                 "/money": lambda: money_page(data, ctx, account=args.get("account")),
                 "/settings": lambda: settings_page(
@@ -429,7 +434,7 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                     voice=profile.voice or DEFAULT_VOICE,
                 ),
             }
-            return pages.get(path, lambda: home_page(data, ctx))()
+            return pages.get(path, lambda: home_page(data, ctx, brief))()
 
         def _asset(self, name: str, content_type: str) -> None:
             body = files("hugo.board").joinpath("static", name).read_bytes()

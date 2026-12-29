@@ -290,7 +290,7 @@ class MoneyConfig:
 
     dir: Path
     daily_at: str = "17:00"
-    brief_at: str = "07:30"
+    brief_at: str = "06:30"
     # The owner's own settings for the Money tab, shown there as "your setting". The target
     # numbers are an aggressive profile from common guidance: mostly broad funds, no single
     # stock above about 10%, and a rebalance once a share drifts about 5 points.
@@ -445,7 +445,7 @@ def parse_config(raw: dict[str, Any], *, base_dir: Path) -> AppConfig:
             if "dir" in money
             else (base_dir / "money").resolve(),
             daily_at=_str(money, "daily_at", "money") if "daily_at" in money else "17:00",
-            brief_at=_str(money, "brief_at", "money") if "brief_at" in money else "07:30",
+            brief_at=_str(money, "brief_at", "money") if "brief_at" in money else "06:30",
             **_money_settings(money),
         ),
         voice=VoiceConfig(port=_pos_int(voice, "port", "voice"))

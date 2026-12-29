@@ -15,7 +15,6 @@ from html import escape
 from hugo.money.holdings import KIND_NAMES, AccountKind
 from hugo.money.view import (
     ALL,
-    Brief,
     HeadlineRow,
     MatchRow,
     Meter,
@@ -579,41 +578,6 @@ def _plural(n: int, one: str, many: str) -> str:
     return f"{n} {one if n == 1 else many}"
 
 
-def brief_card(brief: Brief | None, *, stale: bool) -> str:
-    """Home's money section: the newest close's change, the headlines that matter, and new
-    screen matches. Nothing shows before the first daily run stores a brief."""
-    if brief is None:
-        return ""
-    change = ""
-    if brief.day_change is not None and brief.day_return is not None:
-        tone = "good" if brief.day_change > 0 else "bad" if brief.day_change < 0 else ""
-        change = (
-            f'<div class="figure {tone}">{_e(dollars(brief.day_change, sign=True))}'
-            f"<small>{_e(percent(brief.day_return, places=2, sign=True))} on "
-            f"{_e(_short(brief.day))}</small></div>"
-        )
-    news = "".join(headline_row(h) for h in brief.headlines)
-    news_block = (
-        f'<ul class="newslist">{news}</ul>' if news else '<p class="empty">No headline matters.</p>'
-    )
-    if brief.new_matches:
-        names = ", ".join(m.ticker for m in brief.new_matches[:6])
-        found = (
-            f"{_plural(len(brief.new_matches), 'new screen match', 'new screen matches')}: {names}"
-        )
-    else:
-        found = "No new screen matches"
-    note = '<p class="flash bad">Prices not updated.</p>' if stale else ""
-    return (
-        '<section class="sheet brief" aria-labelledby="brief-h">'
-        '<div class="sheet-head"><h2 id="brief-h">Money</h2>'
-        '<div class="links"><a href="/money">Open Money</a></div></div>'
-        f'<div class="sheet-body"><p class="stamp">{_e(_day(brief.day))} close</p>{note}{change}'
-        f'<h3 class="sub-h">Top headlines</h3>{news_block}'
-        f'<p class="s"><a href="/money">{_e(found)}</a></p></div></section>'
-    )
-
-
 def portfolio_stat(page: MoneyPage) -> str:
     """Home's header number for money: what the holdings were worth at the newest close."""
     if page.empty:
@@ -634,4 +598,4 @@ def portfolio_stat(page: MoneyPage) -> str:
     )
 
 
-__all__ = ["brief_card", "main", "portfolio_stat"]
+__all__ = ["main", "portfolio_stat"]

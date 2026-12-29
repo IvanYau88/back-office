@@ -10,8 +10,9 @@ The daily job, after the US market closes:
 5. ask the model, last, for the screen's one-line reasons and the headlines' sort. A model that
    is down never undoes steps 1 to 4: matches show without a reason and headlines unsorted.
 
-The morning brief job reads the feeds again, sorts new headlines, and reports the brief for the
-newest trading day once; the worker turns that into the fixed sentence "Your morning brief is
+The morning brief job reads the feeds again, sorts new headlines, writes the day's brief for Home
+(`hugo.brief`: the night's important mail, what waits, and the newest close), and reports it once
+a day; the worker turns that into the fixed sentence "Your morning brief is
 ready, check Hugo." Nothing in either job writes an amount anywhere but `state.db`.
 """
 
@@ -21,6 +22,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
 from hugo.brain.store import Actor, Brain, LogKind, Run, now_iso
+from hugo.brief.write import write_brief
 from hugo.config import AppConfig
 from hugo.model.client import DecisionStatus, ModelClient
 from hugo.money import holdings, market, news, quant, screen
@@ -325,11 +327,6 @@ def sort_headlines(
     )
 
 
-def brief_pointer(brain: Brain) -> str | None:
-    row = brain.conn.execute("SELECT max(day) AS day FROM money_briefs").fetchone()
-    return None if row is None or row["day"] is None else f"brief:{row['day']}"
-
-
 # --- runtime jobs ------------------------------------------------------------------------------
 
 
@@ -379,6 +376,10 @@ class MoneyBriefJob:
         self, brain: Brain, run: Run, events: Sequence[Event], *, earlier: Sequence[str]
     ) -> JobResult:
         now = self._clock()
+        # Written before the feeds are read, so nothing on the network can cost the owner the
+        # brief, and again after them, with the morning's headlines.
+        model = _model_or_none(self._open_model, brain, run)
+        write_brief(brain, run, self._config, None, now=now)
         source = self._open_market()
         feeds = news.fetch_news(
             brain,
@@ -388,7 +389,6 @@ class MoneyBriefJob:
             market_feed=source.market_feed,
             now=now,
         )
-        model = _model_or_none(self._open_model, brain, run)
         sorted_n = (
             _model_step(
                 brain, run, lambda: sort_headlines(brain, run, self._config, model, now=now)
@@ -396,10 +396,10 @@ class MoneyBriefJob:
             if model
             else 0
         )
-        pointer = brief_pointer(brain)
+        brief = write_brief(brain, run, self._config, model, now=now)
         return JobResult(
-            briefs=[pointer] if pointer else [],
-            counts={"headlines": feeds.stored, "sorted": sorted_n},
+            briefs=[f"brief:{brief.day}"],
+            counts={"headlines": feeds.stored, "sorted": sorted_n, "important": brief.important},
         )
 
 

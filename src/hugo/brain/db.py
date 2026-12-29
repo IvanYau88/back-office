@@ -1212,6 +1212,17 @@ _MIGRATIONS: tuple[str, ...] = (
         SELECT min(created_at) FROM questions HAVING count(*) > 0;
     UPDATE questions SET conversation_id = (SELECT max(id) FROM conversations);
     """,
+    # 20: the morning brief, one snapshot a day (`hugo.brief.store`): the night's important
+    # mail, what waits, and the close, as the card on Home shows them. Like the message ledger
+    # it quotes senders and subjects, so its body never goes to raw_log.
+    f"""
+    CREATE TABLE morning_briefs (
+        day        TEXT PRIMARY KEY CHECK (day {_DAY}),
+        body       TEXT NOT NULL CHECK (json_valid(body)),
+        run_id     TEXT NOT NULL REFERENCES runs (id),
+        created_at TEXT NOT NULL
+    ) STRICT, WITHOUT ROWID;
+    """,
 )
 
 SCHEMA_VERSION = len(_MIGRATIONS)

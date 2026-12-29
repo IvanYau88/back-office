@@ -1174,10 +1174,11 @@ def _sender_name(row: MailRow) -> str:
     return sender_parts(row.sender_name, row.sender)[0] or row.sender
 
 
-def email_page(data: Hub, ctx: Context, *, selected: int | None) -> str:
+def email_page(data: Hub, ctx: Context, *, opened: MailRow | None) -> str:
     """Last night's sort as a list beside one email: what needs the owner first, then each
     label Hugo used, folded, with where its emails went. The picked email shows what Hugo
-    said, where it is, and the start of its text, with one action."""
+    said, where it is, and the start of its text, with one action. `opened` is the email a
+    link names, which an earlier run may have sorted."""
     run = data.run
     if run is None:
         main = (
@@ -1187,7 +1188,7 @@ def email_page(data: Hub, ctx: Context, *, selected: int | None) -> str:
         return shell("Email - The Hub", "email", data, ctx, main)
     rows = run.rows
     needs = [r for r in rows if r.needs_owner]
-    picked = next((r for r in rows if r.id == selected), None)
+    picked = opened
     if picked is None:
         picked = needs[0] if needs else (rows[0] if rows else None)
     at = clock(run.started_at, ctx)

@@ -70,9 +70,9 @@ quiet_days = 14      # an open application with no news this long gets one follo
 [money]
 # Finance (`hugo money`): the owner's own holdings, entered by hand, never an account number.
 # A daily job after the US market closes fetches closes, computes the metrics, runs the screen
-# and reads headlines; the morning brief nudge follows. Both are local times in time_zone.
+# and reads headlines; the morning brief follows the next day. Both are local times in time_zone.
 daily_at = "17:00"  # after the 15:00 Central close, so the day's closes are final
-brief_at = "07:30"  # after quiet hours end
+brief_at = "06:30"  # the morning brief on Home: after the nightly sort, before 7:00
 dir = "money"       # the committed universe and example rules; your rules: data/money-rules.toml
 # Your settings for the Money tab, shown there as "your setting". The targets are an aggressive
 # profile from common guidance: mostly broad funds, no single stock above about 10%.
