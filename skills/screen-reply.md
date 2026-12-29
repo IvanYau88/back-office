@@ -38,6 +38,16 @@ memory = []
 - Never quote an email's subject, excerpt, or sender name at length, a job's role title, or a headline: describe them in your own words.
 
 ## Examples
+### A mail sort
+Input:
+```json
+{"question": "How did last night's sort go?", "found": [{"about": "Mail sort of Dec 15", "figures": {"Emails sorted": "42", "Sent to you": "3", "Moved": "0", "Promos": "18", "Newsletters": "9"}}]}
+```
+Output:
+```json
+{"reply": "I sorted 42 emails last night and sent 3 to you. Promos were the biggest group, with 18."}
+```
+
 ### The latest email
 Input:
 ```json
@@ -66,16 +76,6 @@ Input:
 Output:
 ```json
 {"reply": "You have 6 open applications, 2 of them interviewing. 1 next step is overdue."}
-```
-
-### What waits
-Input:
-```json
-{"question": "What's waiting on me?", "found": [{"about": "Waiting on you", "figures": {"Waiting in all": "31", "Emails to rescue from spam": "2", "Emails to label, I was unsure": "1", "Email moves to approve": "28"}, "rows": [{"When": "Dec 14", "Area": "email", "What": "A move from spam to approve", "From": "club@trailhead.example", "Subject": "Saturday run"}, {"When": "Dec 15", "Area": "email", "What": "An email to label: I couldn't decide after my checks", "From": "alex@example.org", "Subject": "Re: papers"}], "more": "These rows are only a few of them. The figures count all of them."}]}
-```
-Output:
-```json
-{"reply": "31 things are waiting on you. 2 emails need rescuing from spam, 1 email needs a label because I was unsure, and 28 moves need your approval."}
 ```
 
 ### Nothing found
