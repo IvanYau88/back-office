@@ -226,7 +226,7 @@ def document(
 ) -> str:
     """A whole page. `refresh` reloads it every so many seconds; with `scripted`, only when
     scripts are off, because board.js looks for the change itself."""
-    again = f'<meta http-equiv="refresh" content="{int(refresh)}">' if refresh else ""
+    again = f'<meta http-equiv="refresh" content="{int(refresh)}" data-reloads>' if refresh else ""
     if again and scripted:
         again = f"<noscript>{again}</noscript>"
     return (
