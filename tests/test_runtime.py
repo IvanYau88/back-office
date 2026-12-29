@@ -135,9 +135,7 @@ def test_default_timers_are_added_once_in_utc_from_the_owners_time(
     nightly = store.timer(brain, NIGHTLY_TIMER)
     assert nightly is not None
     assert nightly.next_due == "2026-12-16T08:30:00Z"  # 02:30 CST
-    assert (
-        len(log_changes(brain, "timer_added")) == 5
-    )  # triage, poll, notes, two for money
+    assert len(log_changes(brain, "timer_added")) == 5  # triage, poll, notes, two for money
     ensure_timers(brain, runtime_config(config, nightly_triage="03:15"), now=clock())
     changed = store.timer(brain, NIGHTLY_TIMER)
     assert changed is not None

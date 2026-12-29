@@ -55,8 +55,9 @@ STAGE_TITLES = {
 }
 DEFAULT_LIMIT = 8
 REPLY_ROWS = 3  # rows of a tool the reply sees; the rest are on screen
+NOTE_ROWS = 10  # a note's lines are short, and any one of them may hold the answer
 MORE = "These rows are only a few of them. The figures count all of them."
-NOTE_TEXT_KEYS = {"owner": "Your words", "email": "Email says", "application": "Role"}
+NOTE_TEXT_KEYS = {"email": "Email says", "application": "Role"}
 NOTE_SOURCES = {
     "owner": "the owner wrote it",
     "email": "an email",
@@ -159,7 +160,7 @@ class Data:
         figures = self.facts()
         if figures:
             out["figures"] = figures
-        rows = self.records[:REPLY_ROWS] or [
+        rows = self.records[: NOTE_ROWS if self.tool == "notes" else REPLY_ROWS] or [
             dict(zip(self.columns, row, strict=False)) for row in self.rows[:REPLY_ROWS]
         ]
         if not rows and self.items:
@@ -389,18 +390,20 @@ def notes_tool(brain: Brain, args: Mapping[str, Any], where: Where, hub_: Hub) -
         data.items.append(
             Item(f"{_day(line.said_at, where)} · {note.kind}", note.title, said, "/notes")
         )
-        if len(data.records) < REPLY_ROWS:
-            record = {
-                "Date": _day(line.said_at, where),
-                "Kind": note.kind,
-                "Title": note.title,
-                "Source": NOTE_SOURCES[line.source],
-            }
-            if line.detail:
-                record["Detail"] = line.detail
-            if line.text:  # only the owner's own words are not guarded as a sender's
-                record[NOTE_TEXT_KEYS[line.source]] = line.text
-            data.records.append(record)
+    for note, line in found[:NOTE_ROWS]:
+        record = {
+            "Date": _day(line.said_at, where),
+            "Kind": note.kind,
+            "Title": note.title,
+            "Source": NOTE_SOURCES[line.source],
+        }
+        if line.detail:
+            record["Detail"] = line.detail
+        if line.text:
+            # Only the owner's own words, written or saved by them, are not guarded as a sender's.
+            mine = line.source == "owner" or line.edited
+            record["Your words" if mine else NOTE_TEXT_KEYS[line.source]] = line.text
+        data.records.append(record)
     return data
 
 

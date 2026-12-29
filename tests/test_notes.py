@@ -200,6 +200,9 @@ def test_ask_hugo_reads_kept_lines_only_and_guards_a_senders_words(
     assert ask("the moon")["figures"]["Lines"] == "0"
     assert sender_text_problems("You wrote: ask for Dr. Okafor, the calm one.", [facts]) == []
     assert sender_text_problems(line.text, [facts])
+    with brain.run("note-line", dry_run=False) as run:
+        edit(brain, run, line.id, line.text)  # saved by the owner: now it is their words
+    assert sender_text_problems(line.text, [ask("riverside dental")]) == []
 
 
 def test_links_files_and_the_owners_own_file(world: tuple[Brain, AppConfig]) -> None:
