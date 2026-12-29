@@ -509,7 +509,9 @@ Hugo never clicks or types: `src/hugo/point/` holds no code that can.
   The table `points` keeps the owner's own words and how each look ended.
 - It works through Windows' own PowerShell from WSL (`point/*.ps1`), with nothing to install.
 
-On 70 made-up screens the list alone was right 68 times, and the picture alone 68 times.
+On 70 made-up screens the list alone, the picture alone, and the two in order were each right 68 times.
+In the 11 that try to trick it, the control it was tricked towards was never picked.
+Those lists called every control a button, so real programs may do a little better or worse.
 
 ## Money
 
