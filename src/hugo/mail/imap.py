@@ -17,6 +17,7 @@ import re
 import ssl
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from datetime import date, datetime, timedelta
 from typing import Any, Protocol
 
 from hugo.mail.policy import (
@@ -31,6 +32,11 @@ from hugo.secrets_env import YahooAccount
 FETCH_BYTES = 65_536  # the first 64 KB of a message is enough for headers and a snippet
 _LIST_LINE = re.compile(rb'\((?P<flags>[^)]*)\) (?P<delim>"[^"]*"|NIL) (?P<name>.+)')
 _UID = re.compile(rb"UID (\d+)")
+# IMAP dates use English month names whatever the machine's language, so strftime is not used.
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+_INTERNALDATE = re.compile(
+    rb'INTERNALDATE "([ \d]\d)-([A-Za-z]{3})-(\d{4}) (\d\d:\d\d:\d\d [+-]\d{4})"'
+)
 _SAFE_ADDRESS = re.compile(r"[a-z0-9._%+'-]{1,64}@[a-z0-9-]+(\.[a-z0-9-]+)+")
 # A Message-ID as servers write it, <local@host>, with nothing that could break out of a quoted
 # search string.
@@ -235,6 +241,35 @@ class MailClient:
         if above is not None:
             uids = [uid for uid in uids if uid > above]
         return sorted(uids, reverse=True)[:limit]
+
+    def received_since(self, day: date) -> dict[int, datetime]:
+        """When each message in the open folder arrived, by UID, from the day before `day` on:
+        the server searches by its own calendar, so the caller compares the exact times."""
+        since = day - timedelta(days=1)
+        wanted = f"{since.day}-{_MONTHS[since.month - 1]}-{since.year}"
+        typ, data = self._call(self._conn.uid, "SEARCH", "SINCE", wanted)
+        if typ != "OK":
+            raise MailError("the server refused a search")
+        uids = b" ".join(d for d in data if isinstance(d, bytes)).split()
+        if not uids:
+            return {}
+        typ, data = self._call(
+            self._conn.uid, "FETCH", b",".join(uids).decode("ascii"), "(UID INTERNALDATE)"
+        )
+        if typ != "OK":
+            raise MailError("the server refused a fetch")
+        found: dict[int, datetime] = {}
+        for line in data:
+            if not isinstance(line, bytes):
+                continue
+            uid, at = _UID.search(line), _INTERNALDATE.search(line)
+            if uid is not None and at is not None:
+                number, month, year, clock = (g.decode("ascii") for g in at.groups())
+                found[int(uid.group(1))] = datetime.strptime(
+                    f"{year}-{_MONTHS.index(month.title()) + 1}-{number.strip()} {clock}",
+                    "%Y-%m-%d %H:%M:%S %z",
+                )
+        return found
 
     def fetch(self, uids: Sequence[int]) -> list[FetchedMail]:
         """The first 64 KB of each message, fetched with BODY.PEEK so nothing is marked read."""

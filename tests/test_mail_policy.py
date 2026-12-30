@@ -19,6 +19,8 @@ READS = [
     ("UID", ("SEARCH", "ALL")),
     ("UID", ("SEARCH", "FROM", '"a@b.example"')),
     ("UID", (b"FETCH", b"5,6", b"(UID RFC822.SIZE BODY.PEEK[]<0.65536>)")),
+    ("UID", ("SEARCH", "SINCE", "28-Dec-2026")),
+    ("UID", ("FETCH", "5", "(UID INTERNALDATE)")),
     ("UID", ("FETCH", "5", "(BODY.PEEK[HEADER] FLAGS INTERNALDATE ENVELOPE)")),
 ]
 

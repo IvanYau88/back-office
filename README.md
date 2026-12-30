@@ -435,6 +435,8 @@ To run both as services, and keep WSL awake for them, follow `deploy/README.md`.
 - **A call:** the phone button on Ask Hugo starts a hands-free call (hold it, or the microphone, instead to ask one question): say a question, pause, and Hugo answers on screen and aloud, then listens again.
   It needs the voice service, `uv run hugo voice serve`, and only asks; [`docs/voice.md`](docs/voice.md) has the setup and measurements.
 - **Email** and **Jobs:** the last triage run as a table with label filters, and open applications with stage, next step, overdue and quiet ones.
+  Today and Yesterday on Email list one day's mail as important, not important, and not sorted yet (`/email?day=YYYY-MM-DD` for any day).
+  `uv run hugo mail received --day YYYY-MM-DD` reads the inbox and spam folder read-only and stores that day's senders, subjects, and times in `data/received/`, so mail Hugo has not sorted shows too; it uses no model.
 - **Settings:** your name, the mailbox, the time zone, and the appearance (Dark, Light, or Match system), which this browser keeps; nothing new goes in `state.db`.
 
 ![The Hub's home page with made-up data](docs/hub-home-dark.png)

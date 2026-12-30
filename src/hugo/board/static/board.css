@@ -565,6 +565,12 @@ a.row:hover .t { color: var(--accent); }
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .q .x { grid-column: 1 / -1; color: var(--t3); font-size: 12px; line-height: 16px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.q.still:hover { background: none; }
+.mday { display: grid; gap: 20px; }
+.mday + .fine { margin-top: 16px; }
+.mday-nav { display: flex; gap: 16px; margin-top: 6px; font-size: 14px; }
+.mday-nav a { color: var(--accent); padding: 6px 0; }
+.mday-nav a:hover { color: var(--t1); }
 .record-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px;
   padding: 24px; }
 .record-head h2 { font-size: 22px; line-height: 28px; }

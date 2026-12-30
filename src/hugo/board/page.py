@@ -1185,16 +1185,17 @@ def _sender_name(row: MailRow) -> str:
     return sender_parts(row.sender_name, row.sender)[0] or row.sender
 
 
-def email_page(data: Hub, ctx: Context, *, opened: MailRow | None) -> str:
+def email_page(data: Hub, ctx: Context, *, opened: MailRow | None, days: str = "") -> str:
     """Last night's sort as a list beside one email: what needs the owner first, then each
     label Hugo used, folded, with where its emails went. The picked email shows what Hugo
     said, where it is, and the start of its text, with one action. `opened` is the email a
-    link names, which an earlier run may have sorted."""
+    link names, which an earlier run may have sorted, and `days` the links to one day's email."""
     run = data.run
     if run is None:
         main = (
             "<h1>Email</h1>"
-            '<p class="lead">Hugo has not sorted any mail yet. The nightly run fills this in.</p>'
+            f'{days}<p class="lead">Hugo has not sorted any mail yet. '
+            "The nightly run fills this in.</p>"
         )
         return shell("Email - The Hub", "email", data, ctx, main)
     rows = run.rows
@@ -1215,7 +1216,7 @@ def email_page(data: Hub, ctx: Context, *, opened: MailRow | None) -> str:
         )
     record = _email_record(picked, ctx) if picked is not None else ""
     main = (
-        f'<h1>Email</h1><p class="lead">{_e(lead)}</p>'
+        f'<h1>Email</h1>{days}<p class="lead">{_e(lead)}</p>'
         f'<div class="dgrid">{_email_list(rows, needs, picked, ctx)}{record}</div>'
     )
     return shell("Email - The Hub", "email", data, ctx, main)

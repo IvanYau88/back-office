@@ -43,6 +43,7 @@ from hugo.act.store import (
     tasks,
 )
 from hugo.board.home import home_page
+from hugo.board.mailday import day_links, mail_day, mail_day_page, parse_day
 from hugo.board.notes import notes_page
 from hugo.board.page import (
     FIXED_QUESTIONS,
@@ -75,6 +76,7 @@ from hugo.brief.store import load as load_brief
 from hugo.config import AppConfig, check_board_address
 from hugo.learn.corrections import CorrectionError, correct, review_items
 from hugo.mail.policy import MailPolicyError
+from hugo.mail.received import load_day
 from hugo.money import holdings
 from hugo.money.holdings import MONEY_SKILL
 from hugo.notes.markdown import write_notes
@@ -443,6 +445,11 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                 brief = load_brief(brain, today) if path == "/" else None
                 picked = _number(args.get("m")) if path == "/email" else None
                 opened = mail_row(brain, picked) if picked is not None else None
+                shown_day = parse_day(args.get("day")) if path == "/email" else None
+                one_day = None
+                if shown_day is not None:
+                    received = load_day(config.paths.data_dir, shown_day)
+                    one_day = mail_day(brain, shown_day, ctx.zone, received)
                 if path == "/point":
                     return point_page(data, ctx, points(brain))
                 if path == "/do":
@@ -466,7 +473,11 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                     view=view,
                 )
             pages: dict[str, Callable[[], str]] = {
-                "/email": lambda: email_page(data, ctx, opened=opened),
+                "/email": lambda: (
+                    email_page(data, ctx, opened=opened, days=day_links(ctx))
+                    if one_day is None
+                    else mail_day_page(data, ctx, one_day)
+                ),
                 "/jobs": lambda: jobs_page(data, ctx),
                 "/money": lambda: money_page(data, ctx, account=args.get("account")),
                 "/settings": lambda: settings_page(
