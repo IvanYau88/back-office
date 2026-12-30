@@ -175,7 +175,7 @@ def server_log() -> Path:
     return log
 
 
-# Every 10 seconds: bytes used on all cards, MB of RAM free, and the model server's memory.
+# Every 5 seconds: bytes used on all cards, MB of RAM free, and the model server's memory.
 # Stopping powershell.exe from WSL can leave the Windows side running, so it also ends by itself
 # when nobody reads its output.
 SAMPLER = r"""
@@ -188,7 +188,7 @@ while ($true) {
   $private = ($p | Measure-Object PrivateMemorySize64 -Sum).Sum
   $line = '{0:F0} {1:F0} {2:F0} {3:F0}' -f $gpu, $ram, [double]$ws, [double]$private
   try { [Console]::Out.WriteLine($line) } catch { exit }
-  Start-Sleep 9
+  Start-Sleep 4
 }
 """  # noqa: E501
 
@@ -372,14 +372,20 @@ def main() -> int:
         stream.seek(offset)
         log = read_log(stream.read().decode("utf-8", errors="replace"))
 
+    folder = config.paths.data_dir / "bench" / "all-day"
+    folder.mkdir(parents=True, exist_ok=True)
+    out = folder / f"{now:%Y%m%d-%H%M%S}.json"
+    record = {"ollama": version, "minutes": args.minutes, "speed": speed, "eval": counts,
+              "log": asdict(log), "samples": [asdict(s) for s in sampler.samples]}  # fmt: skip
+    out.write_text(json.dumps(record, indent=1), encoding="utf-8")
+
     checks = verdicts(log, sampler.samples, counts)
     ram = [s.ram_free for s in sampler.samples]
     print(f"\nEach email: {speed['seconds_per_email']:.2f} s, "
           f"reads {speed['read_tokens_per_s']:.0f} and writes {speed['write_tokens_per_s']:.0f} "
           f"tokens a second")  # fmt: skip
     print(f"Graphics memory used, at most: {max(s.card_used for s in sampler.samples):.1f} GiB")
-    print(f"Model server RAM, at most: {max(s.server_working for s in sampler.samples):.1f} GiB, "
-          f"{max(s.server_private for s in sampler.samples):.1f} GiB of it private")  # fmt: skip
+    print(f"Model server RAM, at most: {max(s.server_working for s in sampler.samples):.1f} GiB")
     print(f"Windows RAM free, at least: {min(ram):.1f} GiB")
     limit, modes = log.prompt_cache_limit_mib, ", ".join(log.load_modes)
     print(f"Prompt cache, at most: {log.prompt_cache_mib:.0f} MiB (limit {limit}); load: {modes}\n")
@@ -388,12 +394,6 @@ def main() -> int:
     if args.minutes < FULL_MINUTES or args.skip_eval:
         print("\nThis was a short check. The full one is 120 minutes with the dev eval.")
 
-    folder = config.paths.data_dir / "bench" / "all-day"
-    folder.mkdir(parents=True, exist_ok=True)
-    out = folder / f"{now:%Y%m%d-%H%M%S}.json"
-    record = {"ollama": version, "minutes": args.minutes, "speed": speed, "eval": counts,
-              "log": asdict(log), "samples": [asdict(s) for s in sampler.samples]}  # fmt: skip
-    out.write_text(json.dumps(record, indent=1), encoding="utf-8")
     print(f"\nsaved {out}")
     return 0 if all(passed for passed, _ in checks) else 1
 

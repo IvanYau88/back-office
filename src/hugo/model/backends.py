@@ -179,6 +179,8 @@ class OllamaBackend:
             "options": {
                 "num_ctx": self._config.num_ctx,
                 "temperature": self._config.temperature,
+                # Else Windows keeps the 6 GB already on the card in RAM too (docs/all-day.md).
+                "use_mmap": False,
             },
         }
         started = time.perf_counter()
