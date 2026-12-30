@@ -158,6 +158,19 @@ def build_messages(
     return messages
 
 
+# llama.cpp can go back only to a point it saved, and it saves one 1,024 tokens before a prompt's
+# end. This many one-token words after a skill's unchanging text put that point just before the
+# text's end, so the next question reads only what is new. `docs/ask-speed.md` has the numbers.
+WARM_FILLER = " a" * 960
+
+
+def warm_messages(skill: Skill, key: Secret) -> list[Message]:
+    """The unchanging start of every call of a `code_last` skill, and filler: no input at all."""
+    code = example_code(key, skill)
+    start = build_messages(skill, {}, recall=None, delimiter=code, example_delimiter=code)[:-1]
+    return [*start, {"role": "user", "content": WARM_FILLER}]
+
+
 def retry_messages(
     messages: Sequence[Message], answer: str, problems: Sequence[str]
 ) -> list[Message]:

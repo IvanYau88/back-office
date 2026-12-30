@@ -4,6 +4,10 @@ Small talk is answered by code with a fixed first-person reply. A question whose
 its checks after the retries is refused as `invalid_plan`: The Hub says it cannot answer that
 yet and lists what it can, never a guess. A refused plan runs no tool. A model that cannot be
 reached fails the job, so the event is retried and, after the retries, goes to the owner.
+
+What the tools fetched is stored before the reply is written, so The Hub shows it meanwhile.
+After a question the model read slowly, `warm` has the server read both skills ahead of the
+next one (`docs/ask-speed.md`).
 """
 
 from collections.abc import Callable, Sequence
@@ -12,10 +16,12 @@ from datetime import datetime
 from hugo.brain.store import Actor, Brain, LogKind, Run
 from hugo.config import AppConfig
 from hugo.model.client import ModelClient
+from hugo.model.http import ModelError
 from hugo.runtime.base import JobFailedError, JobResult
 from hugo.runtime.clock import system_clock
 from hugo.runtime.store import Event
 from hugo.screens.answer import Skills, answer_question
+from hugo.screens.catalog import Plan
 from hugo.screens.chat import chat_reply
 from hugo.screens.planner import PLAN_SKILL, REPLY_SKILL
 from hugo.screens.store import (
@@ -25,10 +31,19 @@ from hugo.screens.store import (
     Block,
     pending,
     store_answer,
+    store_found,
     store_refusal,
 )
-from hugo.screens.tools import Where
+from hugo.screens.tools import Data, Where
 from hugo.skills.loader import load_skill
+
+# Reading the plan's prompt takes about 360 ms when its fixed part is saved, 1,050 when not.
+# shortcut: measured on one graphics card, make it a setting when Hugo runs on another.
+SLOW_READ_MS = 700
+
+
+def _answer(plan: Plan, data: Sequence[Data]) -> Answer:
+    return Answer(plan.layout, [Block(s.block, d) for s, d in zip(plan.steps, data, strict=True)])
 
 
 class AskJob:
@@ -45,6 +60,27 @@ class AskJob:
         self._config = config
         self._open_model = open_model
         self._clock = clock
+        self._cold = False  # the last plan was read slowly
+
+    def _skills(self, owner: str | None) -> Skills:
+        folder = self._config.paths.skills_dir
+        return Skills(
+            plan=load_skill(folder, PLAN_SKILL, owner=owner),
+            reply=load_skill(folder, REPLY_SKILL, owner=owner),
+        )
+
+    def warm(self, brain: Brain) -> None:
+        """Between batches, so no answer waits for it: after a slow read, ready the next one."""
+        if not self._cold:
+            return
+        self._cold = False
+        skills = self._skills(brain.owner().display_name)
+        try:
+            model = self._open_model(brain)
+            model.warm(skills.plan)
+            model.warm(skills.reply)
+        except ModelError:
+            pass  # only speed is lost, and the next question reports a server that is down
 
     def __call__(
         self, brain: Brain, run: Run, events: Sequence[Event], *, earlier: Sequence[str]
@@ -55,10 +91,7 @@ class AskJob:
             return JobResult(counts={"questions": 0})
         config = self._config
         owner = brain.owner().display_name
-        skills = Skills(
-            plan=load_skill(config.paths.skills_dir, PLAN_SKILL, owner=owner),
-            reply=load_skill(config.paths.skills_dir, REPLY_SKILL, owner=owner),
-        )
+        skills = self._skills(owner)
         opened: list[ModelClient] = []
 
         def model() -> ModelClient:  # opened once, and only for a question that needs it
@@ -70,7 +103,16 @@ class AskJob:
         for question_id, text in waiting:
             ref = f"question:{question_id}"
             where = Where(config.runtime.zone, self._clock(), config.jobs.quiet_days)
-            outcome = answer_question(brain, model, run, skills, text, where=where, item_ref=ref)
+
+            def found(plan: Plan, data: list[Data], asked: int = question_id) -> None:
+                store_found(brain, run, asked, _answer(plan, data))
+
+            outcome = answer_question(
+                brain, model, run, skills, text, where=where, item_ref=ref, on_found=found
+            )
+            if outcome.planned is not None and outcome.planned.decision.attempts:
+                first = outcome.planned.decision.attempts[0].reply
+                self._cold = first is not None and first.prompt_ms > SLOW_READ_MS
             if outcome.chat is not None:
                 store_answer(
                     brain,
@@ -103,17 +145,13 @@ class AskJob:
                 brain.log(
                     run, LogKind.CHECK_FAILED, Actor.CODE, item_ref=ref, data={"reply": "dropped"}
                 )
-            answer = Answer(
-                plan.layout,
-                [Block(s.block, d) for s, d in zip(plan.steps, outcome.data, strict=True)],
-            )
             text_said = None if reply is None else reply.text
             store_answer(
                 brain,
                 run,
                 question_id,
                 plan=plan.as_json(),
-                answer=answer,
+                answer=_answer(plan, outcome.data),
                 summary=text_said,
                 now=self._clock(),
             )

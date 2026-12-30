@@ -39,6 +39,7 @@ from hugo.model.prompt import (
     contains_boundary,
     example_code,
     retry_messages,
+    warm_messages,
 )
 from hugo.model.trace import MAX_TRACE_STRING, TraceWriter
 from hugo.secret import Secret
@@ -187,6 +188,17 @@ class ModelClient:
             decision=decision if trace_input else _without_answers(decision),
         )
         return decision
+
+    def warm(self, skill: Skill) -> None:
+        """Have the server read a `code_last` skill's unchanging text ahead of the next question.
+
+        It sends the skill's own text and no input, and what comes back is thrown away unread,
+        so this is not a decision: `decide` stays the only way to an answer."""
+        if not skill.code_last:
+            raise ValueError(f"{skill.name} is not a code_last skill, so its start changes")
+        self.verify_local()
+        messages = warm_messages(skill, self._boundary_key)
+        self._backend.chat(messages, skill.output_schema, think=skill.thinking, max_tokens=1)
 
     def _ask(
         self,

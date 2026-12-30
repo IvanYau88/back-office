@@ -1390,6 +1390,11 @@ _MIGRATIONS: tuple[str, ...] = (
     # says the step under way, or the press that waits for the owner's yes, and is cleared when
     # the task ends. One task is open at a time. `events` takes the new kind, rebuilt as before.
     _TASKS_MIGRATION,
+    # 23: what code fetched for a question, shown while the model still writes the reply. It is
+    # the answer's data and is cleared when the question is answered or refused.
+    """
+    ALTER TABLE questions ADD COLUMN found TEXT CHECK (found IS NULL OR json_valid(found));
+    """,
 )
 
 SCHEMA_VERSION = len(_MIGRATIONS)

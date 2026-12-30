@@ -126,10 +126,11 @@ def card_title(question: Question) -> str:
 
 
 def card_html(question: Question) -> str | None:
-    """The blocks of an answer, for the card that floats over Hugo; None for an answer that
-    is its reply line alone. A block never repeats the card's own title."""
+    """The blocks of an answer, or of what was fetched while its reply is still being written,
+    for the card that floats over Hugo; None for an answer that is its reply line alone.
+    A block never repeats the card's own title."""
     answer = question.answer
-    if question.status != "answered" or answer is None or not answer.blocks:
+    if answer is None or not answer.blocks:
         return None
     layout = "grid" if answer.layout == "grid" and len(answer.blocks) > 1 else "stack"
     wide = _wide(answer.blocks) if layout == "grid" else [False] * len(answer.blocks)

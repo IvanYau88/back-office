@@ -413,6 +413,10 @@
     morph(() => {
       for (const id of ["strip", "rcard-slot", "hv-tools"]) {
         const old = document.getElementById(id), now = fresh.getElementById(id);
+        // The card shown before its reply stays as the owner left it: closed, or scrolled.
+        const cards = [old, now].map((slot) => slot?.querySelector("#rcard"));
+        const [had, has] = cards.map((c) => c && c.dataset.q + c.querySelector(".screen")?.innerHTML);
+        if (had && had === has) continue;
         if (old && now) old.replaceWith(document.adoptNode(now));
       }
       if (!fresh.querySelector(".hello-ask")) document.querySelector(".hv .hello-ask")?.remove();
@@ -478,16 +482,24 @@
     const kept = freshForm.querySelector('input[name="conversation"]');
     if (kept) form.prepend(document.adoptNode(kept));
   };
-  const POLL = 700, GIVE_UP = 180000;
+  const POLL = 200, GIVE_UP = 180000;
   const pause = (ms) => new Promise((done) => setTimeout(done, ms));
   // Whether the worker has finished a question: answered, refused, or failed. Only a status
-  // word comes back, never text.
-  const finished = async (id, still) => {
+  // word comes back, never text. `onFound` runs once if the figures are ready before the reply.
+  const finished = async (id, still, onFound) => {
     const until = performance.now() + GIVE_UP;
     while (still() && performance.now() < until) {
       try {
         const r = await fetch(`/ask/voice/status?id=${id}`, { credentials: "same-origin" });
-        if (r.ok && (await r.json()).status !== "pending") return true;
+        if (r.ok) {
+          const now = await r.json();
+          if (now.status !== "pending") return true;
+          if (now.found && onFound && still()) {
+            const show = onFound;
+            onFound = null;
+            await show();
+          }
+        }
       } catch {
         // the board restarting: look again
       }
@@ -500,7 +512,8 @@
     const id = document.getElementById("strip")?.dataset.pending;
     if (!id) return;
     const mine = () => document.getElementById("strip")?.dataset.pending === id;
-    if ((await finished(id, mine)) && mine()) await refreshHugo(id);
+    const show = () => refreshHugo(id);
+    if ((await finished(id, mine, show)) && mine()) await show();
   };
 
   // A call with Hugo on Ask Hugo. One question at a time: the microphone is recorded until a

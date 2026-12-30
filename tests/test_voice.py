@@ -394,7 +394,9 @@ def test_a_spoken_question_becomes_an_ordinary_question(call: Call) -> None:
     assert [(e[0], json.loads(e[1])) for e in events] == [("ask_question", {"question": asked})]
     logged = " ".join(r[0] for r in call.board.query("SELECT data FROM raw_log"))
     assert "needs me" not in logged  # raw_log carries the id, never the words
-    assert call.get(f"/ask/voice/status?id={asked}")[2] == b'{"status": "pending"}'
+    assert call.get(f"/ask/voice/status?id={asked}")[2] == (
+        b'{"status": "pending", "found": false}'
+    )
     assert call.get(f"/ask/voice/reply?id={asked}")[0] == 404  # nothing to say yet
 
 

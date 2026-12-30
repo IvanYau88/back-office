@@ -77,11 +77,12 @@ def _answer_questions(config: AppConfig) -> None:
     at the real screen, and Do it for me presses real buttons."""
     real = replace(config, model=load_config(REPO / "hugo.toml").model)
     brain = Brain.open(real.paths.state_db)
+    ask = AskJob(real, open_model=lambda b: model_client(real, b))
     worker = Worker(
         brain,
         real,
         {
-            EventKind.ASK_QUESTION: AskJob(real, open_model=lambda b: model_client(real, b)),
+            EventKind.ASK_QUESTION: ask,
             EventKind.POINT_SCREEN: PointJob(real, open_model=lambda b: model_client(real, b)),
             EventKind.DO_TASK: ActJob(real, open_model=lambda b: model_client(real, b)),
         },
@@ -90,7 +91,7 @@ def _answer_questions(config: AppConfig) -> None:
         wake_file=wake_path(real.paths.state_db),
     )
     worker.start()
-    worker.run_forever()
+    worker.run_forever(idle=lambda: ask.warm(brain))
 
 
 def _serve_voice(config: AppConfig) -> None:
