@@ -40,6 +40,7 @@ from hugo.wiring import model_client
 GIB = 2**30
 FULL_MINUTES = 120
 MIN_FREE_CARD_GIB = 2.0
+MIN_FREE_RAM_GIB = 4.0  # below this, Windows slows down
 MAX_RAM_GROWTH_GIB = 0.25  # between the early and the last part of the run
 MIN_CORRECT, MAX_HIDDEN, MAX_SCAMS_THROUGH = 158, 0, 1  # of the 168 dev emails
 
@@ -322,6 +323,7 @@ def verdicts(
         raise CheckError("Ollama's log does not say how big the card is: its format changed")
     free = log.card_total_gib - max(s.card_used for s in samples)
     growth = ram_growth(samples)
+    ram = min(s.ram_free for s in samples)
     layers = ", ".join(f"{on}/{of}" for on, of in log.layers) or "none found"
     kept = f"{log.draft_accepted} of {log.drafted} drafted tokens kept"
     checks = [
@@ -329,6 +331,7 @@ def verdicts(
         (log.fully_on_card, f"the model is fully on the card (layers: {layers})"),
         (log.draft_accepted > 0, f"the draft model is active ({kept})"),
         (free >= MIN_FREE_CARD_GIB, f"at least 2 GiB of the card stayed free ({free:.1f} GiB)"),
+        (ram >= MIN_FREE_RAM_GIB, f"Windows kept at least 4 GiB of RAM free ({ram:.1f} GiB)"),
         (growth <= MAX_RAM_GROWTH_GIB, f"RAM use is not climbing ({growth:+.2f} GiB)"),
     ]
     if counts is not None:

@@ -22,8 +22,8 @@ srv  update:  - cache state: 1 prompts, 11.346 MiB (limits: 8192.000 MiB, 8192 t
 """
 
 
-def samples(private: list[float], card: float = 10.0) -> list[check.Sample]:
-    return [check.Sample(i * 10.0, card, 12.0, 2.0, gib) for i, gib in enumerate(private)]
+def samples(private: list[float], card: float = 10.0, ram_free: float = 12.0) -> list[check.Sample]:
+    return [check.Sample(i * 10.0, card, ram_free, 2.0, gib) for i, gib in enumerate(private)]
 
 
 def failed(log: str, readings: list[check.Sample], counts: dict[str, int] | None) -> list[str]:
@@ -49,6 +49,7 @@ def test_a_good_run_passes_every_check() -> None:
         (LOAD.replace("49/49", "40/49") + ASKED, samples([3.0] * 8), None, "fully on the card"),
         (LOAD, samples([3.0] * 8), None, "draft model"),
         (LOAD + ASKED, samples([3.0] * 8, card=14.5), None, "stayed free"),
+        (LOAD + ASKED, samples([3.0] * 8, ram_free=3.2), None, "of RAM free"),
         (LOAD + ASKED, samples([1, 2, 3, 4, 5, 6, 7, 8]), None, "climbing"),
         (LOAD + ASKED, samples([3.0] * 8), {**GOOD_EVAL, "correct": 157}, "at least 158"),
         (LOAD + ASKED, samples([3.0] * 8), {**GOOD_EVAL, "hidden": 1}, "important email hidden"),

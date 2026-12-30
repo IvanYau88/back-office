@@ -168,6 +168,8 @@ uv run hugo model check            # thinking off
 uv run hugo model check --think    # thinking on, if the model supports it
 ```
 
+To check that the model can stay loaded all day without slowing the PC, run `uv run python -m scripts.all_day_check`; [`docs/all-day.md`](docs/all-day.md) explains it and lists each change with how to undo it.
+
 It runs a built-in skill over five made-up emails through the same path as real decisions.
 
 ## Yahoo triage
