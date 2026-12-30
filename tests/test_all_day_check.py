@@ -11,14 +11,14 @@ from hugo.mail.message import parse_message
 LOAD = """time=2026-12-30T10:37:15 level=INFO msg="starting llama-server" cmd="..."
   Device 0: AMD Radeon RX 7800 XT, gfx1101 (0x1101), Wave Size: 32, VRAM: 16368 MiB
 ggml_cuda_init: found 1 ROCm devices (Total VRAM: 16368 MiB):
-load_tensors: loading model tensors, this can take a while... (load_mode = mmap)
+load_tensors: loading model tensors, this can take a while... (load_mode = none)
 load_tensors: offloaded 49/49 layers to GPU
-load_tensors: loading model tensors, this can take a while... (load_mode = mmap)
+load_tensors: loading model tensors, this can take a while... (load_mode = none)
 load_tensors: offloaded 5/5 layers to GPU
 """
-ASKED = """srv  update:  - cache state: 2 prompts, 969.481 MiB (limits: 8192.000 MiB, 8192 tokens)
+ASKED = """srv  update:  - cache state: 2 prompts, 969.481 MiB (limits: 4096.000 MiB, 8192 tokens)
 slot print_timing: id  0 | task 8 | draft acceptance = 0.85185 (   23 accepted /    27 generated)
-srv  update:  - cache state: 1 prompts, 11.346 MiB (limits: 8192.000 MiB, 8192 tokens)
+srv  update:  - cache state: 1 prompts, 11.346 MiB (limits: 4096.000 MiB, 8192 tokens)
 """
 
 
@@ -37,7 +37,7 @@ def test_a_good_run_passes_every_check() -> None:
     facts = check.read_log(LOAD + ASKED)
     assert facts.layers == ((49, 49), (5, 5))
     assert (facts.drafted, facts.draft_accepted) == (27, 23)
-    assert (facts.prompt_cache_mib, facts.prompt_cache_limit_mib) == (969.481, 8192.0)
+    assert (facts.prompt_cache_mib, facts.prompt_cache_limit_mib) == (969.481, 4096.0)
     # Memory that fills in the first quarter and then stays flat is a cache, not a leak.
     assert failed(LOAD + ASKED, samples([1, 4, 8, 8, 8, 8, 8, 8]), GOOD_EVAL) == []
 
@@ -45,6 +45,8 @@ def test_a_good_run_passes_every_check() -> None:
 @pytest.mark.parametrize(
     ("log", "readings", "counts", "words"),
     [
+        (LOAD.replace("= none", "= mmap") + ASKED, samples([3.0] * 8), None, "not mapped"),
+        (LOAD + ASKED.replace("4096.000", "8192.000"), samples([3.0] * 8), None, "limited to 4 GB"),
         (LOAD * 2 + ASKED, samples([3.0] * 8), None, "loaded once"),
         (LOAD.replace("49/49", "40/49") + ASKED, samples([3.0] * 8), None, "fully on the card"),
         (LOAD, samples([3.0] * 8), None, "draft model"),

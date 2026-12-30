@@ -40,6 +40,7 @@ from hugo.wiring import model_client
 GIB = 2**30
 FULL_MINUTES = 120
 MIN_FREE_CARD_GIB = 2.0
+MAX_PROMPT_CACHE_MIB = 4096  # what LLAMA_ARG_CACHE_RAM sets: docs/all-day.md
 MIN_FREE_RAM_GIB = 4.0  # below this, Windows slows down
 MAX_RAM_GROWTH_GIB = 0.25  # between the early and the last part of the run
 MIN_CORRECT, MAX_HIDDEN, MAX_SCAMS_THROUGH = 158, 0, 1  # of the 168 dev emails
@@ -228,8 +229,9 @@ class Sampler:
         self._thread.join(timeout=5)
 
 
-def fresh_start(config: AppConfig) -> None:
-    """Unload Hugo's model, so the run starts with empty caches. Refuses if another is loaded."""
+def unload(config: AppConfig) -> None:
+    """Unload Hugo's model, so a run starts with empty caches, and the card is free after it.
+    Refuses if another model is loaded."""
     address = loopback_address(config.model.base_url)
     loaded = send_json(address, config.model, "GET", "/api/ps", None).get("models") or []
     others = [m.get("name") for m in loaded if m.get("name") != config.model.name]
@@ -326,7 +328,14 @@ def verdicts(
     ram = min(s.ram_free for s in samples)
     layers = ", ".join(f"{on}/{of}" for on, of in log.layers) or "none found"
     kept = f"{log.draft_accepted} of {log.drafted} drafted tokens kept"
+    limit = log.prompt_cache_limit_mib
+    mapped = set(log.load_modes) != {"none"}
     checks = [
+        (not mapped, f"the model file is not mapped into RAM ({', '.join(log.load_modes)})"),
+        (
+            limit is None or limit <= MAX_PROMPT_CACHE_MIB,
+            f"the store of past prompts is limited to 4 GB (limit {limit} MiB)",
+        ),
         (log.loads == 1, f"the model was loaded once and stayed ({log.loads} loads)"),
         (log.fully_on_card, f"the model is fully on the card (layers: {layers})"),
         (log.draft_accepted > 0, f"the draft model is active ({kept})"),
@@ -363,12 +372,13 @@ def main() -> int:
         loopback_address(config.model.base_url), config.model, "GET", "/api/version", None
     ).get("version")
     log_path = server_log()
-    fresh_start(config)
+    unload(config)
     offset = log_path.stat().st_size
     print(f"Ollama {version}, {config.model.name}: {args.minutes} minutes of made-up emails")
     with Sampler() as sampler:
         speed = sort_made_up_emails(config, args.minutes, args.every)
     counts = None if args.skip_eval else dev_eval(config, args.config)
+    unload(config)
     if log_path.stat().st_size < offset:
         raise CheckError("Ollama restarted during the check, so its log is incomplete")
     with log_path.open("rb") as stream:

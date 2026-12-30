@@ -10,9 +10,9 @@ Run this after an update of Ollama, the graphics driver, or Windows:
 uv run python -m scripts.all_day_check
 ```
 
-It takes about 2 hours 10 minutes, needs the graphics card to itself, and leaves the model loaded.
+It takes about 2 hours 10 minutes, needs the graphics card to itself, and unloads the model at the end.
 It sorts made-up emails for 2 hours, runs the dev eval, and prints pass or FAIL for each condition.
-For a quick look, add `--minutes 5 --skip-eval`.
+For a quick look, add `--minutes 15 --skip-eval`; a shorter run fails the RAM check, because the store is still filling.
 Add `--config PATH/hugo.toml` when you run it from a worktree.
 
 ## What was found
@@ -71,4 +71,4 @@ Remove-Item Env:LLAMA_ARG_CACHE_RAM -ErrorAction SilentlyContinue
 ```
 
 Ollama does not document this variable, so an update could stop passing it on.
-The check prints the limit that is really in use.
+The check fails if either change is no longer in use.
