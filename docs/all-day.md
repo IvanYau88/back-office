@@ -32,7 +32,7 @@ Every program that shares the loaded model must send the same value, or Ollama l
 
 ### 2. The store of past prompts is limited to 4 GB (an Ollama setting)
 
-Status on 2026-12-30: proposed to the owner, not applied yet.
+Status: applied on 2026-12-30, after the owner said yes.
 
 This is a Windows user variable, set in PowerShell, and Ollama reads it when it starts:
 
