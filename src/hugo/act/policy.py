@@ -4,6 +4,8 @@
   can run commands, manage files, or change Windows itself, or that are another assistant.
 - `wants_doing`: whether what the owner typed to Ask Hugo is a task for their PC, not a question.
 - `goes_on`: whether what they typed right after a task goes on with that task.
+- `asks_after`: whether it asks how that task went ("did you close it?").
+- `closing`: the window a task is to close, so that code can see for itself whether it is gone.
 - `needs_yes`: why a step waits for the owner's yes, or None. A web page can call a button
   anything, so in a browser every button waits but those that only look or move around.
 
@@ -127,6 +129,74 @@ def goes_on(text: str) -> bool:
     if _OPENS.match(line) or _ASKS.search(line):
         return False
     return wants_doing(line) or _MORE.match(line) is not None or _SUM.search(line) is not None
+
+
+_CLOSES = re.compile(
+    _BEFORE + r"(?:close|quit|exit)\s+(?:the |my )?(.+?)(?:\s+(?:app|window|program))?"
+    r"(?:\s+(?:please|now|again))*[\s.!?]*",
+    re.IGNORECASE,
+)
+_ASKED = re.compile(
+    r"\s*(?:(?:so|and|ok|okay|wait|hey|hugo)[\s,]+)*(?:did|have|has|is|was|are|were)\b",
+    re.IGNORECASE,
+)
+_ABOUT = frozenset(
+    [
+        "so",
+        "and",
+        "ok",
+        "okay",
+        "wait",
+        "hey",
+        "hugo",
+        "did",
+        "have",
+        "has",
+        "is",
+        "was",
+        "are",
+        "were",
+        "you",
+        "it",
+        "that",
+        "this",
+        "the",
+        "my",
+        "do",
+        "done",
+        "work",
+        "finish",
+        "yet",
+        "now",
+        "already",
+        "really",
+        "actually",
+    ]
+)
+
+
+def closing(goal: str) -> str | None:
+    """What a goal that only closes one thing closes: a name, or "" for "it"."""
+    found = _CLOSES.fullmatch(goal)
+    if found is None or re.search(r",|\b(?:and|then)\b", found[1], re.IGNORECASE):
+        return None
+    name = found[1].lower()
+    return "" if name in {"it", "that", "this", "window", "app", "program"} else name
+
+
+def asks(text: str) -> bool:
+    return _ASKED.match(text) is not None
+
+
+def asks_after(text: str, goal: str) -> bool:
+    """Whether a question right after a task is about it: it has no word that is not in the goal,
+    so "did you get my mail?" stays a question for Ask Hugo."""
+    words = _stems(text)
+    return asks(text) and len(words) > 1 and words <= _stems(goal) | _stems(" ".join(_ABOUT))
+
+
+def _stems(text: str) -> set[str]:
+    return {re.sub(r"(?:ed|e)$", "", w) for w in re.findall(r"[a-z0-9]+", text.lower())}
 
 
 def may_use(window: Window) -> bool:

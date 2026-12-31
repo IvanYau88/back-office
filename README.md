@@ -531,6 +531,8 @@ Those lists called every control a button, so real programs may do a little bett
 The owner types a task to Ask Hugo, such as "Open Calculator and work out 12 times 7", and Hugo works through it in the programs on their PC.
 A line that starts with open, click, press, type, or a like word is a task (`act/policy.py` `wants_doing`); everything else is a question, as before.
 A line typed within half an hour of a task, such as "work out 12 times 7" after "open calculator", goes on with it in the same window when it asks to do something or is a sum (`goes_on`); a question stays a question, and a call never starts a task.
+A question about that task, such as "did you close it?", makes Hugo look at the window again and answer yes, no, or that it can't tell, without pressing anything (`asks_after`).
+Whether a window that had to close is gone is seen by code, never judged by the model.
 The Do it for me page takes tasks too.
 The worker waits in the background and starts a task only when the owner asks, from the PC, a laptop, or the phone.
 

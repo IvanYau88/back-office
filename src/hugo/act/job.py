@@ -21,17 +21,19 @@ The owner's stop is read before every step, and while one waits. A task starts o
 owner's ask, never late, and never twice: one that a dead worker left is ended, not repeated.
 Before a task counts as finished, Hugo looks at the window again, and a second skill that sees
 its text says whether it shows the goal. That text can change no more than this one answer.
+Whether a window that had to close is gone, code sees for itself. A question about the last task
+("did you close it?") takes only that look, and presses nothing.
 """
 
 import re
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from threading import Thread
 from typing import Any
 
-from hugo.act.policy import may_open, may_use, needs_yes, site_address
+from hugo.act.policy import asks, closing, may_open, may_use, needs_yes, site_address
 from hugo.act.store import (
     ACT_SKILL,
     CHECK_SKILL,
@@ -71,6 +73,18 @@ DIGITS = {str(n): name for n, name in enumerate(_NAMES)}
 SAME = 5  # presses of one control in a row, after which Hugo is going round in circles
 
 
+@dataclass(frozen=True)
+class _Last:
+    """The task done last and how it ended, kept only in the worker's memory."""
+
+    task: int = 0
+    goal: str = ""
+    handle: int = 0
+    process: str = ""
+    done: tuple[str, ...] = ()
+    closing: frozenset[int] = frozenset()
+
+
 class ActJob:
     skill = ACT_SKILL
     dry_run = False  # it presses controls; it never touches mail
@@ -90,7 +104,7 @@ class ActJob:
         self._clock = clock
         self._sleep = sleep
         self._view = View(config.paths.state_db)
-        self._last = (0, 0, "")  # the task done last, and the window it ended in with its program
+        self._last = _Last()
 
     def __call__(
         self, brain: Brain, run: Run, events: Sequence[Event], *, earlier: Sequence[str]
@@ -119,13 +133,24 @@ class ActJob:
             work = _Work(
                 self._config, self._desk, brain, run, task, model, self._clock, self._sleep, show
             )
+            last = self._last if after is not None and self._last.task == after.id else _Last()
+            work.start_in(last.handle, last.process)
+            if asks(task.goal):
+                self._last = replace(last, task=task.id)
+                return work.look_back(last)
             if after is not None:
-                work.earlier = after.goal
-                work.start_in(*(self._last[1:] if self._last[0] == after.id else (0, "")))
+                work.earlier = last.goal or after.goal
             try:
                 return work.go(started)
             finally:
-                self._last = (task.id, work.handle, work.process)
+                self._last = _Last(
+                    task.id,
+                    task.goal,
+                    work.handle,
+                    work.process,
+                    tuple(work.done),
+                    work.closing,
+                )
         except _EndError as end:
             if end.status is TaskStatus.BLOCKED:
                 show.drop()  # it would pass for how the task ended
@@ -195,10 +220,13 @@ class _Work:
     sight: tuple[object, ...] = ()  # everything the last look read
     touched: bool = False  # the last step should have changed something
     refused: bool = False  # the check at the end has said no before
+    closing: frozenset[int] = frozenset()  # the windows a goal that only closes has to close
 
     def start_in(self, handle: int, process: str) -> None:
         """Go on in this window, if it is still that program's: Windows uses numbers again."""
-        if any((t.window.handle, t.window.process) == (handle, process) for t in self.desk.tops()):
+        if handle and any(
+            (t.window.handle, t.window.process) == (handle, process) for t in self.desk.tops()
+        ):
             self.handle, self.process = handle, process
 
     def go(self, started: datetime) -> TaskStatus:
@@ -206,6 +234,11 @@ class _Work:
         while self.steps < MAX_STEPS and (self.clock() - started).total_seconds() < MAX_S:
             every = self.desk.tops()
             tops = [t for t in every if may_use(t.window)]
+            if not self.steps and not self.closing:
+                self.closing = self._to_close(tops)
+            if self._closed(every):
+                self.show.drop()  # its last picture still shows the window
+                return TaskStatus.FINISHED
             self._follow(tops)
             here = self._here(tops)
             spots = self._look(here, every) if here is not None else []
@@ -238,7 +271,26 @@ class _Work:
             self._step(step, here, spots, mains)
         return TaskStatus.STUCK
 
+    def look_back(self, last: _Last) -> TaskStatus:
+        """Whether the last task's goal is reached now: yes, no, or `FAILED` for cannot tell."""
+        self.task = replace(self.task, goal=last.goal)
+        self.done, self.closing = list(last.done), last.closing
+        found = self._shows_goal() if last.goal else "cannot_tell"
+        ends = {"done": TaskStatus.FINISHED, "not_done": TaskStatus.STUCK}
+        return ends.get(found, TaskStatus.FAILED)
+
     # --- looking --------------------------------------------------------------------------
+
+    def _to_close(self, tops: list[Top]) -> frozenset[int]:
+        name = closing(self.task.goal)
+        if not name:
+            return frozenset({self.handle} - {0} if name is not None else ())
+        mains = [t.window for t in tops if not t.owner]
+        same = [w for w in mains if name in {w.title.lower(), w.process.lower()}]
+        return frozenset(w.handle for w in same or mains if same or name in w.title.lower())
+
+    def _closed(self, tops: list[Top]) -> bool:
+        return bool(self.closing) and not self.closing & {t.window.handle for t in tops}
 
     def _here(self, tops: list[Top]) -> Top | None:
         """The window Hugo works in. A program that starts with a small window of its own, as
@@ -403,6 +455,8 @@ class _Work:
         """Whether the window shows that the goal is reached: done, not_done, or cannot_tell."""
         self._tell("Checking that it is done")
         found = self._last_look()
+        if self.closing:
+            return "done" if self._closed(self.desk.tops()) else "not_done"
         if found is None:
             return "cannot_tell"
         here, spots = found

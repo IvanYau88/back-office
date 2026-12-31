@@ -14,7 +14,16 @@ from typing import Any
 import pytest
 
 from hugo.act.job import SAME, ActJob
-from hugo.act.policy import goes_on, may_open, may_use, needs_yes, site_address, wants_doing
+from hugo.act.policy import (
+    asks_after,
+    closing,
+    goes_on,
+    may_open,
+    may_use,
+    needs_yes,
+    site_address,
+    wants_doing,
+)
 from hugo.act.store import (
     ACT_SKILL,
     CHECK_SKILL,
@@ -29,6 +38,7 @@ from hugo.act.store import (
 )
 from hugo.act.view import KEEP, View
 from hugo.act.windows import FILL, PRESS, SCROLL, Shot, Top
+from hugo.board.doing import Doing, task_says
 from hugo.brain.db import SCHEMA_VERSION, migrate
 from hugo.brain.store import Brain
 from hugo.config import AppConfig
@@ -900,3 +910,111 @@ def test_a_task_that_goes_on_starts_in_the_window_of_the_last_one(
     assert "press the light" in asked
     # Otherwise the model has to choose the window first, so a press there is refused.
     assert names(desk) == (["Light", "Water"] if still == "there" else ["Light"])
+
+
+def test_what_closes_a_window_and_what_asks_about_a_task() -> None:
+    assert closing("Close calculator") == "calculator"
+    assert closing("ok hugo, can you close the Paint window please") == "paint"
+    assert closing("close it") == ""
+    for goal in ("close Calculator and open Paint", "open Calculator", "work out 12 times 7"):
+        assert closing(goal) is None, goal
+    for text in ("Did you close it", "is it closed?", "did you do it?", "so, is it done yet?"):
+        assert asks_after(text, "close calculator"), text
+    for text in (
+        "did you get my mail?",
+        "Is the worker running?",
+        "did you open it?",
+        "have I had any interviews?",
+        "close it",
+        "is",
+    ):
+        assert not asks_after(text, "close calculator"), text
+
+
+def closing_desk(*, closes: bool) -> FakeDesk:
+    """A desk with a second window, whose Close button works or does nothing."""
+
+    class Closing(FakeDesk):
+        def act(self, window: Window, what: int, control: Control | None, text: str = "") -> bool:
+            if closes:
+                self.windows = [t for t in self.windows if t.window != window]
+            return super().act(window, what, control, text)
+
+    other = Window(9, "chrome", "Planner tips", PLAN.box)
+    desk = Closing(windows=[Top(PLAN, 0, False), Top(other, 0, False)])
+    desk.shows[7] = Inside((), False, (control("Close Garden planner", 1),))
+    return desk
+
+
+def test_closing_is_done_only_when_the_window_is_gone(world: tuple[Brain, AppConfig]) -> None:
+    close, goal = press("Close Garden planner"), "close garden planner"
+    # The fault: it only went to the window and said done. Now code sees the window, not the model.
+    status, _ = do(world, closing_desk(closes=True), [GO_TO, DONE, DONE], goal=goal, end=None)
+    assert status is TaskStatus.STUCK
+    status, _ = do(world, closing_desk(closes=False), [GO_TO, close, DONE, DONE], goal=goal,
+                   end=None, say="yes")  # fmt: skip
+    assert status is TaskStatus.STUCK
+    desk = closing_desk(closes=True)
+    status, _ = do(world, desk, [GO_TO, close], goal=goal, end=None, say="yes")
+    assert (status, len(desk.did)) == (TaskStatus.FINISHED, 1)
+    # Closing still waits for the owner's yes.
+    desk = closing_desk(closes=True)
+    assert do(world, desk, [GO_TO, close], goal=goal, say="no")[0] is TaskStatus.STOPPED
+    assert desk.did == []
+
+
+@pytest.mark.parametrize(
+    ("then", "ended", "says"),
+    [
+        ("closed", TaskStatus.FINISHED, "Yes."),
+        ("open", TaskStatus.STUCK, "No."),
+        ("worker restarted", TaskStatus.FAILED, "I can't tell"),
+    ],
+)
+def test_did_you_close_it_looks_and_presses_nothing(
+    world: tuple[Brain, AppConfig], then: str, ended: TaskStatus, says: str
+) -> None:
+    brain, config = world
+    desk = closing_desk(closes=False)
+    ollama = FakeOllama(answers=[json.dumps(a) for a in (GO_TO, step("stuck"))])
+    client = ModelClient(
+        make_backend(model_config(ollama, name=ollama.name)),
+        max_retries=0,
+        boundary_key=TEST_KEY,
+        brain=brain,
+        traces=TraceWriter(config.paths.data_dir / "traces"),
+    )
+
+    def job() -> ActJob:
+        return ActJob(
+            config, open_model=lambda _: client, desk=desk, clock=lambda: NOW, sleep=lambda _: None
+        )
+
+    worker = job()
+    with brain.run(ACT_SKILL, dry_run=False) as run:
+        last = add_task(brain, run, "close garden planner", now=NOW)
+        worker(brain, run, [events(brain)[-1]], earlier=[])
+        if then == "closed":
+            desk.windows = desk.windows[1:]
+        for text in ("Did you close it", "is it closed now?"):  # and asked once more
+            last = add_task(brain, run, text, now=NOW, after=last)
+            event = [e for e in events(brain) if e.kind == EventKind.DO_TASK][-1]
+            (job() if then == "worker restarted" else worker)(brain, run, [event], earlier=[])
+            found = get_task(brain, last)
+            assert found is not None
+            assert found.status is ended
+            assert says in task_says(Doing(found, picture=False))
+    assert desk.did == []
+    assert len(ollama.chats) == 2  # code looked; the model was not asked again
+
+
+def test_a_question_about_the_last_task_is_no_question_about_the_owners_data(
+    board: Board,  # noqa: F811
+) -> None:
+    board.sign_in()
+    board.post("/ask", text="close calculator")
+    with sqlite3.connect(board.db) as conn:
+        conn.execute("UPDATE tasks SET status = 'finished', done_at = '2026-12-16T09:16:00Z'")
+    board.post("/ask", text="Did you close it")
+    kind, payload = board.query("SELECT kind, payload FROM events ORDER BY id")[-1]
+    assert (kind, json.loads(payload)) == ("do_task", {"task": 2, "after": 1})

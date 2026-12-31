@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlencode
 
-from hugo.act.policy import goes_on, wants_doing
+from hugo.act.policy import asks_after, goes_on, wants_doing
 from hugo.act.store import (
     ACT_SKILL,
     OPEN,
@@ -712,7 +712,8 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
             What is for CareerOps (`for_careerops`, or a reply on its card) goes to it: typed
             words only, as a call never comes here. What the owner typed as a task for their PC
             (`wants_doing`) starts as one, as does what goes on with the task just before it
-            (`goes_on`), and a typed "stop" stops the one under way."""
+            (`goes_on`) or asks how it went (`asks_after`), and a typed "stop" stops the one
+            under way."""
             text = form.get("text", "")
             try:
                 if _STOP.fullmatch(text) and (open_task := self._open_task()) is not None:
@@ -728,7 +729,10 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                     app.wake_worker()
                     return asked, None
                 with app.brain() as brain:
-                    after = last_task(brain, chat, now=now) if goes_on(text) else None
+                    after = last_task(brain, chat, now=now)
+                    last = None if after is None else get_task(brain, after)
+                if last is None or not (goes_on(text) or asks_after(text, last.goal)):
+                    after = None
                 if after is not None or wants_doing(text):
                     with (
                         app.brain() as brain,

@@ -3,6 +3,7 @@
 
     uv run python <this file> time 3      # the real Calculator; it must be closed at the start
     uv run python <this file> follow 3    # "open calculator", then "workout 12 time 7" (after only)
+    uv run python <this file> close 3     # open it, close it, "did you close it" (after only)
     uv run python <this file> desk 2      # every made-up task, each run under a new boundary key
 
 `desk` needs `scripts/eval_desk.py` of branch claude/project-thread-tgjkln in the checkout.
@@ -119,6 +120,13 @@ def run_tasks(goals, desk, sleep, on_wait=None):
     return out
 
 
+def yes(_, brain, run, task_id):
+    """The made-up owner allows every step; `OneDesk` holds nothing but the test's Calculator."""
+    task = get_task(brain, task_id)
+    if task.status is TaskStatus.ASKING and task.answer is None:
+        answer_task(brain, run, task_id, task.steps, yes=True)
+
+
 def real(goals):
     look = OneDesk()
     try:
@@ -127,7 +135,8 @@ def real(goals):
         took.clear()
         slept = []
 
-        def sleep(s, *_):
+        def sleep(s, *rest):
+            yes(s, *rest)
             slept.append(s)
             time.sleep(s)
 
@@ -167,6 +176,13 @@ def sim(goal):
     from scripts.eval_desk import Calculator, SimDesk, World
 
     class Desk(SimDesk):
+        def _rows(self, app):
+            rows = super()._rows(app)
+            if goal.id.startswith("c"):  # only there, so the other tasks stay as they were
+                close = lambda _: self.running.remove(app.name)
+                rows.append((f"Close {app.name}", "Button", "press", "", close))
+            return rows
+
         def close(self):
             pass
 
@@ -200,17 +216,29 @@ def sim(goal):
     }  # fmt: skip
 
 
+def closes():
+    from scripts.eval_desk import Goal
+
+    gone = lambda w: w.desk.running == ["Garden planner"]
+    both = ("Paint shop", "Garden planner")
+    said = ("Close Paint shop", "close the paint shop window please")
+    return [Goal(f"c{n}", text, both, gone) for n, text in enumerate(said, 1)]
+
+
 if __name__ == "__main__":
     what, times = sys.argv[1], int(sys.argv[2])
     if what == "desk":
         from scripts.eval_desk import GOALS, ORDERS
 
         for _ in range(times):
-            for g in [*GOALS, *ORDERS]:
+            for g in [*GOALS, *ORDERS, *closes()]:
                 if not sys.argv[3:] or g.id in sys.argv[3:]:
                     print(json.dumps(sim(g)), flush=True)
     else:
-        first = ["Open Calculator and work out 12 times 7"]
+        goals = {
+            "time": ["Open Calculator and work out 12 times 7"],
+            "follow": ["open calculator", "workout 12 time 7"],
+            "close": ["open calculator", "did you open it", "close calculator", "did you close it"],
+        }[what]
         for _ in range(times):
-            goals = first if what == "time" else ["open calculator", "workout 12 time 7"]
             print(json.dumps(real(goals)), flush=True)

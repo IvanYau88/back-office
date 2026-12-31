@@ -80,7 +80,7 @@ This file is the project's committed home for project-intrinsic agent knowledge:
   A window's plain text goes only to `skills/act-check.md`, which can answer nothing but done, not done, or cannot tell; never give it to the step skill.
   All scripts of a task share one PowerShell (`point/windows.py` `Session`), so a script never uses `exit` and disposes the pictures it makes.
   A task that a dead worker left is ended, never run again.
-  Typed to Ask Hugo, a task starts by its first verb (`wants_doing`, code, never the planner), or because it goes on with the task just before it in the chat (`goes_on`, code), and its question's answer holds only the task's id (`Answer.task`).
+  Typed to Ask Hugo, a task starts by its first verb (`wants_doing`, code, never the planner), or because it goes on with the task just before it in the chat (`goes_on`, code) or asks how it went (`asks_after`, code: a look that presses nothing), and its question's answer holds only the task's id (`Answer.task`).
   `act/view.py` hands the board pictures of the working window through `$XDG_RUNTIME_DIR`, which is memory: take one only of windows `_look` just allowed, and never put one in `data/`, a log, a trace, or a model call.
   Try it only on your own test windows, with a `Desk` whose `tops` returns nothing else.
 - The worker reads `skills/*.md` fresh on each run but keeps its Python in memory, and the board reads `static/` live: after changing a skill together with code, restart the services at once.
