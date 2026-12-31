@@ -526,6 +526,28 @@ def test_later_puts_a_card_at_the_back_and_changes_nothing(board: Board) -> None
     assert board.query("SELECT count(*) FROM pending_actions WHERE status = 'pending'")[0][0] == 5
 
 
+def test_the_page_shows_one_card_and_no_list(board: Board) -> None:
+    board.sign_in()
+    _, _, page = board.request("GET", "/decisions")
+    assert page.count('class="sheet') == 1 + page.count('class="sheet-')
+    assert 'class="q' not in page
+    assert "Decision 1 of 7" in page
+
+
+@pytest.mark.parametrize("do", ["later", "reject"])
+def test_an_answered_card_gives_way_to_the_one_after_it(board: Board, do: str) -> None:
+    board.sign_in()
+    keys = deck_keys(board)
+    key, after = keys[1:3]  # past the first card, so going back to the start would show
+    _, _, page = board.request("GET", f"/decisions?d={key}")
+    assert f'name="next" value="{after}"' in page
+    _, headers, _ = board.post(f"/decisions/{key}", do=do, next=after)
+    _, _, page = board.request("GET", headers["Location"])
+    assert f'action="/decisions/{after}"' in page
+    _, headers, _ = board.post(f"/decisions/{keys[0]}", do="later", next="a1&d=x")
+    assert headers["Location"] == "/decisions"  # only a card's key is passed on
+
+
 def test_the_deck_holds_moves_undecided_emails_and_stuck_jobs(board: Board) -> None:
     board.sign_in()
     keys = deck_keys(board)
@@ -658,6 +680,13 @@ def test_home_counts_come_from_code(board: Board) -> None:
     assert "7 decisions and 2 job follow-ups" in wait
     assert 'href="/decisions">Review all 7</a>' in wait
     assert 'href="/decisions">Review decisions</a>' in home
+
+
+def test_home_has_no_system_card_and_no_ask_box(board: Board) -> None:
+    home = board.sign_in()
+    assert "Last sort" not in home
+    assert "To look at" not in home
+    assert home.count('action="/ask"') == 1  # the command bar's, which Ctrl+K opens
 
 
 def test_home_due_soon_lists_late_steps_first(board: Board) -> None:
