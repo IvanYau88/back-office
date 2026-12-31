@@ -102,8 +102,10 @@ from hugo.point.store import POINT_SKILL, PointError, add_point, points
 from hugo.runtime.actions import action, approve, reject
 from hugo.runtime.store import RUNTIME_SKILL, mark_shown, outbox
 from hugo.runtime.wake import wake, wake_path
+from hugo.screens.jobmove import job_move, may_be_move
 from hugo.screens.store import (
     ASK_SKILL,
+    Answer,
     add_question,
     conversations,
     current_conversation,
@@ -700,6 +702,9 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                 if _STOP.fullmatch(text) and (open_task := self._open_task()) is not None:
                     self._task_post("/do/stop", {"task": str(open_task.id)})
                     return None, None
+                moved = self._job_said(text, form)
+                if moved is not None:
+                    return moved, None
                 if wants_doing(text):
                     with app.brain() as brain, brain.run(ACT_SKILL, dry_run=False) as run:
                         now, chat = app.clock(), _number(form.get("conversation"))
@@ -722,6 +727,26 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                 return None, ("bad", str(exc).capitalize() + ".")
             app.wake_worker()
             return asked, None
+
+        def _job_said(self, text: str, form: dict[str, str]) -> int | None:
+            """Move an application the owner typed about, and store what was said, or None when
+            it is about something else. Typed words only: a call stores its question elsewhere."""
+            pick, chat = _number(form.get("pick")), _number(form.get("conversation"))
+            with app.brain() as brain:
+                before = thread(brain, chat or current_conversation(brain) or 0)
+                answer = before[-1].answer if before else None
+                last = answer.job if answer else None
+                if not may_be_move(text, last, pick):
+                    return None
+                with brain.run(JOBS_SKILL, dry_run=False) as run, brain.transaction():
+                    said = job_move(brain, run, text, last=last, pick=pick)
+                    if said is None:
+                        return None
+                    done = Answer("stack", [], job=said.job or {"kind": "said"})
+                    now = app.clock()
+                    return add_question(
+                        brain, run, text, now=now, conversation=chat, done=done, said=said.text
+                    )
 
         def _open_task(self) -> Task | None:
             with app.brain() as brain:

@@ -1141,6 +1141,18 @@ table.lots td.mono { font-family: var(--mono); }
 .jb.dragging .jcard, .jb.dragging .jdrop li { user-select: none; }
 .jcol.over { background: rgba(124, 196, 239, .08); border-color: rgba(124, 196, 239, .45); }
 .jdrop li.over { background: rgba(124, 196, 239, .12); border-color: var(--accent); color: var(--t1); }
+/* The same on Ask Hugo's card: what moved, or which one to move. */
+.rcard.jobs { width: min(520px, 100%); }
+.jrows { list-style: none; margin: 10px 0 0; padding: 0; }
+.jrows li { display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 12px 0; border-top: 1px solid var(--hairline); }
+.jrows li > div { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.jrows b { font-size: 15px; line-height: 22px; }
+.jrows span { color: var(--t2); font-size: 13px; line-height: 19px; }
+.jrows span + span { color: var(--t3); }
+.jlink { margin: 0; padding-top: 12px; border-top: 1px solid var(--hairline); font-size: 14px; }
+.jlink a { color: var(--accent); }
+.jlink a:hover { color: var(--t1); }
 /* What just moved, with Undo: it floats, so the board never jumps. The page's entrance must let
    go of the page, or it would hold what floats. */
 .enter .page:has(.jb) { animation-fill-mode: backwards; }
@@ -1167,7 +1179,7 @@ table.lots td.mono { font-family: var(--mono); }
   .jmove .btn.small { height: 44px; padding: 0 14px; }
   .jsaid > div { width: calc(100vw - 32px); justify-content: space-between;
     bottom: calc(88px + env(safe-area-inset-bottom)); }
-  .jsaid .btn.small { height: 44px; }
+  .jsaid .btn.small, .jrows .btn.small { height: 44px; }
 }
 
 /* --- Sign in ----------------------------------------------------------------------------- */

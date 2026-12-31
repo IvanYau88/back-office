@@ -396,6 +396,7 @@
     return true;
   };
   const wireCard = () => {
+    document.querySelectorAll('#rcard form[action="/ask"]').forEach(askInPlace);
     document.getElementById("rcard-x")?.addEventListener("click", closeCard);
     document.querySelectorAll(".show-card").forEach((b) => b.addEventListener("click", openCard));
   };

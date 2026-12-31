@@ -9,6 +9,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from html import escape
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from hugo.board import money
@@ -30,6 +31,7 @@ from hugo.runtime.clock import parse_iso
 from hugo.screens.catalog import CAN_ANSWER, MAX_QUESTION
 from hugo.screens.render import answer_html, card_html, card_title, reply_text
 from hugo.screens.store import Conversation, Question
+from hugo.screens.tools import STAGE_TITLES
 from hugo.voice.files import DEFAULT_VOICE, Voice
 
 LABEL_NAMES = {
@@ -972,6 +974,8 @@ def _result_card(asked: Question, ctx: Context, doing: Doing | None) -> str:
     task, the window Hugo works in."""
     if doing is not None:
         return task_card(doing, question=asked.id, csrf=ctx.csrf, close=_icon("x"))
+    if asked.answer is not None and asked.answer.job:
+        return _job_card(asked, asked.answer.job, ctx)
     blocks = card_html(asked)
     if blocks is None:
         return ""
@@ -983,6 +987,40 @@ def _result_card(asked: Question, ctx: Context, doing: Doing | None) -> str:
         f'<h2 id="rcard-t">{_e(card_title(asked))}</h2>'
         f'<p class="stamp">figures from state.db on this PC · {_e(when)}</p>'
         f"{blocks}</section>"
+    )
+
+
+def _job_card(asked: Question, job: Mapping[str, Any], ctx: Context) -> str:
+    """An application the owner moved, with Undo, or the ones to choose from. The company and
+    the role may be an email's words, so they stand here, escaped, and not in the reply."""
+    if not job.get("apps"):
+        return ""
+    which = job["kind"] == "which"
+    here = f'<input type="hidden" name="csrf" value="{_e(ctx.csrf)}">' + (
+        f'<input type="hidden" name="conversation" value="{asked.conversation_id}">'
+    )
+    to = STAGE_TITLES[job["to"]]
+    rows = "".join(
+        f"<li><div><b>{_e(a['company'])}</b><span>{_e(a['role'] or 'No role given')}</span>"
+        f"<span>{STAGE_TITLES[a['stage']]}{'' if which else f' to {to}'}</span></div>"
+        f'<form method="post" action="/ask">{here}'
+        + (
+            f'<input type="hidden" name="pick" value="{a["id"]}">'
+            '<button class="btn small" type="submit" name="text" value="This one" '
+            f'aria-label="Move {_e(a["company"])}, {_e(a["role"])}">This one</button>'
+            if which
+            else '<button class="btn small" type="submit" name="text" value="Undo">Undo</button>'
+        )
+        + "</form></li>"
+        for a in job["apps"]
+    )
+    return (
+        f'<section class="rcard jobs" id="rcard" aria-labelledby="rcard-t" data-q="{asked.id}">'
+        '<button class="x" type="button" id="rcard-x" aria-label="Close the card" '
+        f'title="Close (Esc)">{_icon("x")}</button>'
+        f'<h2 id="rcard-t">{f"Move to {to}" if which else f"Moved to {to}"}</h2>'
+        f'<ul class="jrows">{rows}</ul>'
+        '<p class="jlink"><a href="/jobs">Open Jobs</a></p></section>'
     )
 
 
@@ -1066,10 +1104,12 @@ def _turn(asked: Question, ctx: Context, doing: Doing | None, *, first: bool) ->
     elif doing is not None:
         shot = f'<p class="did">{task_picture(doing.task)}</p>' if doing.picture else ""
         body = f"<p>{_e(task_says(doing))}</p>{shot}"
+    elif asked.answer is not None and asked.answer.job:
+        body = f'<p class="reply">{_e(asked.summary or "")}</p>'
     else:
         body = answer_html(asked, first=first)
     when = clock(asked.answered_at or asked.created_at, ctx)
-    if asked.answer is not None and asked.answer.chat:
+    if asked.answer is not None and (asked.answer.chat or asked.answer.job):
         source = "a reply written by code"
     elif doing is not None:
         source = "done on your PC"
