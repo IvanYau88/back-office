@@ -32,7 +32,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlencode
 
 from hugo.act.policy import wants_doing
 from hugo.act.store import (
@@ -143,6 +143,7 @@ SECURITY_HEADERS = {
     "Cross-Origin-Opener-Policy": "same-origin",
 }
 _STOP = re.compile(r"\W*(?:please )?(?:stop|cancel|no)(?: it| that| please)*\W*", re.IGNORECASE)
+_CARD = re.compile(r"[ame][1-9]\d{0,9}")
 _DECISION = re.compile(r"/decisions/(?P<kind>[ame])(?P<id>[1-9]\d{0,9})")
 _NOTE = re.compile(r"/notes/(?P<id>[1-9]\d{0,9})")
 _EMAIL = re.compile(r"/email/(?P<id>[1-9]\d{0,9})")
@@ -475,7 +476,13 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                         mail=note_mail(brain),
                     )
             if path == "/decisions":
-                return decisions_page(data, ctx, selected=args.get("d"), mailbox=mailbox(config))
+                return decisions_page(
+                    data,
+                    ctx,
+                    selected=args.get("d"),
+                    following=args.get("next"),
+                    mailbox=mailbox(config),
+                )
             if path == "/ask":
                 question = args.get("q")
                 return ask_page(
@@ -546,11 +553,13 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                 elif match is not None:
                     key = match.group("kind") + match.group("id")
                     session.flash = self._decide(session, key, form)
-                    # Back to the same card: a refusal stays in view; a card that is gone
-                    # leaves the deck at its first card.
-                    self._redirect(
-                        "/decisions" if form.get("do") == "later" else f"/decisions?d={key}"
-                    )
+                    # Back to the same card, so a refusal stays in view. A card that is gone or
+                    # put off gives way to the one after it, or to the first.
+                    after = form.get("next", "")
+                    asked = {} if form.get("do") == "later" else {"d": key}
+                    if _CARD.fullmatch(after):
+                        asked["next"] = after
+                    self._redirect(f"/decisions?{urlencode(asked)}" if asked else "/decisions")
                 elif not self._record_post(session, path, form):
                     self._plain(HTTPStatus.NOT_FOUND, "not found\n")
 
