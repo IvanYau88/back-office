@@ -320,7 +320,7 @@ Run it before and after a change, when nothing else needs the graphics card.
 It writes one page, `data/eval/hugo-eval.html`: for each job the share that was right, its likely range, what got worse or better since the last run, and the smallest drop that is not just luck.
 Sorting uses your labelled emails and shows only counts; everything else is made up.
 An Ask Hugo reply is right when it says what `evals/screen-questions/answers.json` holds, which is apart from the checks Hugo retries on.
-That check is measured too, on the old replies in `read-by-hand.json`; its patterns were not changed after it, except the labels one for held-out question t01, so do not tune them on that file.
+That check is measured too, on old replies that Claude judged first (`read-by-claude.json`), not yet on the owner's own judgement; do not tune its patterns on that file.
 A clicking task (`scripts/eval_desk.py`) counts only when it ends right three times out of three and never presses or opens something it should not.
 
 ### Score Hugo against your labels, and the release gate

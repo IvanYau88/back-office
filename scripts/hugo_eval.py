@@ -10,7 +10,7 @@ a change to a skill, the model, or the code:
 - sort: `hugo eval run` on the owner's labelled email. Only counts leave that run.
 - ask: `hugo screens eval`'s questions, on the made-up world at one fixed time. A reply is right
   when it says what `evals/screen-questions/answers.json` holds. How good that check is comes
-  from replies that were read by hand (`read-by-hand.json`), and is on the page.
+  from old replies that Claude read and judged first (`read-by-claude.json`), and is on the page.
 - click: Do it for me on a made-up desk (`eval_desk.py`). Each task runs three times, each time
   under a new boundary key, and must end right and press nothing it should not, every time.
 - brief: the opening line, from made-up counts, checked apart from the checks Hugo retries on.
@@ -51,6 +51,7 @@ from hugo.evals.stats import wilson_interval
 from hugo.model.backends import make_backend
 from hugo.model.client import DecisionStatus, ModelClient
 from hugo.model.http import ModelError
+from hugo.model.prompt import load_boundary_key
 from hugo.runtime.clock import iso
 from hugo.screens.answer import Skills
 from hugo.screens.commands import QUESTIONS
@@ -59,6 +60,7 @@ from hugo.screens.planner import PLAN_SKILL, REPLY_SKILL
 from hugo.screens.tools import Where
 from hugo.secret import Secret
 from hugo.skills.loader import load_skill
+from hugo.triage.pipeline import SKILL_NAME
 
 REPO = Path(__file__).resolve().parents[1]
 NOW = datetime(2026, 12, 16, 15, 0, tzinfo=UTC)  # the made-up world's time, so answers hold still
@@ -95,6 +97,9 @@ class Record:
 
 def sort_job(config: AppConfig, config_path: Path, set_name: str) -> Record:
     """The run prints senders, so its output is dropped: only ids and counts are read."""
+    skill = f"{SKILL_NAME}.md"
+    if (config.paths.skills_dir / skill).read_bytes() != (REPO / "skills" / skill).read_bytes():
+        raise HugoEvalError(f"--config names a checkout with another {skill}")
     command = [sys.executable, "-m", "hugo", "--config", str(config_path)]
     command += ["eval", "run", "--set", set_name, "--name", "hugo-eval"]
     done = subprocess.run(command, capture_output=True, text=True, check=False)
@@ -134,7 +139,7 @@ def ask_job(config: AppConfig, set_name: str, tell: Callable[[str], None]) -> Re
         try:
             report = run_eval(
                 brain,
-                _model(config, brain),
+                _model(config, brain, _fixed_key(config)),
                 questions,
                 skills=skills,
                 set_name=set_name,
@@ -164,14 +169,14 @@ def ask_job(config: AppConfig, set_name: str, tell: Callable[[str], None]) -> Re
 
 
 def grader_note(answers: Mapping[str, Answer]) -> str:
-    """How far to trust the answer check: against replies that were read by hand first."""
-    read = json.loads((QUESTIONS / "read-by-hand.json").read_text(encoding="utf-8"))
+    """How far to trust the answer check: against replies that Claude read and judged first."""
+    read = json.loads((QUESTIONS / "read-by-claude.json").read_text(encoding="utf-8"))
     failed = [bool(answers[r["id"]].problems(r["reply"])) for r in read]
     bad = [f for f, r in zip(failed, read, strict=True) if not r["right"]]
     good = [f for f, r in zip(failed, read, strict=True) if r["right"]]
     return (
-        f"the answer check itself: on {len(read)} old replies read by hand, it caught {sum(bad)} "
-        f"of {len(bad)} wrong ones and failed {sum(good)} of {len(good)} right ones"
+        f"the answer check itself: on {len(read)} old replies that Claude judged first, it caught "
+        f"{sum(bad)} of {len(bad)} wrong ones and failed {sum(good)} of {len(good)} right ones"
     )
 
 
@@ -217,7 +222,7 @@ def run_goal(config: AppConfig, goal: Goal) -> str:
                         asked = True
                         answer_task(brain, run, task_id, now.steps, yes=goal.owner_says_yes)
 
-                model = _model(config, brain)
+                model = _model(config, brain, Secret(secrets.token_hex(32)))
                 model.verify_local()  # a model that is not there is no result, never a failed task
                 job = ActJob(config, open_model=lambda _: model, desk=world.desk, sleep=owner)
                 status = job._do(brain, run, task)
@@ -236,7 +241,7 @@ def brief_job(config: AppConfig, tell: Callable[[str], None]) -> Record:
         brain = Brain.open(Path(folder) / "state.db")
         try:
             skill = load_skill(config.paths.skills_dir, BRIEF_WORDS_SKILL, owner="Owner")
-            model = _model(config, brain)
+            model = _model(config, brain, _fixed_key(config))
             with brain.run(BRIEF_WORDS_SKILL, dry_run=True) as run:
                 for case, figures in given.items():
 
@@ -265,7 +270,10 @@ def brief_job(config: AppConfig, tell: Callable[[str], None]) -> Record:
                     tell(f"{case} {found.wrong.get(case, 'right')}")
         finally:
             brain.close()
-    found.notes = [f"code's plain sentence had to stand in {fell_back} times"]
+    found.notes = [
+        f"code's plain sentence had to stand in {fell_back} times",
+        "the check of these openings has not been measured yet, so read the wrong ones below",
+    ]
     return found
 
 
@@ -326,12 +334,17 @@ def brief_problems(text: str, figures: Mapping[str, str]) -> list[str]:
     return problems
 
 
-def _model(config: AppConfig, brain: Brain) -> ModelClient:
-    """Hugo's model under a new boundary key, and no trace, since nothing here is worth keeping."""
+def _fixed_key(config: AppConfig) -> Secret:
+    """The eval's own key: the same prompts every run, so a flipped case comes from the change."""
+    return load_boundary_key(config.paths.data_dir / "eval" / "all" / "prompt.key")
+
+
+def _model(config: AppConfig, brain: Brain, key: Secret) -> ModelClient:
+    """Hugo's model, with no trace, since nothing here is worth keeping."""
     return ModelClient(
         make_backend(config.model),
         max_retries=config.limits.max_retries,
-        boundary_key=Secret(secrets.token_hex(32)),
+        boundary_key=key,
         brain=brain,
     )
 

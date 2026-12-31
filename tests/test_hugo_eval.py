@@ -76,7 +76,7 @@ def test_the_answer_key_fits_the_made_up_world(tmp_path: Path) -> None:
 
 def test_the_page_says_how_good_the_answer_check_is() -> None:
     caught, bad, failed, good = map(
-        int, re.findall(r"\d+", ev.grader_note(ANSWERS).split("by hand", 1)[1])
+        int, re.findall(r"\d+", ev.grader_note(ANSWERS).split("judged first", 1)[1])
     )
     assert (bad, good) == (29, 111)
     assert caught >= 23

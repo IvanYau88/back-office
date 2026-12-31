@@ -242,7 +242,7 @@
     },
     "t01": {
       "says": {
-        "the labels": "promo.*newsletter|newsletter.*promo"
+        "2 promos": "\\b(?:2|two)(?: \\w+)? promo|promo[^.;]{0,40}\\b(?:2|two)\\b"
       }
     },
     "t02": {
