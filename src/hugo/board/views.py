@@ -128,8 +128,12 @@ class Job:
 @dataclass
 class Jobs:
     open: list[Job] = field(default_factory=list)  # most advanced stage first
-    ended: int = 0
+    past: list[Job] = field(default_factory=list)  # ended ones, the latest news first
     quiet_days: int = 14
+
+    @property
+    def ended(self) -> int:
+        return len(self.past)
 
     @property
     def overdue(self) -> list[Job]:
@@ -383,12 +387,9 @@ def job_search(brain: Brain, *, zone: ZoneInfo, now: datetime, quiet_days: int) 
     today = now.astimezone(zone).date()
     order = {stage: index for index, stage in enumerate(STAGES)}
     for app in applications(brain):
-        if not app.open:
-            result.ended += 1
-            continue
         last = parse_iso(app.last_activity).astimezone(zone).date()
         due = date.fromisoformat(app.next_step_due) if app.next_step_due else None
-        result.open.append(
+        (result.open if app.open else result.past).append(
             Job(
                 id=app.id,
                 company=app.company,
