@@ -245,7 +245,7 @@ def _what(page: MoneyPage, scope: Scope, value: float) -> tuple[str, str]:
     if scope.cash > 0:
         cash = cash_label(page.accounts) if scope.kind is None else "Cash"
         split = (
-            f'<p class="split">Invested <b>{_e(whole(value - scope.cash))}</b> · '
+            f'<p class="split"><span>Invested <b>{_e(whole(value - scope.cash))}</b></span> '
             f"<span>{_e(cash)} <b>{_e(whole(scope.cash))}</b></span></p>"
         )
     if scope.kind is None and abs(sum(a.cash or 0.0 for a in page.accounts) - scope.cash) >= 0.01:
@@ -546,7 +546,7 @@ def forms(page: MoneyPage, csrf: str, today: str, view: str = "all") -> str:
         "<h3>Add an account</h3>"
         + field("name", "Name, in words", extra=' maxlength="40" placeholder="Brokerage"')
         + f'<label><span>Kind</span><select name="kind">{kinds}</select></label>'
-        '<p class="hint">Never an account number.</p>'
+        '<p class="hint">Never an account number</p>'
         '<button class="btn small" type="submit">Add account</button></form>'
     )
     if not page.accounts:
@@ -613,10 +613,10 @@ def main(page: MoneyPage, *, csrf: str, today: str, account: str | None = None) 
     return (
         f'<div class="mhead"><h1>Money</h1>{picker(page, scope)}</div>'
         f'<p class="lead">{_e(lead)}</p>{stale_note(page)}'
-        f'<div class="grid2"><section class="panel" aria-label="Value">{hero(page, scope, today)}'
-        f"</section>{accounts_panel(page)}</div>"
+        '<div class="grid2"><section class="panel first" aria-label="Value">'
+        f"{hero(page, scope, today)}</section>{accounts_panel(page)}</div>"
         f"{risk_section(scope)}{lower}"
-        '<section class="panel" aria-labelledby="rec-h"><div class="run-head">'
+        '<section class="panel last" aria-labelledby="rec-h"><div class="run-head">'
         '<h2 id="rec-h">Record a change</h2><span class="stamp">what you did at Vanguard; '
         f"Hugo cannot trade</span></div>{forms(page, csrf, today, scope.key)}</section>"
     )

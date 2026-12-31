@@ -926,7 +926,7 @@ def test_only_the_money_page_says_when_prices_are_from_and_next_update(board: Bo
     # starts hidden.
     _, _, home = board.request("GET", "/")
     assert re.search(
-        r'<span class="secret"><span class="real"><span class="num">\$[\d,]+\.\d\d</span>', home
+        r'<span class="secret"><span class="real"><span class="num">\$[\d,]+</span>', home
     )
     assert 'id="hide-balances" aria-pressed="false" aria-label="Hide balances" hidden>' in home
     assert '<svg class="spark"' in home

@@ -1020,7 +1020,7 @@ def _job_card(asked: Question, job: Mapping[str, Any], ctx: Context) -> str:
         f'title="Close (Esc)">{_icon("x")}</button>'
         f'<h2 id="rcard-t">{f"Move to {to}" if which else f"Moved to {to}"}</h2>'
         f'<ul class="jrows">{rows}</ul>'
-        '<p class="jlink"><a href="/jobs">Open Jobs</a></p></section>'
+        '<p class="jlink"><a class="more-link" href="/jobs">Open Jobs</a></p></section>'
     )
 
 
@@ -1446,7 +1446,7 @@ def _voice_panel(ctx: Context, voices: Sequence[tuple[Voice, bool]], chosen: str
         for v, sampled in voices
     )
     return (
-        '<section class="panel" aria-labelledby="voice-h"><h2 id="voice-h">Voice</h2>'
+        '<section class="panel first" aria-labelledby="voice-h"><h2 id="voice-h">Voice</h2>'
         '<p class="s">How I sound on a call. Every sample says the same two sentences.</p>'
         '<form method="post" action="/settings/voice">'
         f'<input type="hidden" name="csrf" value="{_e(ctx.csrf)}">'
