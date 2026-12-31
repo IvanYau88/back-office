@@ -235,9 +235,11 @@ def test_a_sorting_result_keeps_no_email_and_a_model_error_is_no_score() -> None
         {"id": "e1", "status": "ok", "expected": "important", "label": "important"},
         {"id": "e2", "status": "ok", "expected": "promo", "label": "spam"},
     ]
-    found = ev.sort_record({"metrics": metrics, "results": results}, "model", "dev")
+    run = {"metrics": metrics, "emails": results, "started_at": "2026-12-31T06:00:00Z",
+           "git": {"commit": "abcdef1234"}}  # fmt: skip
+    found = ev.sort_record(run, "model", "dev")
     assert found.wrong == {"e2": "wrong label"}
     assert "e2" not in ev.page({("sort", "dev"): [found]})
     broken = {**metrics, "model_errors": 1}
     with pytest.raises(ev.HugoEvalError):
-        ev.sort_record({"metrics": broken, "results": results}, "model", "dev")
+        ev.sort_record({**run, "metrics": broken}, "model", "dev")

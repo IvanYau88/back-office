@@ -114,8 +114,9 @@ def sort_record(run: Mapping[str, Any], model: str, set_name: str) -> Record:
     m = run["metrics"]
     if m["model_errors"]:
         raise HugoEvalError(f"the model failed on {m['model_errors']} emails")
-    found = _record("sort", set_name, model, [str(r["id"]) for r in run["results"]])
-    found.wrong = {str(r["id"]): "wrong label" for r in run["results"] if not is_correct(r)}
+    found = _record("sort", set_name, model, [str(r["id"]) for r in run["emails"]])
+    found.at, found.commit = run["started_at"], run["git"]["commit"][:7]
+    found.wrong = {str(r["id"]): "wrong label" for r in run["emails"] if not is_correct(r)}
     found.notes = [
         f"{m['hidden_from_owner']} of {m['must_reach_owner']} important or personal emails would "
         "have been hidden from you",
