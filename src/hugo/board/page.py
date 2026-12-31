@@ -9,6 +9,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from html import escape
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from hugo.board import money
@@ -20,7 +21,6 @@ from hugo.board.views import (
     Decision,
     Hub,
     Job,
-    Jobs,
     MailRow,
     TriageRun,
     Waiting,
@@ -31,6 +31,7 @@ from hugo.runtime.clock import parse_iso
 from hugo.screens.catalog import CAN_ANSWER, MAX_QUESTION
 from hugo.screens.render import answer_html, card_html, card_title, reply_text
 from hugo.screens.store import Conversation, Question
+from hugo.screens.tools import STAGE_TITLES
 from hugo.voice.files import DEFAULT_VOICE, Voice
 
 LABEL_NAMES = {
@@ -111,6 +112,7 @@ ICONS = {
     '<path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
     "mic-off": '<path d="M3 3l18 18M9 9v2a3 3 0 0 0 5.1 2.1M15 9.3V6a3 3 0 0 0-5.7-1.3"/>'
     '<path d="M5 11a7 7 0 0 0 11.5 5.4M19 11a7 7 0 0 1-.6 2.8M12 18v3"/>',
+    "dots": '<path d="M5 12h.01M12 12h.01M19 12h.01"/>',
     "x": '<path d="M6 6l12 12M18 6 6 18"/>',
     "status": '<circle cx="12" cy="12" r="2.5"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 '
     '1 0 8.4M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14"/>',
@@ -972,6 +974,8 @@ def _result_card(asked: Question, ctx: Context, doing: Doing | None) -> str:
     task, the window Hugo works in."""
     if doing is not None:
         return task_card(doing, question=asked.id, csrf=ctx.csrf, close=_icon("x"))
+    if asked.answer is not None and asked.answer.job:
+        return _job_card(asked, asked.answer.job, ctx)
     blocks = card_html(asked)
     if blocks is None:
         return ""
@@ -983,6 +987,40 @@ def _result_card(asked: Question, ctx: Context, doing: Doing | None) -> str:
         f'<h2 id="rcard-t">{_e(card_title(asked))}</h2>'
         f'<p class="stamp">figures from state.db on this PC · {_e(when)}</p>'
         f"{blocks}</section>"
+    )
+
+
+def _job_card(asked: Question, job: Mapping[str, Any], ctx: Context) -> str:
+    """An application the owner moved, with Undo, or the ones to choose from. The company and
+    the role may be an email's words, so they stand here, escaped, and not in the reply."""
+    if not job.get("apps"):
+        return ""
+    which = job["kind"] == "which"
+    here = f'<input type="hidden" name="csrf" value="{_e(ctx.csrf)}">' + (
+        f'<input type="hidden" name="conversation" value="{asked.conversation_id}">'
+    )
+    to = STAGE_TITLES[job["to"]]
+    rows = "".join(
+        f"<li><div><b>{_e(a['company'])}</b><span>{_e(a['role'] or 'No role given')}</span>"
+        f"<span>{STAGE_TITLES[a['stage']]}{'' if which else f' to {to}'}</span></div>"
+        f'<form method="post" action="/ask">{here}'
+        + (
+            f'<input type="hidden" name="pick" value="{a["id"]}">'
+            '<button class="btn small" type="submit" name="text" value="This one" '
+            f'aria-label="Move {_e(a["company"])}, {_e(a["role"])}">This one</button>'
+            if which
+            else '<button class="btn small" type="submit" name="text" value="Undo">Undo</button>'
+        )
+        + "</form></li>"
+        for a in job["apps"]
+    )
+    return (
+        f'<section class="rcard jobs" id="rcard" aria-labelledby="rcard-t" data-q="{asked.id}">'
+        '<button class="x" type="button" id="rcard-x" aria-label="Close the card" '
+        f'title="Close (Esc)">{_icon("x")}</button>'
+        f'<h2 id="rcard-t">{f"Move to {to}" if which else f"Moved to {to}"}</h2>'
+        f'<ul class="jrows">{rows}</ul>'
+        '<p class="jlink"><a class="more-link" href="/jobs">Open Jobs</a></p></section>'
     )
 
 
@@ -1066,10 +1104,12 @@ def _turn(asked: Question, ctx: Context, doing: Doing | None, *, first: bool) ->
     elif doing is not None:
         shot = f'<p class="did">{task_picture(doing.task)}</p>' if doing.picture else ""
         body = f"<p>{_e(task_says(doing))}</p>{shot}"
+    elif asked.answer is not None and asked.answer.job:
+        body = f'<p class="reply">{_e(asked.summary or "")}</p>'
     else:
         body = answer_html(asked, first=first)
     when = clock(asked.answered_at or asked.created_at, ctx)
-    if asked.answer is not None and asked.answer.chat:
+    if asked.answer is not None and (asked.answer.chat or asked.answer.job):
         source = "a reply written by code"
     elif doing is not None:
         source = "done on your PC"
@@ -1327,55 +1367,6 @@ def _email_record(row: MailRow, ctx: Context) -> str:
         '<p class="fine">The first lines Hugo kept. Images are never loaded</p></div>'
         f'<div class="sheet-foot mail-foot">{foot}</div></section>'
     )
-
-
-# --- Jobs -------------------------------------------------------------------------------------
-
-
-def _next_cell(job: Job, jobs: Jobs) -> str:
-    days = job.days_to_next
-    if days is not None and days < 0:
-        return f'<span class="tag bad">{_plural(-days, "day")} overdue</span>'
-    if days is not None and job.next_step_due:
-        when = _due(job)
-        what = "Interview" if job.stage == "interviewing" else "Next step"
-        return f'<span class="sub-t">{what} {_e(when)}</span>'
-    if job.days_quiet >= jobs.quiet_days:
-        return f'<span class="sub-t">Quiet for {job.days_quiet} days</span>'
-    return '<span class="sub-t muted">None set</span>'
-
-
-def jobs_page(data: Hub, ctx: Context) -> str:
-    jobs = data.jobs
-    lead = _plural(len(jobs.open), "open application")
-    if jobs.ended:
-        lead += f", {jobs.ended} ended"
-    if not jobs.open:
-        main = (
-            "<h1>Jobs</h1>"
-            f'<p class="lead">{_e(lead)}. Hugo adds applications from recruiting mail, or run '
-            "<code>hugo jobs add</code>.</p>"
-        )
-        return shell("Jobs - The Hub", "jobs", data, ctx, main)
-    stage_class = {"interviewing": "key", "offer": "good"}
-    body = "".join(
-        "<tr>"
-        f"<td>{_e(j.company)}</td>"
-        f'<td class="sub">{_e(j.role) if j.role else "<span class=muted>No role given</span>"}</td>'
-        f'<td><span class="tag {stage_class.get(j.stage, "")}">'
-        f"{_e(STAGE_NAMES[j.stage])}</span></td>"
-        f'<td class="sub">{_next_cell(j, jobs)}</td>'
-        f'<td class="stamp">{_e(day(j.last_activity, ctx.zone))}</td>'
-        "</tr>"
-        for j in jobs.open
-    )
-    main = (
-        "<h1>Jobs</h1>"
-        f'<p class="lead">{_e(lead)}</p>'
-        '<div class="table"><table><thead><tr><th>Company</th><th>Role</th><th>Stage</th>'
-        f"<th>Next</th><th>Last news</th></tr></thead><tbody>{body}</tbody></table></div>"
-    )
-    return shell("Jobs - The Hub", "jobs", data, ctx, main)
 
 
 # --- Money ------------------------------------------------------------------------------------

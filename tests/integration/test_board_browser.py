@@ -129,3 +129,24 @@ def test_a_reply_shows_only_once_stored_and_escape_closes_its_card(page: Any, hu
     assert page.is_visible("#rcard")
     page.click("#rcard-x")
     assert page.is_hidden("#rcard")
+
+
+def test_a_job_card_is_dragged_moved_by_keyboard_and_undone(page: Any, hub: Board) -> None:
+    page.goto(f"http://127.0.0.1:{hub.port}/jobs")
+
+    def column(stage: str) -> list[str]:
+        return list(page.locator(f".jcol[data-stage={stage}] h3").all_inner_texts())
+
+    card = page.locator(".jcard", has_text="Contoso")
+    card.drag_to(page.locator(".jcol[data-stage=interviewing]"))
+    page.wait_for_selector("#jobs-said button")
+    assert column("interviewing") == ["Northwind Traders", "Contoso"]
+    page.click("#jobs-said button")
+    page.wait_for_selector("text=Contoso is back in Applied.")
+    assert "Contoso" in column("applied")
+    card.locator("summary").focus()
+    page.keyboard.press("Enter")
+    page.keyboard.press("Tab")  # to the first other stage, Screening
+    page.keyboard.press("Enter")
+    page.wait_for_selector("text=Moved Contoso to Screening.")
+    assert column("screening") == ["Contoso", "Fabrikam"]

@@ -396,6 +396,7 @@
     return true;
   };
   const wireCard = () => {
+    document.querySelectorAll('#rcard form[action="/ask"]').forEach(askInPlace);
     document.getElementById("rcard-x")?.addEventListener("click", closeCard);
     document.querySelectorAll(".show-card").forEach((b) => b.addEventListener("click", openCard));
   };
@@ -1187,12 +1188,97 @@
     });
   };
 
+  // The Jobs page: a card is dragged to another column, which sends the same form its Move menu
+  // does. The board's answer replaces the columns in place, so the page keeps its scroll.
+  const wireJobs = () => {
+    const board = document.getElementById("jobs");
+    if (!board) return;
+    let held = null;
+    const ready = () => {
+      board.querySelectorAll(".jcard").forEach((card) => (card.draggable = true));
+    };
+    const place = (e) => {
+      const to = held && e.target.closest?.("[data-stage]");
+      return to && to.dataset.stage !== held.closest("[data-stage]")?.dataset.stage ? to : null;
+    };
+    const over = (to) => {
+      board.querySelectorAll(".over").forEach((el) => el !== to && el.classList.remove("over"));
+      to?.classList.add("over");
+    };
+    const drop = () => {
+      over(null);
+      held?.classList.remove("held");
+      held = null;
+      board.classList.remove("dragging");
+    };
+    const send = async (form, body, focus) => {
+      const open = board.querySelector(".jcol.end details")?.open;
+      let fresh;
+      try {
+        const path = new URL(form.action).pathname.replace("/jobs/", "");
+        const r = await fetch(`/jobs/${path}`, { method: "POST", body, credentials: "same-origin" });
+        fresh = new DOMParser().parseFromString(await r.text(), "text/html");
+        if (!r.ok || !fresh.getElementById("jobs")) throw new Error();
+      } catch {
+        location.reload(); // signed out, or the board is restarting: show what is true now
+        return;
+      }
+      for (const at of ["#jobs", "#jobs-lead", "#jobs-said", ".rail-nav"]) {
+        document.querySelector(at).replaceChildren(...fresh.querySelector(at).childNodes);
+      }
+      const end = board.querySelector(".jcol.end details");
+      if (end && open) end.open = true;
+      ready();
+      if (!focus) return;
+      const card = document.getElementById(focus)?.querySelector("summary");
+      (card?.checkVisibility() ? card : document.querySelector("#jobs-said button"))?.focus();
+    };
+    document.getElementById("main").addEventListener("submit", (e) => {
+      e.preventDefault();
+      send(e.target, new URLSearchParams(new FormData(e.target, e.submitter)), e.target.dataset.card);
+    });
+    board.addEventListener("dragstart", (e) => {
+      held = e.target.closest?.(".jcard") ?? null;
+      if (!held) return;
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData("text/plain", "");
+      // After the browser has taken its picture of the card.
+      setTimeout(() => {
+        held?.classList.add("held");
+        if (held) board.classList.add("dragging");
+      });
+    });
+    board.addEventListener("dragover", (e) => {
+      const to = place(e);
+      over(to);
+      if (to) e.preventDefault();
+    });
+    board.addEventListener("drop", (e) => {
+      const to = place(e), form = held?.querySelector("form");
+      if (!to || !form) return;
+      e.preventDefault();
+      const body = new URLSearchParams(new FormData(form));
+      body.set("stage", to.dataset.stage);
+      drop();
+      send(form, body, null);
+    });
+    board.addEventListener("dragend", drop);
+    document.addEventListener("keydown", (e) => {
+      const menu = e.key === "Escape" && document.activeElement?.closest(".jmove[open]");
+      if (!menu) return;
+      menu.open = false;
+      menu.querySelector("summary").focus();
+    });
+    ready();
+  };
+
   document.addEventListener("DOMContentLoaded", () => {
     document.querySelectorAll('select[data-pick="money"]').forEach(wirePicker);
     slideRail();
     wireAsk();
     wireStatus();
     wireHide();
+    wireJobs();
     const canvas = document.getElementById("hugo");
     if (canvas) drawHugo(canvas);
     // Escape closes an answer's card first; only with no card open does it end a call.

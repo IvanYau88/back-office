@@ -59,6 +59,8 @@ This file is the project's committed home for project-intrinsic agent knowledge:
   `catalog`, `tools`, `render`, and `store` are the board's side and never import `hugo.model`; the skill's schema must equal `catalog.plan_schema()`.
   The skill loader keeps only numbered lines of a Steps section, so anything the model must read there, such as the catalog, is a numbered step.
   `hugo screens eval` measures the planner on `evals/screen-questions/` against a made-up world (`uv run python -m tests.board_demo --world DIR`), never the real `state.db`.
+- Moving an application (`board/jobs.py`, `screens/jobmove.py`) is the owner's edit, through `jobsearch/store.py` `owner_edit` and `undo_stage`, from the Jobs page or from words typed to Ask Hugo.
+  Code reads the words, in the board's typed `/ask` only: never in the worker, where a call's question would move one too, and never from an email's text.
 - Notes (`src/hugo/notes/`): the job only proposes, and only the owner keeps a line, which the schema enforces for lines from mail.
   An unedited email line is the sender's words, guarded by `provenance.py`; an owner's line or edit is not.
 - Show me where (`src/hugo/point/`) points and never acts: add no code that clicks, types, or moves the mouse or the focus (`tests/test_point.py` checks); clicking lives in `src/hugo/act/` only.
