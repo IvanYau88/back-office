@@ -1135,7 +1135,7 @@ table.lots td.mono { font-family: var(--mono); }
 .jcol.end { display: flex; flex-direction: column; }
 .jcol.end:has(details:not([open])) .jdrop { order: 1; }
 .jdrop { display: none; list-style: none; margin: 0 0 10px; padding: 0; }
-.jb.dragging .jdrop { display: flex; flex-direction: column; gap: 8px; }
+.jb.dragging .jdrop { display: flex; flex-direction: column; gap: 8px; position: sticky; top: 16px; }
 .jdrop li { padding: 16px 12px; border-radius: 14px; border: 1px dashed var(--line2);
   color: var(--t2); font-size: 13.5px; line-height: 20px; text-align: center; }
 .jb.dragging .jcard, .jb.dragging .jdrop li { user-select: none; }
