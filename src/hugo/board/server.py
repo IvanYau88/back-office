@@ -79,9 +79,16 @@ from hugo.board.voice import (
 from hugo.brain.db import BrainError
 from hugo.brain.store import Brain
 from hugo.brief.store import load as load_brief
+from hugo.careerops.desk import CAREER_SKILL, ask_careerops
+from hugo.careerops.words import for_careerops
 from hugo.config import AppConfig, check_board_address
 from hugo.jobsearch.commands import JOBS_SKILL
-from hugo.jobsearch.store import JobsError, owner_edit, undo_stage
+from hugo.jobsearch.store import (
+    JobsError,
+    owner_edit,
+    undo_report,
+    undo_stage,
+)
 from hugo.learn.corrections import CorrectionError, correct, review_items
 from hugo.mail.policy import MailPolicyError
 from hugo.mail.received import load_day
@@ -227,6 +234,7 @@ class BoardApp:
     monotonic: Callable[[], float] = time.monotonic
     sessions: dict[str, Session] = field(default_factory=dict)
     failures: list[float] = field(default_factory=list)
+    careerops: bool = False  # whether the owner's CareerOps chat is connected
     lock: threading.Lock = field(default_factory=threading.Lock)
 
     def view(self) -> View:
@@ -614,7 +622,12 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
             try:
                 with app.brain() as brain, brain.run(JOBS_SKILL, dry_run=False) as run:
                     if undo:
-                        moved = undo_stage(brain, run, app_id)
+                        report = _number(form.get("report"))  # the CareerOps answer to undo
+                        moved = (
+                            undo_report(brain, run, app_id, question=report)
+                            if report
+                            else undo_stage(brain, run, app_id)
+                        )
                         said = f"{moved.company} is back in {STAGE_TITLES[moved.stage]}."
                     else:
                         moved = owner_edit(brain, run, app_id, stage=form.get("stage", ""))
@@ -695,16 +708,23 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
 
         def _ask(self, form: dict[str, str]) -> tuple[int | None, tuple[str, str] | None]:
             """Store a free question and its event; the worker answers it, never the board.
-            What the owner typed as a task for their PC (`wants_doing`) starts as one, and a
-            typed "stop" stops the one under way."""
+            What is for CareerOps (`for_careerops`, or a reply on its card) goes to it: typed
+            words only, as a call never comes here. What the owner typed as a task for their PC
+            (`wants_doing`) starts as one, and a typed "stop" stops the one under way."""
             text = form.get("text", "")
             try:
                 if _STOP.fullmatch(text) and (open_task := self._open_task()) is not None:
                     self._task_post("/do/stop", {"task": str(open_task.id)})
                     return None, None
-                moved = self._job_said(text, form)
+                moved = self._job_said(text, form) if form.get("to") != "careerops" else None
                 if moved is not None:
                     return moved, None
+                if app.careerops and (form.get("to") == "careerops" or for_careerops(text)):
+                    with app.brain() as brain, brain.run(CAREER_SKILL, dry_run=False) as run:
+                        chat = _number(form.get("conversation"))
+                        asked = ask_careerops(brain, run, text, now=app.clock(), conversation=chat)
+                    app.wake_worker()
+                    return asked, None
                 if wants_doing(text):
                     with app.brain() as brain, brain.run(ACT_SKILL, dry_run=False) as run:
                         now, chat = app.clock(), _number(form.get("conversation"))

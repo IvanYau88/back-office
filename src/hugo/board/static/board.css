@@ -1117,6 +1117,7 @@ table.lots td.mono { font-family: var(--mono); }
 /* --- Jobs: a column per stage, a card per application (jobs.py) -------------------------------- */
 .jb { display: grid; gap: var(--gap); max-width: 1640px;
   grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(148px, .72fr); }
+.jb.leads { grid-template-columns: repeat(5, minmax(0, 1fr)) minmax(132px, .72fr); }
 .jcol { min-width: 0; min-height: 220px; padding: 16px 8px 8px; border-radius: var(--r-card);
   background: var(--support); border: 1px solid var(--hairline);
   transition: background-color var(--quick) var(--ease), border-color var(--quick) var(--ease); }
@@ -1142,6 +1143,14 @@ table.lots td.mono { font-family: var(--mono); }
 .jcard .when.warn { color: var(--warn); }
 .jcard .when.bad { color: var(--bad); }
 .jcard .when.key { color: var(--t1); }
+.jcard .why { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 12px; margin: 8px 8px 0 0;
+  color: var(--t3); font-size: 13px; line-height: 18px; }
+.jcard .why p { margin: 0; }
+.jcard .why a { color: var(--t2); white-space: nowrap; text-decoration: underline; text-underline-offset: 2px;
+  text-decoration-color: var(--line2); }
+.jcard .why button { padding: 0; border: 0; background: none; color: var(--t2); font: inherit;
+  text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.jcard .why a:hover, .jcard .why button:hover { color: var(--t1); }
 .jtop { position: relative; }
 .jmove > summary { position: absolute; top: -4px; right: 0; width: 36px; height: 36px; display: grid;
   place-items: center; border-radius: 10px; list-style: none; cursor: pointer; color: var(--t3); }
@@ -1171,6 +1180,22 @@ table.lots td.mono { font-family: var(--mono); }
 .jrows span { color: var(--t2); font-size: 13px; line-height: 19px; }
 .jrows span + span { color: var(--t3); }
 .jlink { margin: 0; padding-top: 12px; border-top: 1px solid var(--hairline); font-size: 14px; }
+/* CareerOps' answer: Claude's words, kept apart from Hugo's by a line down their side. */
+.claude { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; padding-left: 16px;
+  border-left: 2px solid var(--line2); color: var(--t1); font-size: 15px; line-height: 24px; }
+.answer .claude { margin: 12px 0 16px; }
+.rcard.career h3 { margin: 24px 0 0; font: 500 15px/22px var(--sans); color: var(--t1); }
+/* The answer scrolls between its title and the box to reply in, which stay in sight. */
+.rcard.career { display: flex; flex-direction: column; max-height: calc(100% - 72px); margin-top: 72px;
+  overflow: hidden; }
+.rcard.career[hidden] { display: none; }
+.cbody { flex: 1; min-height: 0; overflow: auto; }
+.careply { flex: none; display: flex; gap: 8px; margin: 16px 0 0; }
+.careply input[name="text"] { flex: 1; min-width: 0; height: 40px; padding: 0 14px; border-radius: 12px;
+  border: 1px solid var(--line2); background: var(--surface); color: var(--t1); font: 15px/22px var(--sans); }
+.careply .btn.small { height: 40px; }
+.rcard.career .jlink { display: flex; gap: 24px; margin-top: 16px; }
+.jrows + .jlink { margin-top: 0; }
 /* What just moved, with Undo: it floats, so the board never jumps. The page's entrance must let
    go of the page, or it would hold what floats. */
 .enter .page:has(.jb) { animation-fill-mode: backwards; }
@@ -1184,13 +1209,18 @@ table.lots td.mono { font-family: var(--mono); }
 .jsaid p { margin: 0; padding-right: 8px; overflow-wrap: anywhere; }
 @media (max-width: 1100px) {
   .jb { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .jb.leads { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .jcol.end { grid-column: 1 / -1; min-height: 0; }
   .jcol.end .jlist { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .jb.dragging .jdrop { flex-direction: row; }
   .jdrop li { flex: 1; }
 }
 @media (max-width: 820px) {
-  .jb, .jcol.end .jlist { grid-template-columns: minmax(0, 1fr); }
+  .jb, .jb.leads, .jcol.end .jlist { grid-template-columns: minmax(0, 1fr); }
+  .jcard .why button { padding: 13px 0; margin: -13px 0; }
+  .rcard.career { max-height: 100%; margin-top: 0; }
+  .hv:has(.rcard.career:not([hidden])) .ex.old { display: none; }
+  .careply input[name="text"], .careply .btn.small { height: 44px; }
   .jcol { min-height: 0; }
   .jcol.none h2 { padding-bottom: 4px; }
   .jmove > summary { width: 44px; height: 44px; top: -8px; }

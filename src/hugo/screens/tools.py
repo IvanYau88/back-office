@@ -26,7 +26,7 @@ from hugo.board.views import (
 )
 from hugo.brain.mailstate import ACCOUNT
 from hugo.brain.store import Brain
-from hugo.jobsearch.store import OPEN_STAGES, applications
+from hugo.jobsearch.store import LEAD, OPEN_STAGES, applications
 from hugo.money.view import dollars, percent
 from hugo.money.view import headlines as stored_headlines
 from hugo.notes.store import Line, Note, notes
@@ -45,6 +45,7 @@ LABEL_WORDS = {
     "spam": "Spam",
 }
 STAGE_TITLES = {
+    "lead": "Lead",
     "applied": "Applied",
     "screening": "Screening",
     "interviewing": "Interviewing",
@@ -454,7 +455,7 @@ def applications_tool(brain: Brain, args: Mapping[str, Any], where: Where, hub_:
     limit = _limit(args)
     data.columns = ["Company", "Role", "Stage", "Last news", "Next step"]
     if stage == "ended":
-        ended = [a for a in applications(brain) if a.stage not in OPEN_STAGES][:limit]
+        ended = [a for a in applications(brain) if a.stage not in (*OPEN_STAGES, LEAD)][:limit]
         data.rows = [
             [a.company, a.role, STAGE_TITLES[a.stage], _day(a.last_activity, where), ""]
             for a in ended

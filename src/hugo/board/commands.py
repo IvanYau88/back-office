@@ -9,6 +9,7 @@ from typing import Any, NoReturn, TextIO
 
 from hugo.board.server import BoardApp, check_token, new_token, serve
 from hugo.brain.mirror import mirror_after_runs
+from hugo.careerops.client import career_chat
 from hugo.config import AppConfig
 from hugo.runtime.clock import system_clock
 from hugo.secret import Secret
@@ -41,6 +42,7 @@ def _serve(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
         token=token,
         clock=system_clock,
         after_run=mirror_after_runs(config.paths.memory_mirror),
+        careerops=career_chat(config.paths.env_file, config.paths.data_dir) is not None,
     )
     with app.brain():
         pass  # opens state.db once now: a schema update or a refusal shows before serving

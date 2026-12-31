@@ -14,7 +14,7 @@ from typing import Any
 
 from hugo.brain.store import Brain, Run
 from hugo.jobsearch.store import (
-    STAGES,
+    BOARD_STAGES,
     Application,
     JobsError,
     applications,
@@ -26,7 +26,8 @@ from hugo.screens.provenance import sender_text_problems
 from hugo.screens.tools import STAGE_TITLES
 
 _STAGE_WORDS = {
-    **{s: s for s in STAGES},
+    **{s: s for s in BOARD_STAGES},
+    "leads": "lead",
     "screen": "screening",
     "phone screen": "screening",
     "interview": "interviewing",
@@ -125,7 +126,9 @@ def job_move(
     return _choose(brain, run, named, stage)
 
 
-_STAGES_SAID = ", ".join(STAGE_TITLES[s] for s in STAGES[:-1]) + f", or {STAGE_TITLES[STAGES[-1]]}"
+_STAGES_SAID = (
+    ", ".join(STAGE_TITLES[s] for s in BOARD_STAGES[:-1]) + f", or {STAGE_TITLES[BOARD_STAGES[-1]]}"
+)
 
 
 def _answered(brain: Brain, run: Run, line: str, asked: dict[str, Any]) -> Said | None:

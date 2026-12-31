@@ -86,7 +86,7 @@ def test_anything_else_is_left_to_the_rest_of_ask_hugo(brain: Brain, text: str) 
 def test_no_match_an_unknown_stage_and_no_change_move_nothing(brain: Brain) -> None:
     acme = add(brain, "Acme")
     assert "no application by that name" in say(brain, "move Globex to offer").text
-    assert say(brain, "move Acme to final round").text.startswith("I can move it to Applied, ")
+    assert "I can move it to Lead, Applied, " in say(brain, "move Acme to final round").text
     assert "already in Applied" in say(brain, "move Acme to applied").text
     assert jobs.application(brain, acme).stage == "applied"
 

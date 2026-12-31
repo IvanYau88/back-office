@@ -16,7 +16,7 @@ from hugo.brain.health import ModelHealth, model_health
 from hugo.brain.mailstate import ACCOUNT
 from hugo.brain.store import Brain
 from hugo.config import MoneyConfig
-from hugo.jobsearch.store import STAGES, applications
+from hugo.jobsearch.store import LEAD, STAGES, ReportedMove, applications, reported_move
 from hugo.money.view import MoneyPage
 from hugo.money.view import money as money_view
 from hugo.notes.store import proposals
@@ -123,12 +123,14 @@ class Job:
     next_step_due: str | None
     days_quiet: int  # whole days since the last news, in the owner's time zone
     days_to_next: int | None  # whole days until the next step; negative when overdue
+    reported: ReportedMove | None = None  # CareerOps put it where it is
 
 
 @dataclass
 class Jobs:
     open: list[Job] = field(default_factory=list)  # most advanced stage first
     past: list[Job] = field(default_factory=list)  # ended ones, the latest news first
+    leads: list[Job] = field(default_factory=list)  # found and not applied for, newest first
     quiet_days: int = 14
 
     @property
@@ -389,7 +391,7 @@ def job_search(brain: Brain, *, zone: ZoneInfo, now: datetime, quiet_days: int) 
     for app in applications(brain):
         last = parse_iso(app.last_activity).astimezone(zone).date()
         due = date.fromisoformat(app.next_step_due) if app.next_step_due else None
-        (result.open if app.open else result.past).append(
+        (result.open if app.open else result.leads if app.stage == LEAD else result.past).append(
             Job(
                 id=app.id,
                 company=app.company,
@@ -400,6 +402,7 @@ def job_search(brain: Brain, *, zone: ZoneInfo, now: datetime, quiet_days: int) 
                 next_step_due=app.next_step_due,
                 days_quiet=(today - last).days,
                 days_to_next=None if due is None else (due - today).days,
+                reported=reported_move(brain, app.id),
             )
         )
     result.open.sort(key=lambda j: (-order[j.stage], j.id))
