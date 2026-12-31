@@ -1419,7 +1419,7 @@ def _voice_panel(ctx: Context, voices: Sequence[tuple[Voice, bool]], chosen: str
         for v, sampled in voices
     )
     return (
-        '<section class="panel" aria-labelledby="voice-h"><h2 id="voice-h">Voice</h2>'
+        '<section class="panel first" aria-labelledby="voice-h"><h2 id="voice-h">Voice</h2>'
         '<p class="s">How I sound on a call. Every sample says the same two sentences.</p>'
         '<form method="post" action="/settings/voice">'
         f'<input type="hidden" name="csrf" value="{_e(ctx.csrf)}">'

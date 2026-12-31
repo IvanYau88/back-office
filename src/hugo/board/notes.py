@@ -38,12 +38,12 @@ def _proposals(waiting: Sequence[tuple[Note, Line]], ctx: Context, mail: Mapping
     rows = "".join(
         f'<li><div class="nl"><span class="chip">{_e(KIND_NAMES[note.kind])}</span>'
         f'<span class="t">{_e(note.title)}</span>{_words(line)}{_source(line, ctx, mail)}</div>'
-        f'<div class="actions">{_button(line, "keep", "Keep", ctx, "primary small")}'
+        f'<div class="actions">{_button(line, "keep", "Keep", ctx, "small")}'
         f"{_button(line, 'delete', 'Dismiss', ctx, 'quiet small')}</div></li>"
         for note, line in waiting
     )
     return (
-        '<section class="sheet note-props" aria-labelledby="props-h"><div class="sheet-head">'
+        '<section class="sheet note-props first" aria-labelledby="props-h"><div class="sheet-head">'
         '<h2 id="props-h">Worth keeping?</h2>'
         '<span class="note">Used once you keep it</span></div>'
         f'<ul class="nlines">{rows}</ul></section>'
@@ -150,7 +150,7 @@ def _add(ctx: Context, note: Note) -> str:
 def _new(ctx: Context) -> str:
     kinds = "".join(f'<option value="{k}">{KIND_NAMES[k]}</option>' for k in KINDS)
     return (
-        '<section class="sheet note-new" aria-labelledby="new-h"><div class="sheet-head">'
+        '<section class="sheet note-new last" aria-labelledby="new-h"><div class="sheet-head">'
         '<h2 id="new-h">Write a note</h2></div><div class="sheet-body">'
         f'<form method="post" action="/notes/add" class="mform wide">{_token(ctx)}'
         f'<label><span>About</span><input name="title" required maxlength="{MAX_TITLE}" '

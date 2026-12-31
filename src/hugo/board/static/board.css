@@ -16,6 +16,7 @@
   /* The page and its glass. */
   --page: #0c0e11; --lift: #151a21;
   --glass: rgba(15, 22, 28, .55); --glass-raised: rgba(20, 28, 36, .72);
+  --support: rgba(15, 22, 28, .38);  /* a card that backs the page's main one */
   --glass-float: rgba(17, 24, 31, .86);  /* rail, command bar, panels: over moving content */
   --surface: rgba(255, 255, 255, .05); --surface-2: rgba(255, 255, 255, .08);
   --border: rgba(255, 255, 255, .10); --hairline: rgba(255, 255, 255, .07);
@@ -201,11 +202,17 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
 .fab svg.i { width: 18px; height: 18px; color: var(--accent); }
 
 /* --- shared parts ----------------------------------------------------------------------- */
-h1 { font: 500 40px/46px var(--sans); letter-spacing: -.02em; margin: 0; }
-h2 { font: 500 17px/24px var(--sans); margin: 0; }
-.lead { color: var(--t2); font-size: 16px; line-height: 24px; margin: 10px 0 32px; }
-.panel { background: var(--glass); border: 1px solid var(--border); border-radius: var(--r-card);
-  padding: var(--pad); box-shadow: var(--highlight), var(--shadow); }
+/* Three levels on every page. Lead: the one thing the page is for, on a raised surface with the
+   largest type (Home's headline, a decision, an email, the total). Support: flat cards, 15 to
+   17px. Quiet: page names, labels, and forms, small or without a surface. */
+h1 { font: 500 20px/28px var(--sans); letter-spacing: -.01em; margin: 0; }
+h2 { font: 500 16px/24px var(--sans); margin: 0; }
+.lead { color: var(--t2); font-size: 15px; line-height: 22px; margin: 2px 0 24px; }
+.panel { background: var(--support); border: 1px solid var(--hairline);
+  border-radius: var(--r-card); padding: var(--pad); }
+.panel.first, .card.c-wait, .sheet.first, .sheet.record { background: var(--glass-raised);
+  border-color: var(--border); box-shadow: var(--highlight), var(--shadow); }
+.panel.last, .sheet.last { background: none; }
 .empty { color: var(--t3); margin: 12px 0 0; }
 .flash { margin: 0 0 24px; padding: 12px 16px; border-radius: var(--r-ctl);
   border: 1px solid var(--border); background: var(--glass-raised); color: var(--t1); }
@@ -302,26 +309,21 @@ h2 { font: 500 17px/24px var(--sans); margin: 0; }
 /* The morning brief: Hugo's line, then mail beside money. */
 .c-brief { margin-bottom: var(--gap); }
 .brief-at { margin-left: auto; font: 13px/20px var(--mono); color: var(--t3); }
-.brief-say { margin: 0; max-width: 62ch; font-size: 22px; line-height: 32px; letter-spacing: -.01em;
+.brief-say { margin: 0; max-width: 62ch; font-size: 18px; line-height: 27px;
   text-wrap: pretty; }
 .brief-cols { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 0 56px; }
 .brief-cols .chg { margin-top: 8px; }
 .brief-foot { margin: 14px 0 0; }
 .c-brief .pv .x { grid-column: 2 / 4; color: var(--t3); font-size: 13.5px; line-height: 20px;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.bento { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: var(--gap); }
+.bento { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--gap); }
 .card { position: relative; display: flex; flex-direction: column; min-width: 0;
-  padding: var(--pad); border-radius: var(--r-card); background: var(--glass);
-  border: 1px solid var(--border); box-shadow: var(--highlight), var(--shadow); }
-.c-wait { grid-column: 1 / 6; grid-row: 1 / 3; }
-.c-money { grid-column: 6 / 10; }
-.c-mail { grid-column: 10 / 13; }
-.c-jobs { grid-column: 6 / 9; }
-.c-due { grid-column: 9 / 13; }
+  padding: var(--pad); border-radius: var(--r-card); background: var(--support);
+  border: 1px solid var(--hairline); }
+.c-wait { margin-bottom: var(--gap); }
 .card-h { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; min-height: 30px;
   margin-bottom: 16px; }
 .card-h .more-link { margin-left: auto; }
-.card-h h2 { font-size: 17px; }
 .card-h .desk-hugo { margin-left: auto; }
 .desk-link { display: inline-flex; align-items: center; gap: 4px; color: inherit;
   transition: color var(--quick) var(--ease); }
@@ -331,8 +333,9 @@ h2 { font: 500 17px/24px var(--sans); margin: 0; }
   transition: color var(--quick) var(--ease); }
 .more-link:hover { color: var(--t1); }
 .big { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
-.big .num { font: 500 52px/1 var(--sans); letter-spacing: -.035em; font-variant-numeric: tabular-nums; }
-.c-wait .big .num { font-size: 76px; }
+.big .num { font: 500 32px/1.1 var(--sans); letter-spacing: -.025em; font-variant-numeric: tabular-nums; }
+.c-wait .big .num { font-size: 64px; line-height: 1; letter-spacing: -.035em; }
+.brief-cols .big .num { font-size: 24px; letter-spacing: -.015em; }
 .big .unit { font-size: 16px; color: var(--t2); }
 .card .note { margin: 12px 0 0; color: var(--t2); font-size: 15px; }
 .calm { margin: 0; color: var(--t2); font-size: 15px; line-height: 23px; max-width: 34ch; }
@@ -355,9 +358,11 @@ h2 { font: 500 17px/24px var(--sans); margin: 0; }
 .facts { display: flex; flex-wrap: wrap; gap: 8px 32px; margin: 20px 0 0; }
 .facts div { display: flex; flex-direction: column; gap: 2px; }
 .facts dt { font-size: 13px; color: var(--t3); }
-.facts dd { margin: 0; font: 500 24px/30px var(--sans); font-variant-numeric: tabular-nums; }
+.facts dd { margin: 0; font: 500 17px/24px var(--sans); font-variant-numeric: tabular-nums; }
 .sub-h { margin: 26px 0 6px; font: 500 13px/18px var(--sans); color: var(--t3); }
-/* Waiting on you: the hero, over two rows; its breakdown in two columns. */
+/* Waiting on you: the count and its breakdown, beside what comes first. */
+.wait-cols { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 0 56px; }
+.wait-cols .sub-h { margin-top: 0; }
 .c-wait .sbar { margin-top: 24px; }
 .c-wait .keys { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 28px; }
 .c-wait .keys li { border-bottom: 0; border-top: 1px solid var(--hairline); }
@@ -418,15 +423,14 @@ h2 { font: 500 17px/24px var(--sans); margin: 0; }
   width: 1px; background: var(--hairline); }
 .timeline li:last-child::before { content: none; }
 .timeline .d { grid-column: 1; grid-row: 1; font-size: 12.5px; color: var(--t3); white-space: nowrap; }
-.timeline i { grid-column: 2; grid-row: 1; align-self: center; width: 9px; height: 9px;
+.timeline i { grid-column: 2; grid-row: 1; align-self: start; margin-top: 7px; width: 9px; height: 9px;
   border-radius: 50%; border: 1.5px solid var(--t4); background: var(--page); }
 .timeline li.bad i { border-color: var(--bad); background: var(--bad); }
 .timeline li.key i { border-color: var(--accent); background: var(--accent); }
-.timeline .t { grid-column: 3; grid-row: 1; color: var(--t1); overflow: hidden;
-  text-overflow: ellipsis; white-space: nowrap; }
+.timeline .t { grid-column: 3; grid-row: 1; color: var(--t1);
+  overflow-wrap: anywhere; }
 .timeline .tag { grid-column: 4; grid-row: 1; }
-.timeline .s { grid-column: 3 / 5; grid-row: 2; color: var(--t2); font-size: 14px; line-height: 20px;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.timeline .s { grid-column: 3 / 5; grid-row: 2; color: var(--t2); font-size: 14px; line-height: 20px; }
 .tag { font: 13px/18px var(--sans); color: var(--t2); white-space: nowrap; }
 .tag.key { color: var(--accent); }
 .tag.good { color: var(--good); }
@@ -437,8 +441,8 @@ h2 { font: 500 17px/24px var(--sans); margin: 0; }
 @keyframes pop { from { opacity: 0; transform: translateY(4px) scale(.985); } }
 /* --- sheets: the pages not yet redesigned, and Ask Hugo's answers -------------------------- */
 /* A sheet is a section with a title row, the way a dashboard lays out a record. */
-.sheet { background: var(--glass); border: 1px solid var(--border); border-radius: var(--r-card);
-  box-shadow: var(--highlight), var(--shadow); overflow: hidden; }
+.sheet { background: var(--support); border: 1px solid var(--hairline);
+  border-radius: var(--r-card); overflow: hidden; }
 .sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 12px;
   height: 56px; padding: 0 24px; border-bottom: 1px solid var(--line); }
 .sheet-head .links { display: flex; gap: 16px; font-size: 13px; }
@@ -460,11 +464,11 @@ h2 { font: 500 17px/24px var(--sans); margin: 0; }
 .eyebrow { margin: 0 0 6px; font-size: 13px; color: var(--t3); }
 .numbers { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
   border-top: 1px solid var(--line); }
-.stat { display: flex; flex-direction: column; gap: 4px; padding: 16px 24px;
+.stat { display: flex; flex-direction: column; gap: 2px; padding: 12px 24px;
   border-left: 1px solid var(--line); min-width: 0; }
 .stat:first-child { border-left: 0; }
 .stat .k { font-size: 13px; color: var(--t3); }
-.stat .v { font-size: 22px; line-height: 28px; font-variant-numeric: tabular-nums; }
+.stat .v { font-size: 15px; line-height: 22px; font-variant-numeric: tabular-nums; }
 .stat .v.bad { color: var(--bad); }
 .stat .s { font-size: 12px; line-height: 16px; color: var(--t3); }
 .sheet .stamp + .figure { margin-top: 12px; }
@@ -531,10 +535,14 @@ a.row:hover .t { color: var(--accent); }
 .pager .arrow.off { opacity: .4; }
 /* One decision at a time, in a column of its own. */
 .deck, main:has(.deck) > .flash { max-width: 800px; margin-left: auto; margin-right: auto; }
-.deck h1:has(+ .sheet) { margin-bottom: 24px; }
+.deck h1:has(+ .sheet) { margin-bottom: 16px; }
 .dgrid { display: grid; grid-template-columns: minmax(0, 340px) minmax(0, 1fr); gap: 20px;
   align-items: start; }
+/* A list's group names are quieter than what is in it. */
+.queue .sheet-head { height: 44px; padding: 0 20px; border-bottom: 0; }
+.queue .sheet-head h2 { font-size: 13px; line-height: 18px; color: var(--t2); }
 .queue .sheet-head .note { font-size: 13px; color: var(--t3); }
+.queue .sheet-head + .qlist, .queue .sheet-head + .groups { padding-top: 0; }
 .qlist { display: flex; flex-direction: column; gap: 2px; padding: 8px; }
 .q { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 10px 12px;
   border-radius: 8px; transition: background-color 150ms var(--ease); }
@@ -546,7 +554,8 @@ a.row:hover .t { color: var(--accent); }
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .record-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px;
   padding: 24px; }
-.record-head h2 { font-size: 22px; line-height: 28px; }
+.record-head h2 { font-size: 30px; line-height: 37px; letter-spacing: -.02em; text-wrap: balance;
+  overflow-wrap: anywhere; }
 .record-head .lead { margin: 8px 0 0; }
 .numbers.three { grid-template-columns: repeat(3, minmax(0, 1fr)); border-bottom: 1px solid var(--line); }
 .record .stat .v { overflow-wrap: anywhere; }
@@ -979,6 +988,11 @@ td.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabu
 /* Notes: a line, its source, and what the owner can do with it. */
 .note-props { margin-bottom: 20px; }
 .note-new { margin-top: 20px; }
+.note-props .nl .t { font-size: 17px; font-weight: 500; }
+/* With lines to check, those lead and the open note backs them. */
+.note-props ~ .dgrid .record { background: var(--support); border-color: var(--hairline);
+  box-shadow: none; }
+.note-props ~ .dgrid .record-head h2 { font-size: 20px; line-height: 28px; letter-spacing: -.01em; }
 .queue.notes .q { align-items: baseline; }
 .nlines { list-style: none; margin: 0; padding: 0; }
 .nlines li { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px;
@@ -1021,6 +1035,7 @@ td.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabu
 .split { margin: 8px 0 0; font: 14px/20px var(--sans); color: var(--t2); }
 .split > span { white-space: nowrap; }
 .split b { font: 500 14px/20px var(--mono); color: var(--t1); font-variant-numeric: tabular-nums; }
+.hero .big { font-size: 52px; letter-spacing: -.03em; }
 .hero { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; }
 .big { font: 500 40px/1 var(--sans); font-variant-numeric: tabular-nums; }
 .chg { font: 14px/20px var(--mono); font-variant-numeric: tabular-nums; }
@@ -1046,7 +1061,7 @@ td.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabu
 .accts { display: flex; flex-direction: column; gap: 12px; }
 .acct { display: flex; flex-direction: column; }
 .acct-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
-.acct .stamp { margin-top: 2px; }
+.acct .stamp, .acct .chg { margin-top: 2px; }
 .meter { display: block; width: 100%; height: 8px; margin-top: 8px; }
 .meter .track, .bars .track { fill: var(--raised); }
 .meter .fill { fill: var(--accent); }
@@ -1055,10 +1070,10 @@ h2.sec { margin: 0 0 16px; display: flex; justify-content: space-between; align-
 .risk { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px;
   margin-bottom: 24px; }
 .risk-sec > h2.sec:last-child { margin-bottom: 24px; }
-.rtile { background: var(--card); border: 1px solid var(--edge); border-radius: 12px;
-  padding: 20px; display: flex; flex-direction: column; gap: 8px; }
+.rtile { background: var(--support); border: 1px solid var(--hairline); border-radius: 12px;
+  padding: 16px 20px; display: flex; flex-direction: column; gap: 6px; }
 .rtile .lbl, .rtile .say { color: var(--t2); font-size: 13px; }
-.rtile .v { font: 500 28px/1 var(--sans); font-variant-numeric: tabular-nums; }
+.rtile .v { font: 500 20px/26px var(--sans); font-variant-numeric: tabular-nums; }
 .tgt { display: grid; grid-template-columns: 120px minmax(0, 1fr) 160px; align-items: center;
   gap: 12px; height: 40px; border-bottom: 1px solid var(--line); }
 .bars { display: block; width: 100%; height: 18px; overflow: visible; }
@@ -1071,7 +1086,8 @@ h2.sec { margin: 0 0 16px; display: flex; justify-content: space-between; align-
 .idea { padding: 12px 0; border-bottom: 1px solid var(--line); }
 .idea:last-child { border-bottom: 0; }
 .idea .t { display: flex; gap: 10px; align-items: baseline; }
-.idea .t .idea .why { color: var(--t2); font-size: 13px; margin-top: 4px; }
+.idea .t .muted { color: var(--t1); }
+.idea .why { color: var(--t2); font-size: 13px; margin-top: 4px; }
 .idea .said { margin-top: 8px; }
 .idea .stamp { display: block; margin-top: 6px; font-size: 11px; text-wrap: balance; }
 .hl { display: flex; flex-direction: column; gap: 4px; padding: 12px 0;
@@ -1108,15 +1124,12 @@ table.lots td.mono { font-family: var(--mono); }
   .numbers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .stat:nth-child(3) { border-left: 0; }
   .stat:nth-child(n + 3) { border-top: 1px solid var(--line); }
-  .bento { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-  .c-wait { grid-column: 1 / -1; grid-row: auto; }
-  .c-money, .c-jobs { grid-column: 1 / 4; }
-  .c-mail, .c-due { grid-column: 4 / 7; }
+  .bento { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .grid2.pair { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 900px) {
-  .home .bento, .brief-cols, .dgrid, .grid2 { grid-template-columns: minmax(0, 1fr); }
-  .bento > .card { grid-column: 1 / -1; }
+  .home .bento, .wait-cols, .brief-cols, .dgrid, .grid2 { grid-template-columns: minmax(0, 1fr); }
+  .wait-cols .sub-h { margin-top: 26px; }
   .numbers.three { grid-template-columns: minmax(0, 1fr); }
   .numbers.three .stat { border-left: 0; border-top: 1px solid var(--line); }
   .numbers.three .stat:first-child { border-top: 0; }
@@ -1175,12 +1188,11 @@ table.lots td.mono { font-family: var(--mono); }
     width: min(340px, calc(100vw - 20px)); }
   .page { padding: 8px 16px calc(104px + env(safe-area-inset-bottom)); }
   .fab { display: none; }
-  h1 { font-size: 30px; line-height: 36px; }
+  .record-head h2 { font-size: 24px; line-height: 30px; }
   .hello { padding: 8px 0 28px; }
   .hello h1 { font-size: 32px; line-height: 38px; }
   .hello .rest { font-size: 16px; line-height: 24px; }
-  .c-wait .big .num { font-size: 64px; }
-  .big .num { font-size: 46px; }
+  .c-wait .big .num { font-size: 56px; }
   .card-h { margin-bottom: 12px; }
   /* Ask Hugo: the box keeps clear of the bar at the bottom of the screen. */
   main:has(.chat) .composer { bottom: calc(80px + env(safe-area-inset-bottom)); }

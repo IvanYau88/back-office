@@ -157,11 +157,11 @@ def home_page(data: Hub, ctx: Context, brief: MorningBrief | None = None) -> str
     )
     grid = (
         '<div class="bento">'
-        f"{_waiting_card(data, ctx)}{_portfolio_card(data, ctx)}{_email_card(data, ctx)}"
+        f"{_portfolio_card(data, ctx)}{_email_card(data, ctx)}"
         f"{_jobs_card(data, ctx)}{_due_card(data, ctx)}</div>"
     )
     morning = brief_card(brief, ctx) if brief is not None else ""
-    main = f'<div class="home">{hello}{morning}{grid}</div>'
+    main = f'<div class="home">{hello}{_waiting_card(data, ctx)}{morning}{grid}</div>'
     return shell("The Hub", "home", data, ctx, main)
 
 
@@ -381,11 +381,11 @@ def _waiting_card(data: Hub, ctx: Context) -> str:
         else ""
     )
     body = (
-        f'<div class="big">{_count(str(total))}'
+        f'<div class="wait-cols"><div><div class="big">{_count(str(total))}'
         f'<span class="unit">{"thing" if total == 1 else "things"}</span></div>'
         f'<p class="note">{_e(" and ".join(split))}</p>'
-        f"{_bar(segments, f'{total} things waiting, by kind')}{_keys(segments)}"
-        f'<h3 class="sub-h">First up</h3>{previews}'
+        f"{_bar(segments, f'{total} things waiting, by kind')}{_keys(segments)}</div>"
+        f'<div><h3 class="sub-h">First up</h3>{previews}</div></div>'
         f'<div class="card-f">{unseen}{review}</div>'
     )
     return _card("wait", "Waiting on you", body)

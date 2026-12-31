@@ -613,10 +613,10 @@ def main(page: MoneyPage, *, csrf: str, today: str, account: str | None = None) 
     return (
         f'<div class="mhead"><h1>Money</h1>{picker(page, scope)}</div>'
         f'<p class="lead">{_e(lead)}</p>{stale_note(page)}'
-        f'<div class="grid2"><section class="panel" aria-label="Value">{hero(page, scope, today)}'
-        f"</section>{accounts_panel(page)}</div>"
+        '<div class="grid2"><section class="panel first" aria-label="Value">'
+        f"{hero(page, scope, today)}</section>{accounts_panel(page)}</div>"
         f"{risk_section(scope)}{lower}"
-        '<section class="panel" aria-labelledby="rec-h"><div class="run-head">'
+        '<section class="panel last" aria-labelledby="rec-h"><div class="run-head">'
         '<h2 id="rec-h">Record a change</h2><span class="stamp">what you did at Vanguard; '
         f"Hugo cannot trade</span></div>{forms(page, csrf, today, scope.key)}</section>"
     )
