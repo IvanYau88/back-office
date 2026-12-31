@@ -80,7 +80,12 @@ class ModelBackend(Protocol):
     def verify_local(self) -> LocalModelInfo: ...
 
     def chat(
-        self, messages: Sequence[Message], schema: Mapping[str, Any], *, think: bool
+        self,
+        messages: Sequence[Message],
+        schema: Mapping[str, Any],
+        *,
+        think: bool,
+        max_tokens: int | None = None,
     ) -> RawReply: ...
 
     def with_picture(self, message: Message, png: str) -> Message:
@@ -166,7 +171,12 @@ class OllamaBackend:
         return {**message, "images": [png]}
 
     def chat(
-        self, messages: Sequence[Message], schema: Mapping[str, Any], *, think: bool
+        self,
+        messages: Sequence[Message],
+        schema: Mapping[str, Any],
+        *,
+        think: bool,
+        max_tokens: int | None = None,
     ) -> RawReply:
         body = {
             "model": self._config.name,
@@ -181,6 +191,7 @@ class OllamaBackend:
                 "temperature": self._config.temperature,
                 # Else Windows keeps the 6 GB already on the card in RAM too (docs/all-day.md).
                 "use_mmap": False,
+                **({} if max_tokens is None else {"num_predict": max_tokens}),
             },
         }
         started = time.perf_counter()
@@ -279,7 +290,12 @@ class LlamaServerBackend:
         return {**message, "content": [image, {"type": "text", "text": message["content"]}]}
 
     def chat(
-        self, messages: Sequence[Message], schema: Mapping[str, Any], *, think: bool
+        self,
+        messages: Sequence[Message],
+        schema: Mapping[str, Any],
+        *,
+        think: bool,
+        max_tokens: int | None = None,
     ) -> RawReply:
         body = {
             "model": self._config.name,
@@ -291,6 +307,7 @@ class LlamaServerBackend:
                 "json_schema": {"name": "answer", "schema": dict(schema), "strict": True},
             },
             "chat_template_kwargs": self.thinking_kwargs(think),
+            **({} if max_tokens is None else {"max_tokens": max_tokens}),
         }
         started = time.perf_counter()
         answer = send_json(self._address, self._config, "POST", "/v1/chat/completions", body)

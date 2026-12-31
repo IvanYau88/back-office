@@ -28,7 +28,8 @@ This file is the project's committed home for project-intrinsic agent knowledge:
   Every memory change goes through `Brain` inside a run and writes a `raw_log` entry.
   Log data passes `store.check_log_data`; never widen it to carry bodies or credentials.
   Schema changes are new numbered migrations in `brain/db.py`, never edits to an applied one.
-- Only `src/hugo/model/http.py` opens a connection to a model server, and every model call goes through `ModelClient.decide`.
+- Only `src/hugo/model/http.py` opens a connection to a model server, and every model call that answers something goes through `ModelClient.decide`.
+  `ModelClient.warm` only has the server read a skill's own text early: it sends no input and its reply is thrown away (`docs/ask-speed.md`).
   A backend's `verify_local` must prove the model is a file on this machine before any request; a loopback URL is not enough, because Ollama serves `cloud` models from 127.0.0.1.
   Unit tests fake Ollama and llama-server below our code, at `http.client`, with `tests/fakes.py`, and must stay offline.
   `tests/integration/` calls the real servers and skips itself when a server or model is missing.
@@ -54,6 +55,7 @@ This file is the project's committed home for project-intrinsic agent knowledge:
   Small talk is answered by code before any plan (`screens/chat.py`), only when every word is small talk; Hugo speaks as "I", never "Hugo".
   Questions belong to `conversations`: Ask Hugo shows Hugo, the last two exchanges, and an answer's blocks on a card over Hugo, and History (`/ask?all=1`) shows the whole thread with New chat.
   A reply line shows only a stored reply, so nothing the model wrote appears before its checks pass.
+  The card shows sooner: `questions.found` holds what code fetched while the reply is written, and never the model's words.
   `catalog`, `tools`, `render`, and `store` are the board's side and never import `hugo.model`; the skill's schema must equal `catalog.plan_schema()`.
   The skill loader keeps only numbered lines of a Steps section, so anything the model must read there, such as the catalog, is a numbered step.
   `hugo screens eval` measures the planner on `evals/screen-questions/` against a made-up world (`uv run python -m tests.board_demo --world DIR`), never the real `state.db`.

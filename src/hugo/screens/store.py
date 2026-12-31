@@ -58,7 +58,7 @@ class Question:
     text: str
     status: str  # pending, answered, or refused
     refusal: str | None
-    answer: Answer | None
+    answer: Answer | None  # while pending: what code fetched, before the reply is written
     summary: str | None  # the reply: the model's, checked against the data, or code's for chat
     created_at: str
     answered_at: str | None
@@ -185,12 +185,13 @@ def question(brain: Brain, question_id: int) -> Question | None:
     ).fetchone()
     if row is None:
         return None
+    found = row["answer"] or row["found"]
     return Question(
         id=row["id"],
         text=row["text"],
         status=row["status"],
         refusal=row["refusal"],
-        answer=Answer.from_json(json.loads(row["answer"])) if row["answer"] else None,
+        answer=Answer.from_json(json.loads(found)) if found else None,
         summary=row["summary"],
         created_at=row["created_at"],
         answered_at=row["answered_at"],
@@ -208,6 +209,22 @@ def recent(brain: Brain, *, limit: int = 5) -> list[tuple[int, str]]:
     ]
 
 
+def store_found(brain: Brain, run: Run, question_id: int, answer: Answer) -> None:
+    """What code fetched for a question whose reply is still being written."""
+    with brain.transaction():
+        brain.conn.execute(
+            "UPDATE questions SET found = ? WHERE id = ? AND status = 'pending'",
+            (json.dumps(answer.as_json()), question_id),
+        )
+        brain.log(
+            run,
+            LogKind.OUTCOME,
+            Actor.CODE,
+            item_ref=f"question:{question_id}",
+            data={"answer": "found", "blocks": len(answer.blocks)},
+        )
+
+
 def store_answer(
     brain: Brain,
     run: Run,
@@ -221,7 +238,7 @@ def store_answer(
     with brain.transaction():
         brain.conn.execute(
             "UPDATE questions SET status = 'answered', plan = ?, answer = ?, summary = ?, "
-            "run_id = ?, answered_at = ? WHERE id = ? AND status = 'pending'",
+            "found = NULL, run_id = ?, answered_at = ? WHERE id = ? AND status = 'pending'",
             (
                 json.dumps(plan),
                 json.dumps(answer.as_json()),
@@ -255,8 +272,8 @@ def store_refusal(
 ) -> None:
     with brain.transaction():
         brain.conn.execute(
-            "UPDATE questions SET status = 'refused', refusal = ?, plan = ?, run_id = ?, "
-            "answered_at = ? WHERE id = ? AND status = 'pending'",
+            "UPDATE questions SET status = 'refused', refusal = ?, plan = ?, found = NULL, "
+            "run_id = ?, answered_at = ? WHERE id = ? AND status = 'pending'",
             (refusal, json.dumps(plan) if plan else None, run.id, iso(now), question_id),
         )
         brain.log(
@@ -296,6 +313,7 @@ __all__ = [
     "question",
     "recent",
     "store_answer",
+    "store_found",
     "store_refusal",
     "thread",
 ]

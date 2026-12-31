@@ -141,6 +141,7 @@ def _worker(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
         open_mail=lambda: mail_client(config, live=False),
         open_model=lambda b: model_client(config, b),
     )
+    ask = AskJob(config, open_model=lambda b: model_client(config, b))
     worker = Worker(
         brain,
         config,
@@ -160,7 +161,7 @@ def _worker(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
             EventKind.NOTES_NIGHTLY: NotesJob(config, open_model=lambda b: model_client(config, b)),
             EventKind.POINT_SCREEN: PointJob(config, open_model=lambda b: model_client(config, b)),
             EventKind.DO_TASK: ActJob(config, open_model=lambda b: model_client(config, b)),
-            EventKind.ASK_QUESTION: AskJob(config, open_model=lambda b: model_client(config, b)),
+            EventKind.ASK_QUESTION: ask,
             EventKind.MONEY_BRIEF: MoneyBriefJob(
                 config,
                 open_market=lambda: YahooMarket(config.paths.market_cache),
@@ -177,6 +178,10 @@ def _worker(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
         print(f"worker {worker.holder} holds the lease ({how})", file=out, flush=True)
         notify = _notifier(brain, config, worker.holder, out)
 
+        def idle() -> None:
+            notify()
+            ask.warm(brain)
+
         def tell(report: BatchReport) -> None:
             counts = ", ".join(f"{k} {v}" for k, v in report.counts.items())
             line = (
@@ -189,7 +194,7 @@ def _worker(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
             print(line, file=out, flush=True)
 
         try:
-            worker.run_forever(on_batch=tell, idle=notify, once=args.once)
+            worker.run_forever(on_batch=tell, idle=idle, once=args.once)
         except KeyboardInterrupt:
             pass
         finally:
