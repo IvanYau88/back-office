@@ -524,7 +524,7 @@ def test_cash_is_named_dated_and_split_from_investments(
     html = tab.main(data, csrf="t", today="2026-12-16")
     assert "Total: investments + cash" in html
     invested = view.whole(total.value - 7250)
-    assert f"Invested <b>{invested}</b> · <span>Cash in bank accounts <b>$7,250</b>" in html
+    assert f"Invested <b>{invested}</b></span> <span>Cash in bank accounts <b>$7,250</b>" in html
     assert "Counts Cash Plus and Checking" in html
     assert "You entered this on Jan 5" in html
     assert "A cash balance changed" not in html
