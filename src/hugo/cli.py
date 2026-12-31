@@ -11,6 +11,7 @@ import argparse
 import json
 import sys
 from collections.abc import Callable, Sequence
+from datetime import date
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -29,6 +30,7 @@ from hugo.jobsearch.evals import JobsEvalError
 from hugo.learn.commands import add_learn_commands
 from hugo.mail.imap import MailClient, MailError
 from hugo.mail.policy import MailPolicyError
+from hugo.mail.received import read_day, save_day
 from hugo.model.backends import LlamaServerBackend, make_backend
 from hugo.model.client import DecisionStatus, ModelClient
 from hugo.model.http import ModelError
@@ -39,6 +41,7 @@ from hugo.money.commands import MoneyError, add_money_commands
 from hugo.money.holdings import HoldingsError
 from hugo.money.screen import RulesError
 from hugo.notify.policy import NotifyPolicyError
+from hugo.runtime.clock import system_clock
 from hugo.runtime.commands import add_runtime_commands
 from hugo.screens.commands import ScreenEvalError, add_screens_commands
 from hugo.secrets_env import SecretsError
@@ -157,6 +160,9 @@ def _add_mail_commands(groups: Any) -> None:
     mail.add_parser("folders", help="list folders and which ones triage reads").set_defaults(
         handler=_mail_folders
     )
+    received = mail.add_parser("received", help="store one day's arrivals for The Hub's Email page")
+    received.add_argument("--day", help="YYYY-MM-DD in your time zone (default: today)")
+    received.set_defaults(handler=_mail_received)
     export = mail.add_parser("export", help="write recent emails to data/eval/ for labelling")
     set_argument(export, "which set to write")
     export.add_argument(
@@ -489,6 +495,24 @@ def _reasoning_size(thinking: str, counter: LlamaServerBackend | None) -> int:
 
 def _mail(config: AppConfig, *, live: bool) -> MailClient:
     return mail_client(config, live=live)
+
+
+def _mail_received(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
+    now = system_clock()
+    zone = config.runtime.zone
+    try:
+        day = date.fromisoformat(args.day) if args.day else now.astimezone(zone).date()
+    except ValueError:
+        raise MailError(f"{args.day!r} is not a day as YYYY-MM-DD") from None
+    mail = _mail(config, live=False)
+    try:
+        received = read_day(mail, day, zone, now=now)
+    finally:
+        mail.close()
+    save_day(config.paths.data_dir, day, received)
+    spam = sum(1 for m in received.emails if m.in_spam)
+    print(f"{day}: {len(received.emails) - spam} in the inbox, {spam} in the spam folder", file=out)
+    return 0
 
 
 def _mail_folders(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:

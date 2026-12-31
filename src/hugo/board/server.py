@@ -34,15 +34,22 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlencode
 
+from hugo.act.policy import wants_doing
 from hugo.act.store import (
     ACT_SKILL,
+    OPEN,
+    Task,
     TaskOpenError,
     add_task,
     answer_task,
+    get_task,
     stop_task,
     tasks,
 )
+from hugo.act.view import View
+from hugo.board.doing import Doing, task_line, task_state
 from hugo.board.home import home_page
+from hugo.board.mailday import day_links, mail_day, mail_day_page, parse_day
 from hugo.board.notes import notes_page
 from hugo.board.page import (
     FIXED_QUESTIONS,
@@ -75,6 +82,7 @@ from hugo.brief.store import load as load_brief
 from hugo.config import AppConfig, check_board_address
 from hugo.learn.corrections import CorrectionError, correct, review_items
 from hugo.mail.policy import MailPolicyError
+from hugo.mail.received import load_day
 from hugo.money import holdings
 from hugo.money.holdings import MONEY_SKILL
 from hugo.notes.markdown import write_notes
@@ -134,6 +142,7 @@ SECURITY_HEADERS = {
     "Cross-Origin-Resource-Policy": "same-origin",
     "Cross-Origin-Opener-Policy": "same-origin",
 }
+_STOP = re.compile(r"\W*(?:please )?(?:stop|cancel|no)(?: it| that| please)*\W*", re.IGNORECASE)
 _CARD = re.compile(r"[ame][1-9]\d{0,9}")
 _DECISION = re.compile(r"/decisions/(?P<kind>[ame])(?P<id>[1-9]\d{0,9})")
 _NOTE = re.compile(r"/notes/(?P<id>[1-9]\d{0,9})")
@@ -151,6 +160,8 @@ PAGES = (
     "/settings",
 )
 MONEY_FORMS = ("/money/account", "/money/buy", "/money/sell", "/money/cash")
+LIVE = "/do/live"  # GET ?task=N: how far a task is, and which picture is its newest
+PICTURE = "/do/picture"  # GET ?task=N: that picture, from memory
 VOICE = "/ask/voice"  # POST one utterance; GET .../status, .../reply, .../hush
 SAMPLE = "/settings/voice/sample"  # GET ?v=<a listed voice's key>: its sample, by fixed name
 PICK_VOICE = "/settings/voice"  # POST the voice to speak in on a call
@@ -210,6 +221,9 @@ class BoardApp:
     sessions: dict[str, Session] = field(default_factory=dict)
     failures: list[float] = field(default_factory=list)
     lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def view(self) -> View:
+        return View(self.db_path)
 
     def voice(self) -> VoiceClient:
         """The voice service on 127.0.0.1, which the board's token opens."""
@@ -397,7 +411,7 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
             if path == "/login":
                 self._html(HTTPStatus.OK, login_page(error=None))
                 return
-            if path.startswith(f"{VOICE}/") or path == SAMPLE:
+            if path.startswith(f"{VOICE}/") or path in {SAMPLE, LIVE, PICTURE}:
                 self._voice_get(path, query)
                 return
             if path not in PAGES:
@@ -436,7 +450,7 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                 profile = brain.owner()
                 owner = profile.display_name if path == "/settings" else None
                 view = (
-                    replace(_ask_view(brain, args), owner=profile.display_name)
+                    replace(_ask_view(brain, args, app.view()), owner=profile.display_name)
                     if path == "/ask"
                     else AskView()
                 )
@@ -444,6 +458,11 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                 brief = load_brief(brain, today) if path == "/" else None
                 picked = _number(args.get("m")) if path == "/email" else None
                 opened = mail_row(brain, picked) if picked is not None else None
+                shown_day = parse_day(args.get("day")) if path == "/email" else None
+                one_day = None
+                if shown_day is not None:
+                    received = load_day(config.paths.data_dir, shown_day)
+                    one_day = mail_day(brain, shown_day, ctx.zone, received)
                 if path == "/point":
                     return point_page(data, ctx, points(brain))
                 if path == "/do":
@@ -473,7 +492,11 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                     view=view,
                 )
             pages: dict[str, Callable[[], str]] = {
-                "/email": lambda: email_page(data, ctx, opened=opened),
+                "/email": lambda: (
+                    email_page(data, ctx, opened=opened, days=day_links(ctx))
+                    if one_day is None
+                    else mail_day_page(data, ctx, one_day)
+                ),
                 "/jobs": lambda: jobs_page(data, ctx),
                 "/money": lambda: money_page(data, ctx, account=args.get("account")),
                 "/settings": lambda: settings_page(
@@ -564,7 +587,8 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                 self._redirect("/point")
             elif path in {"/do", "/do/stop", "/do/answer"}:
                 session.flash = self._task_post(path, form)
-                self._redirect("/do")
+                asked = _number(form.get("q"))  # the chat's question, when it was sent there
+                self._redirect(f"/ask?id={asked}" if asked else "/do")
             else:
                 return False
             return True
@@ -638,13 +662,29 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
             self._redirect(f"/ask?id={asked}" if asked else "/ask")
 
         def _ask(self, form: dict[str, str]) -> tuple[int | None, tuple[str, str] | None]:
-            """Store a free question and its event; the worker answers it, never the board."""
+            """Store a free question and its event; the worker answers it, never the board.
+            What the owner typed as a task for their PC (`wants_doing`) starts as one, and a
+            typed "stop" stops the one under way."""
+            text = form.get("text", "")
             try:
+                if _STOP.fullmatch(text) and (open_task := self._open_task()) is not None:
+                    self._task_post("/do/stop", {"task": str(open_task.id)})
+                    return None, None
+                if wants_doing(text):
+                    with app.brain() as brain, brain.run(ACT_SKILL, dry_run=False) as run:
+                        now, chat = app.clock(), _number(form.get("conversation"))
+                        with brain.transaction():  # the task and its place in the chat, or none
+                            task = add_task(brain, run, text, now=now)
+                            asked = add_question(
+                                brain, run, text, now=now, conversation=chat, task=task
+                            )
+                    app.wake_worker()
+                    return asked, None
                 with app.brain() as brain, brain.run(ASK_SKILL, dry_run=False) as run:
                     asked = add_question(
                         brain,
                         run,
-                        form.get("text", ""),
+                        text,
                         now=app.clock(),
                         conversation=_number(form.get("conversation")),
                     )
@@ -652,6 +692,31 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                 return None, ("bad", str(exc).capitalize() + ".")
             app.wake_worker()
             return asked, None
+
+        def _open_task(self) -> Task | None:
+            with app.brain() as brain:
+                return next((t for t in tasks(brain, limit=1) if t.status in OPEN), None)
+
+        def _live(self, path: str, query: str) -> None:
+            """What the chat's view of a task looks at: its state, or its newest picture."""
+            if app.session(self._sid()) is None:
+                self._json(HTTPStatus.UNAUTHORIZED, {"error": "Sign in again."})
+                return
+            asked = _number(parse_qs(query, max_num_fields=2).get("task", [""])[0]) or 0
+            if path == PICTURE:
+                body = app.view().picture(asked)
+                if body is None:
+                    self._plain(HTTPStatus.NOT_FOUND, "no picture\n")
+                else:
+                    self._send(HTTPStatus.OK, body, "image/jpeg")
+                return
+            with app.brain() as brain:
+                task = get_task(brain, asked)
+            if task is None:
+                self._json(HTTPStatus.NOT_FOUND, {"error": "No such task."})
+                return
+            state = {"state": task_state(task), "doing": task_line(task)}
+            self._json(HTTPStatus.OK, {**state, **app.view().live(task.id)})
 
         def _sample(self, query: str) -> None:
             """A voice's sample, for Settings: only a listed voice's file, by its fixed name."""
@@ -754,6 +819,9 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                 self._json(status, value)
 
         def _voice_get(self, path: str, query: str) -> None:
+            if path in {LIVE, PICTURE}:
+                self._live(path, query)
+                return
             if path == SAMPLE:
                 self._sample(query)
                 return
@@ -914,7 +982,7 @@ def _number(raw: str | None) -> int | None:
     return int(raw)
 
 
-def _ask_view(brain: Brain, args: dict[str, str]) -> AskView:
+def _ask_view(brain: Brain, args: dict[str, str], view: View) -> AskView:
     """The conversation `?id=` (a question in it) or `?c=` names, else the current one; with
     `?all=1`, as the whole thread (History)."""
     asked = _number(args.get("id"))
@@ -922,9 +990,13 @@ def _ask_view(brain: Brain, args: dict[str, str]) -> AskView:
     chosen = found.conversation_id if found is not None else _number(args.get("c"))
     if chosen is None or not thread(brain, chosen):
         chosen = current_conversation(brain)
+    asks = thread(brain, chosen) if chosen is not None else []
+    linked = [q.answer.task for q in asks if q.answer is not None and q.answer.task]
+    done = [t for n in linked if (t := get_task(brain, n)) is not None]
     return AskView(
         conversation=chosen,
-        thread=thread(brain, chosen) if chosen is not None else [],
+        thread=asks,
+        tasks={t.id: Doing(t, view.has(t.id)) for t in done},
         history=conversations(brain),
         full=args.get("all") == "1",
     )

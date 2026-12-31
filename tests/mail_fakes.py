@@ -10,6 +10,7 @@ import builtins
 import email
 import re
 from dataclasses import dataclass, field
+from datetime import datetime
 from email.message import EmailMessage
 from typing import Any
 
@@ -49,6 +50,7 @@ class StoredMail:
     raw: bytes
     sender: str
     to: str
+    received: str = "11-Dec-2026 09:30:00 +0000"
 
 
 @dataclass
@@ -128,6 +130,13 @@ class FakeImap:
                 return "NO", [b"search failed"]
             if args[0] == "ALL":
                 found = [m.uid for m in mails]
+            elif args[0] == "SINCE":
+                since = datetime.strptime(args[1], "%d-%b-%Y").date()
+                found = [
+                    m.uid
+                    for m in mails
+                    if datetime.strptime(m.received, "%d-%b-%Y %H:%M:%S %z").date() >= since
+                ]
             elif args[0] == "HEADER":
                 wanted_id = args[2].strip('"')
                 found = [m.uid for m in mails if _message_id(m.raw) == wanted_id]
@@ -138,6 +147,12 @@ class FakeImap:
         if command == "FETCH":
             wanted = {int(u) for u in str(args[0]).split(",")}
             data: builtins.list[Any] = []
+            if args[1] == "(UID INTERNALDATE)":
+                return "OK", [
+                    f'{n} (UID {m.uid} INTERNALDATE "{m.received}")'.encode()
+                    for n, m in enumerate(mails, 1)
+                    if m.uid in wanted
+                ]
             for index, mail in enumerate(mails, 1):
                 if mail.uid in wanted:
                     head = f"{index} (UID {mail.uid} RFC822.SIZE {len(mail.raw)} BODY[]<0> "

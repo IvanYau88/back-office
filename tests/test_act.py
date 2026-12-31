@@ -13,10 +13,11 @@ from typing import Any
 
 import pytest
 
-from hugo.act.job import LATE_S, SAME, ActJob
-from hugo.act.policy import may_open, may_use, needs_yes, site_address
+from hugo.act.job import SAME, ActJob
+from hugo.act.policy import may_open, may_use, needs_yes, site_address, wants_doing
 from hugo.act.store import (
     ACT_SKILL,
+    LATE_S,
     TaskOpenError,
     TaskStatus,
     add_task,
@@ -25,7 +26,8 @@ from hugo.act.store import (
     progress,
     stop_task,
 )
-from hugo.act.windows import FILL, PRESS, SCROLL, Top
+from hugo.act.view import KEEP, View
+from hugo.act.windows import FILL, PRESS, SCROLL, Shot, Top
 from hugo.brain.db import SCHEMA_VERSION, migrate
 from hugo.brain.store import Brain
 from hugo.config import AppConfig
@@ -82,6 +84,8 @@ class FakeDesk:
     opened: list[tuple[str, bool]] = field(default_factory=list)
     shown: list[int] = field(default_factory=list)
     comes: Top | None = None  # the window that opens
+    shots: list[tuple[int, ...]] = field(default_factory=list)
+    title_then: str | None = None  # the title a picture finds, when it is not the same any more
 
     def front(self) -> Window | None:
         return self.windows[0].window if self.windows else None
@@ -103,13 +107,21 @@ class FakeDesk:
     def show(self, window: Window) -> None:
         self.shown.append(window.handle)
 
+    def shot(self, windows: Sequence[Window]) -> Shot:
+        self.shots.append(tuple(w.handle for w in windows))
+        titles = tuple(self.title_then or w.title for w in windows)
+        return Shot(f"picture {len(self.shots)}".encode(), windows[0].box, titles)
+
     def act(self, window: Window, what: int, control: Control | None, text: str = "") -> bool:
         self.did.append((window.handle, what, control.name if control else "", text))
         return True
 
 
 @pytest.fixture
-def world(config: AppConfig) -> Iterator[tuple[Brain, AppConfig]]:
+def world(
+    config: AppConfig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[tuple[Brain, AppConfig]]:
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "memory"))
     config = replace(config, paths=replace(config.paths, skills_dir=REPO / "skills"))
     brain = Brain.open(config.paths.state_db)
     yield brain, config
@@ -248,6 +260,8 @@ def test_the_model_can_only_type_the_owners_words_and_use_what_is_there(
         step("open", text="evil.example.com"),
         step("window", number=2),
     ]
+    # "open Discord" while it is open: the owner still wants to see it.
+    assert do(world, FakeDesk(), [DONE])[0] is TaskStatus.STUCK
     for answer in bad:
         desk = FakeDesk()
         assert do(world, desk, [GO_TO, answer])[0] is TaskStatus.STUCK
@@ -277,7 +291,7 @@ def test_a_blocked_window_is_never_offered(world: tuple[Brain, AppConfig]) -> No
     desk = FakeDesk(windows=[Top(mail, 0, False), Top(PLAN, 0, True)])
     status, ollama = do(world, desk, [GO_TO, DONE])
     assert status is TaskStatus.FINISHED
-    assert desk.shown == [7]  # brought back from the taskbar
+    assert set(desk.shown) == {7}  # brought back from the taskbar
     assert "Letters from Sam" not in json.dumps(ollama.chats)
 
 
@@ -462,3 +476,167 @@ def test_the_page_asks_shows_the_step_and_takes_the_answer(board: Board) -> None
     assert [tuple(r) for r in board.query("SELECT answer, stop FROM tasks")] == [("yes", 0)]
     board.post("/do/stop", task="1")
     assert [tuple(r) for r in board.query("SELECT stop FROM tasks")] == [(1,)]
+
+
+def test_the_hub_sees_the_window_and_the_pointer_in_memory_only(
+    world: tuple[Brain, AppConfig], tmp_path: Path
+) -> None:
+    _, config = world
+    view = View(config.paths.state_db)
+    desk = FakeDesk()
+    assert do(world, desk, [GO_TO, press("Reminders"), DONE])[0] is TaskStatus.FINISHED
+    assert desk.shots == [(7,)] * 3  # none before a window is chosen; one more at the end
+    assert view.picture(1) == b"picture 3"
+    # Reminders is at 10 to 90 by 20 to 28, in a window of 1000 by 800.
+    assert view.live(1) == {"frame": 3, "clicks": 1, "x": 50, "y": 30}
+    for path in (tmp_path / "memory").rglob("*.*"):
+        assert path.stat().st_mode & 0o077 == 0
+    assert not [p for p in config.paths.data_dir.rglob("*") if p.suffix in {".jpg", ".png"}]
+
+
+def test_a_dialog_is_drawn_over_its_window(world: tuple[Brain, AppConfig]) -> None:
+    desk = FakeDesk(windows=[Top(ASK, 7, False), Top(PLAN, 0, False)])
+    desk.shows[8] = Inside((), False, (REMIND,))
+    do(world, desk, [GO_TO, DONE])
+    assert desk.shots[-1] == (7, 8)
+
+
+@pytest.mark.parametrize("why", ["password", "bank", "mail dialog"])
+def test_a_refused_window_is_never_photographed(world: tuple[Brain, AppConfig], why: str) -> None:
+    desk = FakeDesk()
+    if why == "mail dialog":
+        desk.windows.append(Top(Window(8, "planner", "Inbox", ASK.box), 7, False))
+    elif why == "bank":
+        desk.shows[7] = Inside(("https://www.chase.com/",), False, ())
+    else:
+        desk.shows[7] = Inside((), True, ())
+    assert do(world, desk, [GO_TO])[0] is TaskStatus.BLOCKED
+    assert desk.shots == []
+
+
+def test_pictures_are_dropped_when_the_window_changed_or_became_refused(
+    world: tuple[Brain, AppConfig],
+) -> None:
+    view = View(world[1].paths.state_db)
+    do(world, FakeDesk(title_then="Another page"), [GO_TO, DONE])
+    assert view.picture(1) is None
+
+    class Turns(FakeDesk):
+        def act(self, *args: Any, **kwargs: Any) -> bool:
+            self.shows = {7: Inside((), True, ())}  # the press led to a password
+            return True
+
+    desk = Turns()
+    assert do(world, desk, [GO_TO, press("Reminders")])[0] is TaskStatus.BLOCKED
+    assert desk.shots == [(7,)]
+    assert view.picture(2) is None
+
+
+def test_a_window_that_is_closed_leaves_no_picture(world: tuple[Brain, AppConfig]) -> None:
+    class Closes(FakeDesk):
+        def act(self, *args: Any, **kwargs: Any) -> bool:
+            self.windows = []
+            return True
+
+    desk = Closes()
+    assert do(world, desk, [GO_TO, press("Reminders"), DONE])[0] is TaskStatus.FINISHED
+    assert not View(world[1].paths.state_db).has(1)
+
+
+def test_only_the_newest_pictures_are_kept(world: tuple[Brain, AppConfig]) -> None:
+    view = View(world[1].paths.state_db)
+    for n in range(1, KEEP + 3):
+        view.save(n, "jpg", b"x")
+        view.save(n, "json", b'{"frame": 1}')
+    assert [n for n in range(1, KEEP + 3) if view.has(n)] == list(range(3, KEEP + 3))
+
+
+def test_it_goes_on_in_the_next_window_of_a_program_that_starts_small(
+    world: tuple[Brain, AppConfig],
+) -> None:
+    small = Window(30, "Discord", "Discord Updater", PLAN.box)
+    big = Window(31, "Discord", "Friends - Discord", PLAN.box)
+
+    class Starts(FakeDesk):
+        def inside(self, window: Window, *, browser: bool, dialog: bool = False) -> Inside:
+            self.windows = [Top(big, 0, False)]
+            return Inside((), False, ())
+
+    desk = Starts(windows=[], comes=Top(small, 0, False), programs=[("Discord", "d")])
+    assert do(world, desk, [step("open", text="Discord"), DONE], goal="open Discord")[0] is (
+        TaskStatus.FINISHED
+    )
+    assert desk.shots[-1] == (31,)
+
+
+def test_what_the_owner_types_is_a_task_only_when_it_starts_with_doing() -> None:
+    for text in (
+        "open discord",
+        "Hey Hugo, can you please open Spotify and press play?",
+        "ok now click Settings",
+        "In Paint, click Brushes",
+        "launch calculator and work out 12 times 7",
+        "use the calculator to add 3 and 4",
+        "turn on dark mode in Clock",
+    ):
+        assert wants_doing(text), text
+    for text in (
+        "What needs me today?",
+        "how many job applications are open?",
+        "Show my latest email",
+        "open my latest email",
+        "Delete all the spam for me",
+        "reply to Sam",
+        "Which emails did you click through?",
+        "open",
+        "Hi Hugo",
+    ):
+        assert not wants_doing(text), text
+
+
+def test_a_task_typed_in_the_chat_shows_there_and_takes_its_answers(
+    board: Board,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "memory"))
+    assert board.request("GET", "/do/picture?task=1")[0] == 401
+    assert board.request("GET", "/do/live?task=1")[0] == 401
+    board.sign_in()
+    status, headers, _ = board.post("/ask", text="Open <b>Discord</b>")
+    assert status == 303
+    chat = headers["Location"]
+    kinds = [r[0] for r in board.query("SELECT kind FROM events ORDER BY id DESC LIMIT 1")]
+    assert kinds == ["do_task"]
+    page = board.request("GET", chat)[2]
+    assert "Open &lt;b&gt;Discord&lt;/b&gt;" in page
+    assert 'data-state="open"' in page
+    assert "Starting on your PC" in page
+    board.post("/ask", text="open Paint")
+    assert "still on another task" in board.request("GET", "/ask")[2]
+    with sqlite3.connect(board.db) as conn:
+        conn.execute("UPDATE tasks SET status = 'asking', doing = 'Press \"<i>Send\"', steps = 2")
+    view = View(board.db)
+    view.save(1, "jpg", b"a picture")
+    view.save(1, "json", b'{"frame": 4, "clicks": 1, "x": 10, "y": 20}')
+    page = board.request("GET", chat)[2]
+    assert "May I do this?" in page
+    assert "Press &quot;&lt;i&gt;Send&quot;" in page
+    assert board.request("GET", "/do/picture?task=1")[::2] == (200, "a picture")
+    live = json.loads(board.request("GET", "/do/live?task=1")[2])
+    assert (live["state"], live["frame"], live["x"]) == ("asking-2", 4, 10)
+    asked = chat.rpartition("=")[2]
+    back = board.post("/do/answer", task="1", step="2", say="yes", q=asked)[1]["Location"]
+    assert back == chat
+    assert [r[0] for r in board.query("SELECT answer FROM tasks")] == ["yes"]
+    board.post("/ask", text="stop!")
+    assert [r[0] for r in board.query("SELECT stop FROM tasks")] == [1]
+    with sqlite3.connect(board.db) as conn:
+        conn.execute(
+            "UPDATE tasks SET status = 'finished', doing = NULL, answer = NULL, "
+            "done_at = '2026-12-16T09:16:00Z'"
+        )
+    page = board.request("GET", chat)[2]
+    assert "I think that&#x27;s done, in 2 steps. This is how the window looks now." in page
+    assert "Send" not in page.partition('id="strip"')[2].partition("composer")[0]
+    assert "/do/picture?task=1" in board.request("GET", f"{chat}&all=1")[2]

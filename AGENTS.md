@@ -69,6 +69,8 @@ This file is the project's committed home for project-intrinsic agent knowledge:
   `act/policy.py` decides in code which programs are never used and which presses wait for the owner's yes; `job.py` lets the model type only words that are in the goal.
   It presses through Windows' accessibility interface on the control itself: never add code that moves the mouse, sends keys, or takes the focus (`tests/test_act.py` checks).
   A task that a dead worker left is ended, never run again.
+  Typed to Ask Hugo, a task starts by its first verb (`wants_doing`, code, never the planner), and its question's answer holds only the task's id (`Answer.task`).
+  `act/view.py` hands the board pictures of the working window through `$XDG_RUNTIME_DIR`, which is memory: take one only of windows `_look` just allowed, and never put one in `data/`, a log, a trace, or a model call.
   Try it only on your own test windows, with a `Desk` whose `tops` returns nothing else.
 - The worker reads `skills/*.md` fresh on each run but keeps its Python in memory, and the board reads `static/` live: after changing a skill together with code, restart the services at once.
   `code_last = true` in a skill puts the boundary code just before the input, so the server can reuse the unchanged start; check it with `scripts/experiments/hidden_orders.py` before using it on another skill.

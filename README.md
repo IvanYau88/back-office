@@ -437,6 +437,8 @@ To run both as services, and keep WSL awake for them, follow `deploy/README.md`.
 - **A call:** the phone button on Ask Hugo starts a hands-free call (hold it, or the microphone, instead to ask one question): say a question, pause, and Hugo answers on screen and aloud, then listens again.
   It needs the voice service, `uv run hugo voice serve`, and only asks; [`docs/voice.md`](docs/voice.md) has the setup and measurements.
 - **Email** and **Jobs:** the last triage run as a table with label filters, and open applications with stage, next step, overdue and quiet ones.
+  Today and Yesterday on Email list one day's mail as important, not important, and not sorted yet (`/email?day=YYYY-MM-DD` for any day).
+  `uv run hugo mail received --day YYYY-MM-DD` reads the inbox and spam folder read-only and stores that day's senders, subjects, and times in `data/received/`, so mail Hugo has not sorted shows too; it uses no model.
 - **Settings:** your name, the mailbox, the time zone, and the appearance (Dark, Light, or Match system), which this browser keeps; nothing new goes in `state.db`.
 
 ![The Hub's home page with made-up data](docs/hub-home-dark.png)
@@ -517,9 +519,18 @@ Those lists called every control a button, so real programs may do a little bett
 
 ## Do it for me
 
-On the Do it for me page (from Ask Hugo) the owner gives Hugo a task in the programs on their PC, such as "Open Calculator and work out 12 times 7", and Hugo works through it.
-The worker waits in the background and starts a task only when the owner asks, from the PC or the phone.
+The owner types a task to Ask Hugo, such as "Open Calculator and work out 12 times 7", and Hugo works through it in the programs on their PC.
+A line that starts with open, click, press, type, or a like word is a task (`act/policy.py` `wants_doing`); everything else is a question, as before.
+The Do it for me page takes tasks too.
+The worker waits in the background and starts a task only when the owner asks, from the PC, a laptop, or the phone.
 
+- A card opens over Hugo with a picture of the window it works in, new after each step, and Hugo's pointer moving to each control it uses.
+  Stop, and the yes for a step that waits, are on the card, and typing "stop" works too.
+  When the task ends, Hugo says so in the chat, with a last picture of the window.
+- A picture shows only the windows Hugo works in, never the whole screen, and only after code has allowed them.
+  A window whose title changed in between is not shown, and a task that ends at a refused window keeps no picture.
+  Pictures stay in this PC's memory (`$XDG_RUNTIME_DIR`), for the last ten tasks and at most 12 hours, and only a signed-in Hub gets them.
+  The model never gets one.
 - Hugo presses a control through Windows' own accessibility interface, so it never moves the mouse, sends keys, or takes the keyboard, and the owner can keep working in other windows.
   A program that it opens, or a dialog a program shows, may still come to the front.
 - Each step is one choice by the local model: press or fill a control, enter a number, open a program or a site, change window, page down, or end.
@@ -537,8 +548,11 @@ In a simulated Calculator with the real button names, it got 13 of 13 sums right
 It can still choose a wrong control in a program it was not tried on, so check the result.
 
 Limits: it cannot press Enter, drag, or use what a program does not name for screen readers, such as most games and drawing areas.
+Windows must be signed in and unlocked; a locked PC was not tried.
+While Windows has the display turned off, it suspends Store apps such as Calculator and Clock, so a task in one gets stuck on its opening picture; Discord still worked.
 The lists of words and programs cannot be complete, so add a missing one to `act/policy.py`.
 While a task runs, the worker does nothing else, so an Ask Hugo question waits.
+The pointer is only drawn on The Hub: the real mouse does not move.
 
 ## Money
 
