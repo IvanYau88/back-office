@@ -501,22 +501,23 @@ def _due(job: Job) -> str:
 # --- Decisions --------------------------------------------------------------------------------
 
 
-def decisions_page(data: Hub, ctx: Context, *, selected: str | None, mailbox: str) -> str:
-    """The queue of everything waiting on the owner beside the one picked: the queue only
-    links, and every answer still posts the card's own form."""
+def decisions_page(
+    data: Hub, ctx: Context, *, selected: str | None, following: str | None, mailbox: str
+) -> str:
+    """One decision at a time: the one picked, or once it is answered the one `following` it,
+    or the first."""
     cards = data.decisions
     if not cards:
         main = (
-            "<h1>Decisions</h1>"
+            '<div class="deck"><h1>Decisions</h1>'
             '<p class="lead">Nothing to decide. When Hugo proposes a move or cannot decide an '
-            "email, it shows up here.</p>"
+            "email, it shows up here.</p></div>"
         )
         return shell("Decisions - The Hub", "decisions", data, ctx, main)
     keys = [c.key for c in cards]
-    index = keys.index(selected) if selected in keys else 0
+    index = next((keys.index(k) for k in (selected, following) if k in keys), 0)
     main = (
-        f'<h1>Decisions</h1><p class="lead">{_e(_deck_summary(cards, ctx))}</p>'
-        f'<div class="dgrid">{_queue(cards, index, ctx)}'
+        '<div class="deck"><h1>Decisions</h1>'
         f"{_card(cards[index], keys, index, ctx, mailbox)}</div>"
     )
     return shell("Decisions - The Hub", "decisions", data, ctx, main)
@@ -526,57 +527,6 @@ def _kind(card: Decision) -> str:
     if card.kind == "move":
         return "rescue" if card.target == RESCUED else "move"
     return card.kind
-
-
-def _deck_summary(cards: list[Decision], ctx: Context) -> str:
-    kinds = [_kind(c) for c in cards]
-    parts = [
-        _plural(kinds.count("move"), "move"),
-        _plural(kinds.count("rescue"), "rescue from spam", "rescues from spam"),
-        _plural(kinds.count("label"), "label"),
-        _plural(kinds.count("stuck"), "stuck job"),
-    ]
-    counts = ", ".join(part for part in parts if not part.startswith("0 "))
-    tail = "Nothing moves until you approve it" if ctx.allow_moves else "Live moves are off"
-    return f"{len(cards)} waiting: {counts}. {tail}"
-
-
-def _queue_title(card: Decision) -> str:
-    kind = _kind(card)
-    if kind == "move":
-        return f"Move to {card.target}"
-    if kind == "rescue":
-        return "Rescue from spam"
-    if kind == "label":
-        return "Choose a label"
-    return f"{JOB_NAMES.get(card.status, card.status)} kept failing"
-
-
-def _queue(cards: list[Decision], index: int, ctx: Context) -> str:
-    rows = []
-    for n, card in enumerate(cards):
-        on = n == index
-        who = (
-            "A job on this PC"
-            if card.kind == "stuck"
-            else (sender_parts(card.sender_name, card.sender)[0] or card.sender)
-        )
-        what = "" if card.kind == "stuck" else (card.subject or "(no subject)")
-        rows.append(
-            f'<a class="q{" on" if on else ""}" href="/decisions?d={card.key}"'
-            f"{' aria-current="true"' if on else ''}>"
-            f'<span class="t">{_e(_queue_title(card))}</span>'
-            f'<span class="stamp">{_e(clock(card.at, ctx))}</span>'
-            f'<span class="s">{_e(who)}</span>'
-            + (f'<span class="x">{_e(what)}</span>' if what else "")
-            + "</a>"
-        )
-    return (
-        '<section class="sheet queue" aria-labelledby="queue-h">'
-        '<div class="sheet-head"><h2 id="queue-h">Queue</h2>'
-        '<span class="note">oldest first</span></div>'
-        f'<nav class="qlist" aria-label="Decisions">{"".join(rows)}</nav></section>'
-    )
 
 
 def _pager(keys: list[str], index: int) -> str:
@@ -652,7 +602,7 @@ def _choice(value: str, text: str, *, pick: bool, required: bool = False) -> str
 
 def _card(card: Decision, keys: list[str], index: int, ctx: Context, mailbox: str) -> str:
     """The picked decision: what Hugo asks, three facts code knows, the email on paper, and the
-    choices with their buttons in one form."""
+    choices with their buttons in one form, which names the card to show next."""
     kind = _kind(card)
     area = "runtime" if card.kind == "stuck" else "email"
     meta = (
@@ -757,6 +707,7 @@ def _card(card: Decision, keys: list[str], index: int, ctx: Context, mailbox: st
         f"{_facts(facts)}"
         f'<form method="post" action="/decisions/{card.key}" class="decide">'
         f'<input type="hidden" name="csrf" value="{_e(ctx.csrf)}">'
+        f'<input type="hidden" name="next" value="{"".join(keys[index + 1 : index + 2])}">'
         + (f'<div class="sheet-body">{body}</div>' if body else "")
         + f'<div class="sheet-foot actions"><span class="note">{_e(note)}</span>'
         f'<div class="btns">{buttons}</div></div></form></section>'
@@ -1468,7 +1419,7 @@ def _voice_panel(ctx: Context, voices: Sequence[tuple[Voice, bool]], chosen: str
         for v, sampled in voices
     )
     return (
-        '<section class="panel" aria-labelledby="voice-h"><h2 id="voice-h">Voice</h2>'
+        '<section class="panel first" aria-labelledby="voice-h"><h2 id="voice-h">Voice</h2>'
         '<p class="s">How I sound on a call. Every sample says the same two sentences.</p>'
         '<form method="post" action="/settings/voice">'
         f'<input type="hidden" name="csrf" value="{_e(ctx.csrf)}">'

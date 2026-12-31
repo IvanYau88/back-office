@@ -245,7 +245,7 @@ def _what(page: MoneyPage, scope: Scope, value: float) -> tuple[str, str]:
     if scope.cash > 0:
         cash = cash_label(page.accounts) if scope.kind is None else "Cash"
         split = (
-            f'<p class="split">Invested <b>{_e(whole(value - scope.cash))}</b> · '
+            f'<p class="split"><span>Invested <b>{_e(whole(value - scope.cash))}</b></span> '
             f"<span>{_e(cash)} <b>{_e(whole(scope.cash))}</b></span></p>"
         )
     if scope.kind is None and abs(sum(a.cash or 0.0 for a in page.accounts) - scope.cash) >= 0.01:
@@ -376,6 +376,20 @@ def risk_section(scope: Scope) -> str:
     )
 
 
+SHOWN = 3  # ideas and headlines in view; the rest open in place
+
+
+def _top(rows: Sequence[str]) -> str:
+    """The first few rows, and the rest behind one control, which works without a script."""
+    if len(rows) <= SHOWN:
+        return "".join(rows)
+    return (
+        f'{"".join(rows[:SHOWN])}<details class="rest"><summary>'
+        f'<span class="closed">Show all {len(rows)}</span><span class="opened">Show top {SHOWN}'
+        f"</span></summary>{''.join(rows[SHOWN:])}</details>"
+    )
+
+
 def targets_panel(page: MoneyPage, targets: Targets | None) -> str:
     stamp = f"{page.profile} profile · rebalance past {page.band} points · not advice"
     if targets is None:
@@ -427,20 +441,22 @@ def ideas_panel(found: Sequence[MatchRow], *, whole_portfolio: bool = True) -> s
     if not found:
         body = '<p class="empty">No ideas today.</p>'
     else:
-        body = "".join(
-            f'<div class="idea"><div class="t"><b class="mono">{_e(m.ticker)}</b>'
-            f'<span class="muted">{_e(m.title)}</span>'
-            + ('<span class="tag key">new</span>' if m.new else "")
-            + '</div><div class="why">'
-            + " · ".join(f"{_e(k)} {_e(v)}" for k, v in m.facts.items())
-            + "</div>"
-            + (
-                f'<p class="said">{_e(m.reason)}</p><span class="stamp">{MODEL_STAMP}</span>'
-                if m.reason
-                else ""
-            )
-            + "</div>"
-            for m in found
+        body = _top(
+            [
+                f'<div class="idea"><div class="t"><b class="mono">{_e(m.ticker)}</b>'
+                f'<span class="muted">{_e(m.title)}</span>'
+                + ('<span class="tag key">new</span>' if m.new else "")
+                + '</div><div class="why">'
+                + " · ".join(f"{_e(k)} {_e(v)}" for k, v in m.facts.items())
+                + "</div>"
+                + (
+                    f'<p class="said">{_e(m.reason)}</p><span class="stamp">{MODEL_STAMP}</span>'
+                    if m.reason
+                    else ""
+                )
+                + "</div>"
+                for m in found
+            ]
         )
     return (
         '<section class="panel" aria-labelledby="ideas-h"><h2 class="sec" id="ideas-h">Ideas'
@@ -466,7 +482,7 @@ def headlines_panel(items: Sequence[HeadlineRow], today: str) -> str:
                 else f"<span>{_e(item.title)}</span>"
             )
             rows.append(f'<div class="hl"><span class="stamp">{_e(about)}</span>{title}</div>')
-        body = "".join(rows)
+        body = _top(rows)
     return (
         '<section class="panel news-panel" aria-labelledby="news-h"><h2 class="sec" '
         'id="news-h">Headlines<span class="stamp">as published</span></h2>'
@@ -530,7 +546,7 @@ def forms(page: MoneyPage, csrf: str, today: str, view: str = "all") -> str:
         "<h3>Add an account</h3>"
         + field("name", "Name, in words", extra=' maxlength="40" placeholder="Brokerage"')
         + f'<label><span>Kind</span><select name="kind">{kinds}</select></label>'
-        '<p class="hint">Never an account number.</p>'
+        '<p class="hint">Never an account number</p>'
         '<button class="btn small" type="submit">Add account</button></form>'
     )
     if not page.accounts:
@@ -585,22 +601,22 @@ def main(page: MoneyPage, *, csrf: str, today: str, account: str | None = None) 
     lead = scope.lead  # the prices' close and next update are in the top bar
     if page.missing:
         lead += f" · no close yet for {', '.join(page.missing)}"
+    targets = targets_panel(page, scope.targets)
     ideas = ideas_panel(page.matches, whole_portfolio=scope.key == ALL)
-    panels = f'<div class="grid2">{targets_panel(page, scope.targets)}{ideas}</div>'
     news = headlines_panel(page.headlines, today)
-    lower = (
-        f'<div class="grid2">{holdings_table(scope)}{news}</div>'
-        if scope.holdings
-        else f'<div class="solo">{news}</div>'  # cash only: no holdings to list
-    )
+    # Side by side, each as tall as its own content. Cash only has no holdings to list.
+    if scope.holdings:
+        held = f'<div class="grid2 pair">{targets}{holdings_table(scope)}</div>'
+    else:
+        held = f'<div class="solo">{targets}</div>'
+    lower = f'{held}<div class="grid2 pair">{ideas}{news}</div>'
     return (
         f'<div class="mhead"><h1>Money</h1>{picker(page, scope)}</div>'
         f'<p class="lead">{_e(lead)}</p>{stale_note(page)}'
-        f'<div class="grid2"><section class="panel" aria-label="Value">{hero(page, scope, today)}'
-        f"</section>{accounts_panel(page)}</div>"
-        f"{risk_section(scope)}{panels}"
-        f"{lower}"
-        '<section class="panel" aria-labelledby="rec-h"><div class="run-head">'
+        '<div class="grid2"><section class="panel first" aria-label="Value">'
+        f"{hero(page, scope, today)}</section>{accounts_panel(page)}</div>"
+        f"{risk_section(scope)}{lower}"
+        '<section class="panel last" aria-labelledby="rec-h"><div class="run-head">'
         '<h2 id="rec-h">Record a change</h2><span class="stamp">what you did at Vanguard; '
         f"Hugo cannot trade</span></div>{forms(page, csrf, today, scope.key)}</section>"
     )

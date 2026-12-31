@@ -1026,13 +1026,13 @@
     });
   };
 
-  // Ctrl+K (or Cmd+K) asks Hugo from any page: Ask Hugo's own box or Home's bar when the page
-  // has one, else the command bar, which posts to /ask like they do. The floating button opens
+  // Ctrl+K (or Cmd+K) asks Hugo from any page: Ask Hugo's own box when the page has it, else
+  // the command bar, which posts to /ask like it does. The floating button opens
   // it too; without this script it is a link to Ask Hugo.
   const wireAsk = () => {
     const dialog = document.getElementById("cmdk");
     const open = () => {
-      const box = document.querySelector('.hv input[name="text"], .dock input[name="text"]');
+      const box = document.querySelector('.hv input[name="text"]');
       if (box) {
         box.focus();
         return;

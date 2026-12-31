@@ -1,5 +1,5 @@
 """Home: the day in one line, the morning brief once it is written, then a bento grid of what
-waits, money, mail, jobs, dates, and the system. Every figure is counted by code from
+waits, money, mail, jobs, and dates. Every figure is counted by code from
 `views.Hub`, and every sentence is code's own words with code's own numbers: the headline
 never repeats a sender, subject, or company, because those came from email. Stored values that
 do show (a sender in a preview, a company in a date) are escaped in `page._e`.
@@ -16,7 +16,6 @@ from hugo.board.desk import desk_state, last_done, needs_list, state_badge
 from hugo.board.money import TOTAL, _short, _thin, headline_row
 from hugo.board.page import (
     LABEL_NAMES,
-    MARK,
     STAGE_NAMES,
     Context,
     _due,
@@ -26,12 +25,10 @@ from hugo.board.page import (
     _run_title,
     clock,
     shell,
-    soon,
 )
 from hugo.board.views import RESCUED, Decision, Hub, Job
 from hugo.brief.store import MorningBrief
-from hugo.money.view import ALL, MoneyPage, cash_label, dollars, percent
-from hugo.screens.catalog import MAX_QUESTION
+from hugo.money.view import ALL, MoneyPage, cash_label, percent, whole
 
 BIG_MOVE = 0.02  # a day's portfolio change, as a share, that leads the headline
 PREVIEWS = 4  # items "Waiting on you" shows in full
@@ -160,11 +157,11 @@ def home_page(data: Hub, ctx: Context, brief: MorningBrief | None = None) -> str
     )
     grid = (
         '<div class="bento">'
-        f"{_waiting_card(data, ctx)}{_portfolio_card(data, ctx)}{_email_card(data, ctx)}"
-        f"{_jobs_card(data, ctx)}{_due_card(data, ctx)}{_system_card(data, ctx)}</div>"
+        f"{_portfolio_card(data, ctx)}{_email_card(data, ctx)}"
+        f"{_jobs_card(data, ctx)}{_due_card(data, ctx)}</div>"
     )
     morning = brief_card(brief, ctx) if brief is not None else ""
-    main = f'<div class="home">{hello}{morning}{grid}</div>{_dock(ctx)}'
+    main = f'<div class="home">{hello}{_waiting_card(data, ctx)}{morning}{grid}</div>'
     return shell("The Hub", "home", data, ctx, main)
 
 
@@ -239,7 +236,7 @@ def _brief_money(brief: MorningBrief) -> str:
     if brief.day_change is not None and brief.day_return is not None:
         tone = "good" if brief.day_change > 0 else "bad" if brief.day_change < 0 else ""
         change = (
-            f'<p class="chg {tone}">{_secret(_e(dollars(brief.day_change, sign=True)), "$•••")}'
+            f'<p class="chg {tone}">{_secret(_e(whole(brief.day_change, sign=True)), "$•••")}'
             f'<span class="pct">{_e(percent(brief.day_return, places=2, sign=True))}</span>'
             f'<span class="when">on {_e(_short(brief.close_day))}</span></p>'
         )
@@ -256,7 +253,7 @@ def _brief_money(brief: MorningBrief) -> str:
     )
     return (
         f'<h3 class="sub-h">{TOTAL}</h3>'
-        f'<div class="big">{_secret(_count(dollars(brief.value)))}'
+        f'<div class="big">{_secret(_count(whole(brief.value)))}'
         f"</div>{change}{stale}"
         '<h3 class="sub-h">Headlines on your holdings</h3>'
         + (
@@ -384,11 +381,11 @@ def _waiting_card(data: Hub, ctx: Context) -> str:
         else ""
     )
     body = (
-        f'<div class="big">{_count(str(total))}'
+        f'<div class="wait-cols"><div><div class="big">{_count(str(total))}'
         f'<span class="unit">{"thing" if total == 1 else "things"}</span></div>'
         f'<p class="note">{_e(" and ".join(split))}</p>'
-        f"{_bar(segments, f'{total} things waiting, by kind')}{_keys(segments)}"
-        f'<h3 class="sub-h">First up</h3>{previews}'
+        f"{_keys(segments)}</div>"
+        f'<div><h3 class="sub-h">First up</h3>{previews}</div></div>'
         f'<div class="card-f">{unseen}{review}</div>'
     )
     return _card("wait", "Waiting on you", body)
@@ -450,14 +447,14 @@ def _portfolio_card(data: Hub, ctx: Context) -> str:
         body = '<p class="calm">The accounts are in. Values show after the first close.</p>'
         return _card("money", "Total money", body, link=("/money", "Open Money"), desk=desk)
     scope = page.scopes.get(ALL)
-    big = _secret(_count(dollars(page.value)))
+    big = _secret(_count(whole(page.value)))
     change = ""
     brief = page.brief
     move = day_move(page)
     if move is not None:
         tone = "good" if move > 0 else "bad" if move < 0 else ""
         cash = (
-            _secret(_e(dollars(brief.day_change, sign=True)), "$•••")
+            _secret(_e(whole(brief.day_change, sign=True)), "$•••")
             if brief is not None and brief.day_change is not None and brief.day_return == move
             else ""
         )
@@ -476,10 +473,10 @@ def _portfolio_card(data: Hub, ctx: Context) -> str:
     split = ""
     if scope is not None and scope.cash > 0:
         split = (
-            f'<p class="split">Invested <b>'
-            f"{_secret(_e(dollars(page.value - scope.cash)), '$•••')}</b> "
-            f"· <span>{_e(cash_label(page.accounts))} "
-            f"<b>{_secret(_e(dollars(scope.cash)), '$•••')}</b></span></p>"
+            f'<p class="split"><span>Invested <b>'
+            f"{_secret(_e(whole(page.value - scope.cash)), '$•••')}</b></span> "
+            f"<span>{_e(cash_label(page.accounts))} "
+            f"<b>{_secret(_e(whole(scope.cash)), '$•••')}</b></span></p>"
         )
     body = (
         f'<div class="big money-big">{big}{toggle}</div>{split}{change}{stale}'
@@ -569,7 +566,7 @@ def _jobs_card(data: Hub, ctx: Context) -> str:
         '<dl class="facts">'
         f"<div><dt>Updated this week</dt><dd>{recent}</dd></div>"
         f"<div><dt>Ended</dt><dd>{jobs.ended}</dd></div></dl>"
-        f"{_bar(segments, f'{len(jobs.open)} active applications by stage')}{_keys(segments)}"
+        f"{_keys(segments)}"
         f"{nxt}"
     )
     return _card("jobs", "Jobs", body, link=("/jobs", "Open Jobs"), desk=desk)
@@ -620,59 +617,6 @@ def _due_card(data: Hub, ctx: Context) -> str:
         else '<p class="calm">Nothing has a due date. Interviews and follow-ups land here.</p>'
     )
     return _card("due", "Due soon", body)
-
-
-# --- System -----------------------------------------------------------------------------------
-
-
-def _system_card(data: Hub, ctx: Context) -> str:
-    """Secondary: the last run, the next one, the model, and what to look at."""
-    run = data.run
-    if run is None:
-        last = "no sort yet"
-    else:
-        state = {"running": "still running", "failed": "failed"}.get(run.status, "finished")
-        last = f"{clock(run.started_at, ctx)} · {state} · {'dry run' if run.dry_run else 'live'}"
-    nxt = soon(data.next_triage, ctx) if data.next_triage else "not scheduled"
-    down = data.model is not None and not data.model.ok
-    model = f"{ctx.model} · {'unavailable' if down else 'available'}"
-    look = []
-    if not data.worker_alive:
-        look.append("worker stopped")
-    stuck = sum(1 for d in data.decisions if d.kind == "stuck")
-    if stuck:
-        look.append(_plural(stuck, "stuck job"))
-    if data.money.stale:
-        look.append("prices not updated")
-    if down:
-        look.append("model unavailable")
-    items = (
-        ("Last sort", last, ""),
-        ("Next sort", nxt, ""),
-        ("Model", model, "bad" if down else ""),
-        ("To look at", ", ".join(look) or "nothing", "warn" if look else ""),
-    )
-    body = (
-        '<dl class="sys">'
-        + "".join(f'<div class="{tone}"><dt>{k}</dt><dd>{_e(v)}</dd></div>' for k, v, tone in items)
-        + "</dl>"
-    )
-    return _card("sys", "System", body)
-
-
-# --- the floating Ask bar ----------------------------------------------------------------------
-
-
-def _dock(ctx: Context) -> str:
-    """A question for Hugo from Home: it posts to /ask, like Ask Hugo's own box."""
-    return (
-        '<form class="dock" method="post" action="/ask">'
-        f'<input type="hidden" name="csrf" value="{_e(ctx.csrf)}">{MARK}'
-        '<input name="text" placeholder="Ask Hugo" aria-label="Ask Hugo" '
-        f'maxlength="{MAX_QUESTION}" autocomplete="off" required>'
-        '<kbd class="dock-k" aria-hidden="true">Ctrl K</kbd>'
-        f'<button class="dock-send" type="submit" aria-label="Ask">{_icon("up")}</button></form>'
-    )
 
 
 __all__ = ["brief_card", "day_move", "headline", "home_page", "spark"]

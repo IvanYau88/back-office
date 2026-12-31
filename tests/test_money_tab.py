@@ -469,6 +469,25 @@ def test_an_idea_shows_the_models_reason_only_when_it_passed_its_checks(
         assert "99.9%" not in html  # a number the facts do not hold is never shown
 
 
+def test_ideas_and_headlines_fold_all_but_the_top_three() -> None:
+    def ideas(n: int) -> str:
+        return tab.ideas_panel(
+            [view.MatchRow("overlap", "t", f"TK{i}", "", {}, None, new=False) for i in range(n)]
+        )
+
+    def news(n: int) -> str:
+        row = view.HeadlineRow("t", "https://news.example/", "s", "market", None, None, None)
+        return tab.headlines_panel([replace(row, title=f"TK{i}") for i in range(n)], "2026-12-30")
+
+    for panel in (ideas, news):
+        assert "<details" not in panel(3)
+        shown, folded = panel(5).split("<details")
+        assert [f"TK{i}" in shown for i in range(5)] == [True, True, True, False, False]
+        assert "Show all 5" in folded
+        assert "TK3" in folded
+        assert "TK4" in folded
+
+
 def test_a_figure_that_rounds_to_zero_never_shows_a_minus_sign() -> None:
     assert view.percent(-0.00004, sign=True) == "0.0%"
     assert view.percent(0.00004, sign=True) == "0.0%"
@@ -505,7 +524,7 @@ def test_cash_is_named_dated_and_split_from_investments(
     html = tab.main(data, csrf="t", today="2026-12-16")
     assert "Total: investments + cash" in html
     invested = view.whole(total.value - 7250)
-    assert f"Invested <b>{invested}</b> · <span>Cash in bank accounts <b>$7,250</b>" in html
+    assert f"Invested <b>{invested}</b></span> <span>Cash in bank accounts <b>$7,250</b>" in html
     assert "Counts Cash Plus and Checking" in html
     assert "You entered this on Jan 5" in html
     assert "A cash balance changed" not in html
