@@ -78,8 +78,8 @@ def test_the_shell_opens_the_command_bar_and_the_status_panel(page: Any, hub: Bo
     assert page.is_hidden(".status-panel")
     page.goto(f"{base}/")
     assert page.get_attribute(".rail-nav", "data-at") == "0"
-    page.keyboard.press("Control+k")  # Home has its own Ask bar
-    assert page.evaluate("document.activeElement.closest('.dock') !== null")
+    page.keyboard.press("Control+k")
+    assert page.is_visible("#cmdk")
     assert page.evaluate("localStorage.getItem('hub-theme')") is None
 
 
