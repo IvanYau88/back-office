@@ -555,6 +555,8 @@ In a simulated Calculator with the real button names, it got 13 of 13 sums right
 It can still choose a wrong control in a program it was not tried on, so check the result.
 
 Limits: it cannot press Enter, drag, or use what a program does not name for screen readers, such as most games and drawing areas.
+Windows must be signed in and unlocked; a locked PC was not tried.
+While Windows has the display turned off, it suspends Store apps such as Calculator and Clock, so a task in one gets stuck on its opening picture; Discord still worked.
 The lists of words and programs cannot be complete, so add a missing one to `act/policy.py`.
 While a task runs, the worker does nothing else, so an Ask Hugo question waits.
 The pointer is only drawn on The Hub: the real mouse does not move.
