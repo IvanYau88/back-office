@@ -501,6 +501,8 @@ class _Work:
             )
         elif action == "done" and here is None and not self.steps:
             problem = "nothing is done yet: open the program or choose its window first"
+        elif action == "done" and self.closing:  # code sees that it is not
+            problem = "the window is still open: go to it and press its control that closes it"
         elif action == "scroll" and here is None:
             problem = "there is no window to scroll: open a program or choose a window first"
         return [problem] if problem else []
@@ -604,7 +606,7 @@ class _Work:
         self.done.append(did if worked else f'could not use "{name}"')
         if not worked or spot.control.state == "closed":
             self.ahead = []  # the plan was made without seeing what this opens
-        self.sleep(SETTLE_S)
+        self.sleep(END_S if self.closing else SETTLE_S)  # a window takes longer to go
         self.pressed = spot.window.process
 
     def _enter(self, number: str, keys: list[_Spot]) -> None:

@@ -978,7 +978,12 @@ def closing_desk(*, closes: bool) -> FakeDesk:
 def test_closing_is_done_only_when_the_window_is_gone(world: tuple[Brain, AppConfig]) -> None:
     close, goal = press("Close Garden planner"), "close garden planner"
     # The fault: it only went to the window and said done. Now code sees the window, not the model.
-    status, _ = do(world, closing_desk(closes=True), [GO_TO, DONE, DONE], goal=goal, end=None)
+    desk = closing_desk(closes=True)
+    answers = [GO_TO, DONE, close]
+    status, ollama = do(world, desk, answers, goal=goal, end=None, say="yes", retries=1)
+    assert (status, len(desk.did)) == (TaskStatus.FINISHED, 1)
+    assert "still open" in json.dumps(ollama.chats[2])
+    status, _ = do(world, closing_desk(closes=True), [GO_TO, DONE], goal=goal, end=None)
     assert status is TaskStatus.STUCK
     status, _ = do(world, closing_desk(closes=False), [GO_TO, close, DONE, DONE], goal=goal,
                    end=None, say="yes")  # fmt: skip
