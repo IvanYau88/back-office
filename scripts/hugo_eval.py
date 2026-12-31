@@ -331,7 +331,7 @@ def brief_problems(text: str, figures: Mapping[str, str]) -> list[str]:
             problems.append(f"{name} is {want}, not {', '.join(sorted(numbers)) or 'told'}")
     money = figures.get(MONEY)
     if money is None:
-        if "portfolio" in text.lower():
+        if re.search(r"portfolio (?:was|is|went|ended|stayed)|last close", text.lower()):
             problems.append("tells of the portfolio, which has no close")
     elif money.rsplit(" ", 1)[-1] not in text:
         problems.append(f"leaves out the portfolio: {money}")

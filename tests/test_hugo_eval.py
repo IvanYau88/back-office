@@ -192,6 +192,14 @@ def test_the_brief_check_finds_a_wrong_or_missing_count(text: str, problem: str)
     assert ev.brief_problems(text, FIGURES) == ([problem] if problem else [])
 
 
+def test_a_headline_that_matters_to_the_portfolio_is_not_a_close() -> None:
+    given = {k: "0" for k in FIGURES if k != ev.MONEY}
+    said = "No important emails came in overnight. 1 headline matters to the portfolio."
+    assert ev.brief_problems(said, given) == []
+    said = "No important emails came in overnight. Your portfolio was flat at the last close."
+    assert ev.brief_problems(said, given) == ["tells of the portfolio, which has no close"]
+
+
 def test_the_skills_own_examples_pass_the_brief_check() -> None:
     skill = (REPO / "skills" / "morning-brief.md").read_text(encoding="utf-8")
     blocks = [json.loads(b) for b in re.findall(r"```json\n(\{.*?\})\n```", skill)]
