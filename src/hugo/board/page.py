@@ -509,9 +509,9 @@ def decisions_page(
     cards = data.decisions
     if not cards:
         main = (
-            "<h1>Decisions</h1>"
+            '<div class="deck"><h1>Decisions</h1>'
             '<p class="lead">Nothing to decide. When Hugo proposes a move or cannot decide an '
-            "email, it shows up here.</p>"
+            "email, it shows up here.</p></div>"
         )
         return shell("Decisions - The Hub", "decisions", data, ctx, main)
     keys = [c.key for c in cards]

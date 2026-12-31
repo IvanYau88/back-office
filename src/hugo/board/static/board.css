@@ -530,8 +530,8 @@ a.row:hover .t { color: var(--accent); }
 .pager a.arrow:hover { color: var(--t1); }
 .pager .arrow.off { opacity: .4; }
 /* One decision at a time, in a column of its own. */
-.deck { max-width: 800px; margin: 0 auto; }
-.deck h1 { margin-bottom: 24px; }
+.deck, main:has(.deck) > .flash { max-width: 800px; margin-left: auto; margin-right: auto; }
+.deck h1:has(+ .sheet) { margin-bottom: 24px; }
 .dgrid { display: grid; grid-template-columns: minmax(0, 340px) minmax(0, 1fr); gap: 20px;
   align-items: start; }
 .queue .sheet-head .note { font-size: 13px; color: var(--t3); }
@@ -1008,6 +1008,14 @@ td.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabu
 .pick select:hover { background-color: var(--raised); }
 .grid2 { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 24px;
   margin-bottom: 24px; }
+.grid2.pair { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+.pair .panel, .solo .panel { padding: 18px 20px; }
+.pair h2.sec, .solo h2.sec { margin-bottom: 8px; }
+/* The panel is the holdings table's frame: the table runs to its edges with none of its own. */
+.pair .table { margin: 0 -20px -18px; border: 0; border-radius: 0; background: none; }
+.pair .table th:first-child, .pair .table td:first-child { padding-left: 20px; }
+.pair .table th:last-child, .pair .table td:last-child { padding-right: 20px; }
+.pair td.chg { display: table-cell; }
 .solo { margin-bottom: 24px; }
 .hero-k { margin: 0 0 4px; font: 14px/20px var(--sans); color: var(--t2); }
 .split { margin: 8px 0 0; font: 14px/20px var(--sans); color: var(--t2); }
@@ -1070,6 +1078,14 @@ h2.sec { margin: 0 0 16px; display: flex; justify-content: space-between; align-
   border-bottom: 1px solid var(--line); }
 .hl:last-child { border-bottom: 0; }
 .hl a:hover { color: var(--accent); }
+.pair .hl:last-child, .pair .idea:last-child { padding-bottom: 0; }
+/* The rows a list keeps folded: open, they come before the control that folds them again. */
+.rest { display: flex; flex-direction: column; }
+.rest > summary { order: 1; align-self: flex-start; padding: 12px 0 0; list-style: none;
+  font-size: 14px; color: var(--accent); cursor: pointer; }
+.rest > summary::-webkit-details-marker { display: none; }
+.rest > summary:hover { color: var(--t1); }
+.rest[open] .closed, .rest:not([open]) .opened { display: none; }
 table.lots td.mono { font-family: var(--mono); }
 
 /* --- Sign in ----------------------------------------------------------------------------- */
@@ -1096,6 +1112,7 @@ table.lots td.mono { font-family: var(--mono); }
   .c-wait { grid-column: 1 / -1; grid-row: auto; }
   .c-money, .c-jobs { grid-column: 1 / 4; }
   .c-mail, .c-due { grid-column: 4 / 7; }
+  .grid2.pair { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 900px) {
   .home .bento, .brief-cols, .dgrid, .grid2 { grid-template-columns: minmax(0, 1fr); }
@@ -1177,6 +1194,10 @@ table.lots td.mono { font-family: var(--mono); }
   .sheet th:first-child, .sheet td:first-child { padding-left: 16px; }
   .sheet th:last-child, .sheet td:last-child { padding-right: 16px; }
   .actions .stamp { width: 100%; }
+  /* A target's bar takes the whole width, under its name and figures. */
+  .tgt { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; height: auto; padding: 10px 0; }
+  .tgt .bars { order: 1; grid-column: 1 / -1; }
+  .pair .lots th, .pair .lots td { padding-left: 5px; padding-right: 5px; font-size: 13px; }
   .voice { flex-direction: column; align-items: stretch; gap: 8px; }
   .voice audio { width: 100%; }
   .ask { max-width: 85%; }
