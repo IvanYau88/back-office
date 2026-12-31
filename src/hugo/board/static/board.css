@@ -1250,7 +1250,8 @@ table.lots td.mono { font-family: var(--mono); }
 /* The same task in the chat: the window Hugo works in on a small desktop of its own, Hugo's
    pointer over it, and under it the step and the owner's answer. */
 .rcard.live { width: min(1080px, 100%); height: 100%; display: flex; flex-direction: column;
-  gap: 12px; padding: 16px 18px; overflow: hidden; }
+  gap: 12px; padding: 16px 18px; overflow: hidden; background: #10161d; }
+.hv:has(.rcard.live:not([hidden])) .hv-tools { visibility: hidden; }  /* it needs their room */
 .rcard.live[hidden] { display: none; }
 .rcard.live h2 { flex: none; font-size: 16px; line-height: 24px; margin: 0 40px 0 0;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

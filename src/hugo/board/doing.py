@@ -103,7 +103,7 @@ def task_card(doing: Doing, *, question: int, csrf: str, close: str) -> str:
         if doing.open
         else ""
     )
-    line = task_line(task) if doing.open else steps(task.steps)
+    line = task_line(task) if doing.open else "Click the picture to see it in full size."
     ask = '<p class="live-ask">May I do this? I wait three minutes.</p>' if asking else ""
     picture = task_picture(task) if doing.picture else ""
     empty = "" if doing.picture else '<p class="live-none">Looking for the window…</p>'
