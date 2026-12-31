@@ -482,7 +482,7 @@ def test_the_scripts_use_no_mouse_no_keys_and_no_focus() -> None:
 
 def test_the_skills_load() -> None:
     assert load_skill(REPO / "skills", ACT_SKILL).output_schema["required"][1] == "action"
-    assert load_skill(REPO / "skills", CHECK_SKILL).output_schema["required"] == ["answer"]
+    assert load_skill(REPO / "skills", CHECK_SKILL).output_schema["required"] == ["found", "answer"]
 
 
 STIR = control("Stir", 6)
@@ -563,6 +563,7 @@ def test_a_careful_button_the_goal_does_not_name_is_thought_over_once(
     desk = plant(SEND)
     plan = press("Light", then=[later("press", "Send to everyone")])
     status, ollama = do(world, desk, [GO_TO, plan, send, light, DONE], retries=1)
+    assert "Send to everyone" not in "".join(world[0].conn.iterdump())
     assert (status, names(desk)) == (TaskStatus.FINISHED, ["Light", "Light"])
     assert "does not ask for" in json.dumps(ollama.chats[3])
     # Picked again, it waits for the owner's yes, as ever.
@@ -631,9 +632,10 @@ def test_the_text_of_a_window_reaches_only_the_look_at_the_end(
 ) -> None:
     _, config = world
     desk = FakeDesk(shows={7: Inside((), False, (REMIND,), ("Dear   gnome",))})
-    status, ollama = do(world, desk, [GO_TO, DONE])
-    assert status is TaskStatus.FINISHED
-    assert ["Dear gnome" in json.dumps(c) for c in ollama.chats] == [False, False, True]
+    said = {**checked("not_done"), "found": "Dear gnome"}  # and what it found goes nowhere
+    status, ollama = do(world, desk, [GO_TO, DONE, said, step("stuck")], end=None)
+    assert status is TaskStatus.STUCK
+    assert ["Dear gnome" in json.dumps(c) for c in ollama.chats] == [False, False, True, False]
     kept = "".join(world[0].conn.iterdump())
     for path in config.paths.data_dir.rglob("*"):
         kept += path.read_text(encoding="utf-8", errors="ignore") if path.is_file() else ""

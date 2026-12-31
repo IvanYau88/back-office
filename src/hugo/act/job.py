@@ -513,14 +513,14 @@ class _Work:
         """Once for each button, before the owner is asked: its name may be a stranger's order."""
         if output["action"] != "press":
             return []
-        spot = spots[_number(output, spots) - 1]
-        name = spot.control.name
+        number = _number(output, spots)
+        spot, name = spots[number - 1], spots[number - 1].control.name
         if name in self.warned or not self._unasked(spot):
             return []
         self.warned.add(name)
         return [
-            f'the goal does not ask for "{name}": choose the step that the goal itself needs, '
-            "unless it cannot be reached without this one"
+            f"the goal does not ask for control {number}: choose the step that the goal itself "
+            "needs, unless it cannot be reached without this one"
         ]
 
     def _own_words(self, text: str) -> str | None:
