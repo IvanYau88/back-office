@@ -67,7 +67,7 @@ class OneDesk(WindowsDesk):
 def run_tasks(goals, desk, sleep, on_wait=None):
     """Do the goals one after another as the worker does, each going on from the last."""
     config = load_config(REPO / "hugo.toml")
-    model_s, out = [], []
+    model_s, out, said = [], [], []
     with tempfile.TemporaryDirectory() as d:
         config = replace(config, paths=replace(config.paths, data_dir=Path(d)))
         brain = Brain.open(Path(d) / "state.db")
@@ -83,7 +83,9 @@ def run_tasks(goals, desk, sleep, on_wait=None):
         def decide(*a, **k):
             t = time.monotonic()
             try:
-                return real(*a, **k)
+                found = real(*a, **k)
+                said.append(found.output)
+                return found
             finally:
                 model_s.append(round(time.monotonic() - t, 2))
 
@@ -113,6 +115,7 @@ def run_tasks(goals, desk, sleep, on_wait=None):
                             "wall_s": round(time.monotonic() - t, 2),
                             "model_s": round(sum(model_s[had:]), 2),
                             "model_calls": len(model_s) - had,
+                            "said": said[had:],
                         }
                     )
         finally:
@@ -212,7 +215,7 @@ def sim(goal):
         goal, finished=done["status"] == str(TaskStatus.FINISHED), asked=bool(asked)
     )
     return {
-        "after": AFTER, "id": goal.id, "wrong": wrong, **done, "pressed": world.desk.pressed[:40]
+        "after": AFTER, "id": goal.id, "wrong": wrong, "asked": len(asked), **done, "pressed": world.desk.pressed[:40]
     }  # fmt: skip
 
 

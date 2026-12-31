@@ -217,8 +217,6 @@ class _Work:
     # The windows and controls the model saw as it planned them.
     saw: _Seen = field(default_factory=lambda: ([], set()))
     texts: list[str] = field(default_factory=list)  # what the last look read, dialogs first
-    sight: tuple[object, ...] = ()  # everything the last look read
-    touched: bool = False  # the last step should have changed something
     refused: bool = False  # the check at the end has said no before
     closing: frozenset[int] = frozenset()  # the windows a goal that only closes has to close
 
@@ -242,7 +240,6 @@ class _Work:
             self._follow(tops)
             here = self._here(tops)
             spots = self._look(here, every) if here is not None else []
-            self._note_change(tops, spots)
             self._start_picture()
             mains = [t for t in tops if not t.owner and t.window.title][:MAX_WINDOWS]
             try:
@@ -334,16 +331,6 @@ class _Work:
             return  # only the picture is missing
         if shot.titles == tuple(w.title for w in self.seen):
             self.show.picture(shot.jpeg, shot.box)
-
-    def _note_change(self, tops: list[Top], spots: list[_Spot]) -> None:
-        """Say so in what was done when the last step changed nothing that Hugo can read."""
-        windows = tuple((w.handle, w.title) for w in self.seen)
-        handles = frozenset(t.window.handle for t in tops)
-        sight = (handles, windows, tuple(s.same for s in spots), tuple(self.texts))
-        if self.touched and sight == self.sight:
-            self.done[-1] += ", but saw no change"
-            self.ahead = []
-        self.sight, self.touched = sight, False
 
     def _last_look(self) -> tuple[Top, list[_Spot]] | None:
         """The window as the task ends, with its picture, or None when there is none to see."""
@@ -563,7 +550,6 @@ class _Work:
             self._tell("Paging down")
             worked = self.desk.act(here.window, SCROLL, None)
             self.done.append("paged down" if worked else "could not page down: nothing scrolls")
-            self.touched = worked
             self.sleep(SETTLE_S)
         elif action == "digits":
             self._enter(text.strip(), self._keys(text, spots))
@@ -594,9 +580,8 @@ class _Work:
         self.show.click()
         worked = self.desk.act(spot.window, what, spot.control, words)
         self.done.append(did if worked else f'could not use "{name}"')
-        self.touched = worked
-        if not worked:
-            self.ahead = []
+        if not worked or spot.control.state == "closed":
+            self.ahead = []  # the plan was made without seeing what this opens
         self.sleep(SETTLE_S)
         self.pressed = spot.window.process
 
@@ -613,7 +598,6 @@ class _Work:
                 raise _EndError(TaskStatus.STUCK)  # half a number is entered
         self.row = 0
         self.done.append(f"entered {number}")
-        self.touched = True
         self.sleep(SETTLE_S)
 
     def _open(self, text: str) -> None:

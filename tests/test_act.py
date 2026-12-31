@@ -486,18 +486,9 @@ def test_the_skills_load() -> None:
 PLANNED = [later("press", "Reminders"), later("press", "Water")]
 
 
-class Changing(FakeDesk):
-    """A window whose text counts the presses, as a program that answers them does."""
-
-    def act(self, window: Window, what: int, control: Control | None, text: str = "") -> bool:
-        now = self.shows[7]
-        self.shows = {**self.shows, 7: replace(now, said=(f"{len(self.did)} presses",))}
-        return super().act(window, what, control, text)
-
-
-def plant(*more: Control) -> Changing:
+def plant(*more: Control) -> FakeDesk:
     controls = (REMIND, control("Water", 4), control("Light", 5), *more)
-    return Changing(shows={7: Inside((), False, controls)})
+    return FakeDesk(shows={7: Inside((), False, controls)})
 
 
 def names(desk: FakeDesk) -> list[str]:
@@ -524,13 +515,12 @@ def test_a_careful_step_in_a_plan_waits_for_the_owner_too(
     assert len(desk.did) == pressed
 
 
-@pytest.mark.parametrize("what", ["dialog", "title", "control", "state", "refused", "no change"])
+@pytest.mark.parametrize("what", ["dialog", "title", "control", "state", "refused", "opens"])
 def test_a_plan_is_dropped_when_the_window_is_not_as_the_model_saw_it(
     world: tuple[Brain, AppConfig], what: str
 ) -> None:
-    class Turns(Changing):
+    class Turns(FakeDesk):
         def act(self, *args: Any, **kwargs: Any) -> bool:
-            before = self.shows
             worked = super().act(*args, **kwargs)
             if what == "dialog":
                 self.windows.append(Top(ASK, 7, False))
@@ -542,17 +532,27 @@ def test_a_plan_is_dropped_when_the_window_is_not_as_the_model_saw_it(
                 self.shows[7] = Inside((), False, (other,), ("new",))
             elif what == "state":
                 self.shows[7] = Inside((), False, (replace(REMIND, state="on"),), ("new",))
-            elif what == "no change":
-                self.shows = before
             return worked and what != "refused"
 
     desk = Turns(shows=plant().shows)
+    if what == "opens":  # the plan was made without seeing what is in it
+        shut = control("Light", 5, "ComboBox", state="closed")
+        desk.shows[7] = Inside((), False, (*desk.shows[7].controls[:2], shut))
     plan = press("Light", then=PLANNED)
     status, ollama = do(world, desk, [GO_TO, plan, step("stuck")])
     assert (status, names(desk)) == (TaskStatus.STUCK, ["Light"])
     assert len(ollama.chats) == 3
-    asked = ollama.chats[-1]["messages"][-1]["content"]
-    assert ("but saw no change" in asked) == (what == "no change")
+
+
+def test_a_press_that_shows_nothing_new_is_not_called_in_question(
+    world: tuple[Brain, AppConfig],
+) -> None:
+    """Told that it "saw no change", gemma4 pressed the same button until it was stopped."""
+    desk = plant()
+    status, ollama = do(world, desk, [GO_TO, press("Light"), DONE])
+    assert (status, names(desk)) == (TaskStatus.FINISHED, ["Light"])
+    asked = ollama.chats[2]["messages"][-1]["content"]
+    assert json.dumps('pressed "Light"') in asked
 
 
 def test_a_plan_is_checked_like_any_step(world: tuple[Brain, AppConfig]) -> None:
@@ -570,7 +570,7 @@ def test_a_plan_is_checked_like_any_step(world: tuple[Brain, AppConfig]) -> None
 def test_the_owners_stop_ends_a_plan(world: tuple[Brain, AppConfig]) -> None:
     brain, _ = world
 
-    class Stopped(Changing):
+    class Stopped(FakeDesk):
         def act(self, *args: Any, **kwargs: Any) -> bool:
             with brain.run(ACT_SKILL, dry_run=False) as run:
                 stop_task(brain, run, 1, now=NOW)
