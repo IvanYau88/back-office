@@ -245,7 +245,7 @@ def _what(page: MoneyPage, scope: Scope, value: float) -> tuple[str, str]:
     if scope.cash > 0:
         cash = cash_label(page.accounts) if scope.kind is None else "Cash"
         split = (
-            f'<p class="split">Invested <b>{_e(whole(value - scope.cash))}</b> · '
+            f'<p class="split"><span>Invested <b>{_e(whole(value - scope.cash))}</b></span> '
             f"<span>{_e(cash)} <b>{_e(whole(scope.cash))}</b></span></p>"
         )
     if scope.kind is None and abs(sum(a.cash or 0.0 for a in page.accounts) - scope.cash) >= 0.01:

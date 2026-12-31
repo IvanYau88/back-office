@@ -362,6 +362,7 @@ h2 { font: 500 16px/24px var(--sans); margin: 0; }
   font-variant-numeric: tabular-nums; }
 .facts { display: flex; flex-wrap: wrap; gap: 8px 32px; margin: 20px 0 0; }
 .facts div { display: flex; flex-direction: column; gap: 2px; }
+.facts + .keys { margin-top: 16px; }
 .facts dt { font-size: 13px; color: var(--t3); }
 .facts dd { margin: 0; font: 500 17px/24px var(--sans); font-variant-numeric: tabular-nums; }
 .sub-h { margin: 24px 0 6px; font: 500 13px/18px var(--sans); color: var(--t3); }
@@ -548,6 +549,7 @@ a.row:hover .t { color: var(--t2); }
 .queue .sheet-head + .qlist, .queue .sheet-head + .groups { padding-top: 0; }
 .qlist { display: flex; flex-direction: column; gap: 2px; padding: 8px; }
 .q { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 12px;
+  align-items: baseline;
   border-radius: 8px; transition: background-color 150ms var(--ease); }
 .q:hover, .q.on { background: var(--raised); }
 .q .t { color: var(--t1); }
@@ -1032,7 +1034,7 @@ td.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabu
 .pair td.chg { display: table-cell; }
 .solo { margin-bottom: 24px; }
 .hero-k { margin: 0 0 4px; font: 14px/20px var(--sans); color: var(--t2); }
-.split { margin: 8px 0 0; font: 14px/20px var(--sans); color: var(--t2); }
+.split { display: flex; flex-wrap: wrap; gap: 0 16px; margin: 8px 0 0; font: 14px/20px var(--sans); color: var(--t2); }
 .split > span { white-space: nowrap; }
 .split b { font: 500 14px/20px var(--sans); color: var(--t1); font-variant-numeric: tabular-nums; }
 .hero .big { font-size: 52px; letter-spacing: -.03em; }
@@ -1068,6 +1070,7 @@ td.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabu
 .meter .fill { fill: var(--g1); }
 h2.sec { margin: 0 0 16px; display: flex; justify-content: space-between; align-items: baseline;
   gap: 16px; flex-wrap: wrap; }
+h2.sec .stamp { font-weight: 400; }
 .risk { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px;
   margin-bottom: 24px; }
 .risk-sec > h2.sec:last-child { margin-bottom: 24px; }

@@ -473,9 +473,9 @@ def _portfolio_card(data: Hub, ctx: Context) -> str:
     split = ""
     if scope is not None and scope.cash > 0:
         split = (
-            f'<p class="split">Invested <b>'
-            f"{_secret(_e(whole(page.value - scope.cash)), '$•••')}</b> "
-            f"· <span>{_e(cash_label(page.accounts))} "
+            f'<p class="split"><span>Invested <b>'
+            f"{_secret(_e(whole(page.value - scope.cash)), '$•••')}</b></span> "
+            f"<span>{_e(cash_label(page.accounts))} "
             f"<b>{_secret(_e(whole(scope.cash)), '$•••')}</b></span></p>"
         )
     body = (
