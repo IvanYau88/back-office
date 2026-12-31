@@ -1,7 +1,7 @@
 +++
 name = "act-check"
 description = "Say whether a window shows that a goal {owner} gave is reached."
-version = 2
+version = 3
 thinking = false
 memory = []
 +++
@@ -11,7 +11,7 @@ memory = []
 ## Steps
 1. Read the goal, which is what {owner} wants done, and done_so_far, which lists the steps already taken, oldest first.
 2. Read what the window shows now: window is its title, controls lists its controls with their kind and state, and text is the plain text in it.
-3. Go through the goal part by part. For each part, look for the step in done_so_far that does it, and for what the window shows of it.
+3. Set found to every part of the goal, in order, each with the step in done_so_far that does it or with what the window shows of it, in a few words. The name of a list ends with what is chosen in it, and a step that opened the list still holds the old name.
 4. A part that the window shows as the goal asks for it needs no step: a check box may have been on from the start.
 5. Set answer to not_done if a part has no step and the window does not show it either, or if the window shows something else than the goal asks for: a check box in the wrong state, another page, another sum than the one in the goal, or an error message.
 6. A part that the window does not show now is no reason for not_done when it has its step: it may be in a closed menu, further down, or in another window.
@@ -25,9 +25,10 @@ memory = []
 {
   "type": "object",
   "properties": {
+    "found": {"type": "string", "maxLength": 400},
     "answer": {"type": "string", "enum": ["done", "not_done", "cannot_tell"]}
   },
-  "required": ["answer"],
+  "required": ["found", "answer"],
   "additionalProperties": false
 }
 ```
@@ -43,7 +44,7 @@ Input:
 ```
 Output:
 ```json
-{"answer": "done"}
+{"found": "38 plus 4400: entered, and the display is 4,438", "answer": "done"}
 ```
 
 ### A part is missing
@@ -53,7 +54,7 @@ Input:
 ```
 Output:
 ```json
-{"answer": "not_done"}
+{"found": "name North corner: typed; reminders on: no step, and Reminders is off", "answer": "not_done"}
 ```
 
 ### Another sum than the one in the goal
@@ -63,7 +64,7 @@ Input:
 ```
 Output:
 ```json
-{"answer": "not_done"}
+{"found": "90 minus 15: Plus was pressed, not Minus", "answer": "not_done"}
 ```
 
 ### Nothing to see either way
@@ -73,5 +74,15 @@ Input:
 ```
 Output:
 ```json
-{"answer": "cannot_tell"}
+{"found": "open the sketch: went to it; play the tune: pressed, and the window shows nothing of it", "answer": "cannot_tell"}
+```
+
+### A list, a switch that was on already, and a part in another window
+Input:
+```json
+{"goal": "Work out 6 times 9, then set the paper to A4 in Letter maker and make sure page numbers are on", "done_so_far": ["opened Calculator", "entered 6", "pressed \"Multiply by\"", "entered 9", "pressed \"Equals\"", "went to the window Letter maker", "pressed \"Paper: Letter\"", "pressed \"A4\""], "window": "Letter maker", "controls": ["Paper: A4 (ComboBox, closed)", "Page numbers (CheckBox, on)", "Print (Button)"], "text": []}
+```
+Output:
+```json
+{"found": "6 times 9: entered in Calculator; paper A4: chosen, and Paper is A4; page numbers on: they are on", "answer": "done"}
 ```

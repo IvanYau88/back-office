@@ -78,7 +78,7 @@ This file is the project's committed home for project-intrinsic agent knowledge:
   It presses through Windows' accessibility interface on the control itself: never add code that moves the mouse, sends keys, or takes the focus (`tests/test_act.py` checks).
   A step planned ahead (`next` in `skills/act-step.md`) is a full round without the model: a new look, `_problems`, `needs_yes`, and the stop; never run a plan as one batch, and never press a switch from one.
   Never tell the model that a press changed nothing: it then presses the same button again and again.
-  A window's plain text goes only to `skills/act-check.md`, which can answer nothing but done, not done, or cannot tell; never give it to the step skill.
+  A window's plain text goes only to `skills/act-check.md`, of whose output code uses nothing but `answer` (done, not done, or cannot tell); never give the text, or `found`, to the step skill, the owner, or a log.
   All scripts of a task share one PowerShell (`point/windows.py` `Session`), so a script never uses `exit` and disposes the pictures it makes.
   A task that a dead worker left is ended, never run again.
   Typed to Ask Hugo, a task starts by its first verb (`wants_doing`, code, never the planner), or because it goes on with the task just before it in the chat (`goes_on`, code) or asks how it went (`asks_after`, code: a look that presses nothing), and its question's answer holds only the task's id (`Answer.task`).

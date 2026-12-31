@@ -96,7 +96,7 @@ DONE = step("done")
 
 def checked(answer: str) -> dict[str, str]:
     """What the look at the end says."""
-    return {"answer": answer}
+    return {"found": "", "answer": answer}
 
 
 @dataclass
