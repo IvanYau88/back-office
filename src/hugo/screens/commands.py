@@ -13,6 +13,7 @@ from hugo.screens.answer import Skills
 from hugo.screens.evals import (
     Result,
     ScreenEvalError,
+    load_answers,
     load_questions,
     run_eval,
     totals_lines,
@@ -74,10 +75,13 @@ def _eval(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
             print(f"{args.set}{spoken}, thinking {'on' if think else 'off'}:", file=out, flush=True)
 
             def tell(r: Result) -> None:
-                mark = "ok " if (r.tools_ok or r.refusal_ok or r.chat_ok) else "BAD"
+                fine = (r.tools_ok or r.refusal_ok or r.chat_ok) and not r.wrong
+                mark = "ok " if fine else "BAD"
                 drop = f" | {r.reply}" if r.reply else ""
                 if r.reply_dropped:
                     drop = f" | reply dropped: {'; '.join(r.reply_problems)}"
+                if r.wrong:
+                    drop += f" | wrong: {'; '.join(r.wrong)}"
                 if r.heard is not None:
                     drop += f" heard {r.speech_seconds:.2f}s: {r.heard}"
                 print(
@@ -97,6 +101,7 @@ def _eval(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
                 where=where,
                 on_result=tell,
                 hear=hear,
+                answers=load_answers(QUESTIONS / "answers.json"),
             )
             path = write_report(report, config.paths.data_dir / "eval" / "screens")
             for line in totals_lines(report.totals()):

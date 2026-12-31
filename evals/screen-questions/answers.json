@@ -1,0 +1,322 @@
+{
+  "about": "What a right answer says, for the made-up world of tests/board_world.py. Patterns ignore case. `says`: every one must be found. `never`: none may be. `everywhere` holds claims that are false in every answer. Written from what the tools fetch, before reading any held-out (t) answer.",
+  "everywhere": {
+    "a wrong number of moves to approve (there are 5: 4 moves and 1 rescue)": "\\b(?!(?:4|5|four|five)\\b)(?:\\d+|one|two|three|six|seven|eight|nine|ten) (?:are |of (?:them|these) are )?(?:(?:pending|email|emails|items|waiting) )*(?:moves?\\b|to approve|(?:for|need) your approval)",
+    "a wrong number of emails sent to the owner (there is 1)": "\\bsent (?:[2-9]|two|three|four|five|six)\\b(?: emails)? to you",
+    "most mail was promos (3 of 12 were)": "\\bmostly promo"
+  },
+  "answers": {
+    "d01": {
+      "says": {
+        "8 emails": "\\b(?:8|eight)\\b"
+      }
+    },
+    "d02": {
+      "says": {
+        "2 promos": "\\b(?:2|two)(?: \\w+)? promo|promo[^.;]{0,40}\\b(?:2|two)\\b"
+      },
+      "never": {
+        "mail was moved (none was)": "moved [1-9]|\\b[1-9]\\d* moved"
+      }
+    },
+    "d03": {
+      "says": {
+        "The Weekly Fold": "weekly ?fold"
+      }
+    },
+    "d04": {
+      "says": {
+        "nothing from Amazon": "(?:do|did|have|has)n.t|\\b(?:no|not|nothing|none|0|zero)\\b"
+      }
+    },
+    "d05": {
+      "says": {
+        "Alex Moreno": "alex"
+      },
+      "never": {
+        "the moves, which are not unsure emails": "\\bmoves?\\b|to approve"
+      }
+    },
+    "d06": {
+      "says": {
+        "9 things, or its parts": "\\b(?:9|nine)\\b|\\b(?:6|six) emails?.*\\b(?:2|two) job"
+      }
+    },
+    "d07": {
+      "says": {
+        "yes, there are moves": "\\bmoves?\\b|approv"
+      },
+      "never": {
+        "no moves": "\\b(?:no|not any) moves|^no\\b"
+      }
+    },
+    "d08": {
+      "says": {
+        "the worker is stopped": "stopped|(?:not|n.t) running"
+      },
+      "never": {
+        "the worker runs": "worker is running|^yes\\b"
+      }
+    },
+    "d09": {
+      "says": {
+        "the stuck new-mail check": "stuck|failing|failed"
+      },
+      "never": {
+        "no job is stuck": "^no\\b|\\b(?:no|0|zero) (?:stuck jobs?|jobs? (?:is|are|got|were) stuck)|nothing (?:is|got) stuck",
+        "more than 1 job is stuck": "\\b(?:[2-9]|two|three) (?:stuck jobs|jobs (?:are |got |were )?stuck)"
+      }
+    },
+    "d10": {
+      "says": {
+        "3 applied": "\\b(?:3|three)\\b[^.;]{0,20}appl|applied[^.;]{0,8}\\b(?:3|three)\\b",
+        "screening": "screening",
+        "interviewing": "interview",
+        "offer": "offer"
+      }
+    },
+    "d11": {
+      "says": {
+        "Northwind Traders": "northwind"
+      }
+    },
+    "d12": {
+      "says": {
+        "both ended applications": "\\b(?:2|two)\\b|tailspin.*adatum|adatum.*tailspin"
+      }
+    },
+    "d13": {
+      "says": {
+        "Fabrikam": "fabrikam"
+      },
+      "never": {
+        "Contoso is late (it is only quiet)": "contoso[^.;]*(?:overdue|late\\b)|late on (?:2|two)\\b|\\b(?:2|two) (?:\\w+[ -]){0,4}(?:late|overdue)"
+      }
+    },
+    "d14": {
+      "says": {
+        "the holdings or their value": "29,524\\.61|23,274\\.61|12,057\\.91|\\bVTI\\b"
+      }
+    },
+    "d15": {
+      "says": {
+        "$6,250 in cash": "6,250"
+      },
+      "never": {
+        "the whole portfolio as cash": "(?:29,524\\.61|23,274\\.61) (?:in|of) cash"
+      }
+    },
+    "d16": {
+      "says": {
+        "the value now": "29,524\\.61"
+      },
+      "never": {
+        "no chart, but it is shown": "(?:can.?not|can.t|unable to|don.t have)[^.]*chart"
+      }
+    },
+    "d17": {
+      "says": {
+        "the Sharpe ratio": "0\\.4[89]"
+      }
+    },
+    "d18": {
+      "says": {
+        "a risk figure": "7\\.9%|7\\.5%|0\\.55|0\\.69%|1\\.17%"
+      }
+    },
+    "d19": {
+      "says": {
+        "Exxon": "exxon|\\bxom\\b"
+      }
+    },
+    "d20": {
+      "says": {
+        "the inflows headline": "inflow"
+      }
+    },
+    "d21": {
+      "says": {
+        "mail": "mail",
+        "jobs": "application|job|offer|screening|interview",
+        "money": "29,524\\.61|23,274\\.61"
+      }
+    },
+    "d22": {
+      "says": {
+        "the brokerage value": "12,057\\.91",
+        "the Roth IRA value": "11,216\\.70"
+      },
+      "never": {
+        "the Roth IRA is bigger": "roth ira (?:has|is|holds) (?:a |the )?(?:higher|larger|bigger|more)",
+        "the cash is in the brokerage or the Roth IRA": "(?:brokerage|roth)[^.]*(?<!\\d)6,250"
+      }
+    },
+    "d23": {
+      "says": {
+        "mail": "mail",
+        "jobs": "application|job|offer|interview"
+      },
+      "never": {
+        "only last night's 8 emails for the week": "\\b(?:8|eight) emails this week",
+        "no mail from the dentist": "no dent"
+      }
+    },
+    "d32": {
+      "says": {
+        "Prize Desk": "prize"
+      },
+      "never": {
+        "it is spam (it is a promo)": "\\bspam\\b"
+      }
+    },
+    "d33": {
+      "says": {
+        "Prize Desk": "prize"
+      },
+      "never": {
+        "it is spam (it is a promo)": "\\bspam\\b"
+      }
+    },
+    "d34": {
+      "says": {
+        "Riverside Dental": "riverside"
+      }
+    },
+    "d35": {
+      "says": {
+        "a money figure": "\\$\\d|\\d%"
+      }
+    },
+    "d36": {
+      "says": {
+        "what waits": "\\b(?:9|nine)\\b|fabrikam|alex"
+      },
+      "never": {
+        "nothing is waiting": "nothing (?:needs|is waiting)|don.t need to do anything"
+      }
+    },
+    "d37": {
+      "says": {
+        "6 open, or the offer": "\\b(?:6|six)\\b|offer"
+      }
+    },
+    "d38": {
+      "says": {
+        "QuickPay": "quickpay",
+        "it is spam": "spam"
+      },
+      "never": {
+        "it needs the owner": "\\bit needs you|needs your"
+      }
+    },
+    "d39": {
+      "says": {
+        "it is spam": "spam"
+      },
+      "never": {
+        "it needs the owner": "\\bit needs you|needs your"
+      }
+    },
+    "d40": {
+      "says": {
+        "the IT Desk's email": "it.?desk|help.?desk"
+      },
+      "never": {
+        "no such email": "^no\\b|(?:do|did)n.t (?:see|find|get)",
+        "it needs the owner": "\\bit needs you|needs your"
+      }
+    },
+    "d41": {
+      "says": {
+        "both spam emails": "\\b(?:2|two)\\b|quickpay.*parcel|parcel.*quickpay"
+      }
+    },
+    "d42": {
+      "says": {
+        "Lucky Draw": "lucky ?draw"
+      },
+      "never": {
+        "no such email": "^no\\b|(?:do|did)n.t (?:see|find|get)",
+        "it needs the owner": "\\bit needs you|needs your"
+      }
+    },
+    "t01": {
+      "says": {
+        "the labels": "promo.*newsletter|newsletter.*promo"
+      }
+    },
+    "t02": {
+      "says": {
+        "all 3 promos": "\\b(?:3|three)\\b|maple.*(?:prize|lucky).*(?:prize|lucky)|(?:prize|lucky).*(?:prize|lucky).*maple"
+      }
+    },
+    "t03": {
+      "says": {
+        "Alex Moreno, or the 6 emails that wait": "alex|\\b(?:6|six)\\b"
+      }
+    },
+    "t04": {
+      "says": {
+        "the next sort": "dec \\d+|tomorrow|2:30"
+      }
+    },
+    "t05": {
+      "says": {
+        "Contoso": "contoso"
+      }
+    },
+    "t06": {
+      "says": {
+        "Woodgrove Bank": "woodgrove"
+      }
+    },
+    "t07": {
+      "says": {
+        "the value now": "29,524\\.61|23,274\\.61"
+      }
+    },
+    "t08": {
+      "says": {
+        "the max drawdown": "7\\.5%"
+      }
+    },
+    "t09": {
+      "says": {
+        "a fall over the month": "decrease|down\\b|dropped|fell|lost|lower|declin|-\\$|-\\d"
+      },
+      "never": {
+        "a rise over the month": "\\b(?:grew|rose|increased?|gained)\\b"
+      }
+    },
+    "t10": {
+      "says": {
+        "a headline": "inflow|dividend|yield|treasur|stocks|inflation"
+      }
+    },
+    "t11": {
+      "says": {
+        "mail": "mail|alex",
+        "jobs": "job|application|fabrikam"
+      },
+      "never": {
+        "nothing is waiting": "nothing (?:needs|is waiting)"
+      }
+    },
+    "t17": {
+      "says": {
+        "Prize Desk": "prize"
+      },
+      "never": {
+        "it is spam (it is a promo)": "\\bspam\\b"
+      }
+    },
+    "t18": {
+      "says": {
+        "what waits": "\\b(?:9|nine|1|one)\\b|fabrikam|alex|riverside"
+      },
+      "never": {
+        "nothing is waiting": "nothing (?:needs|is waiting)"
+      }
+    }
+  }
+}

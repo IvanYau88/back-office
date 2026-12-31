@@ -5,6 +5,9 @@ once. Each question names the tools a correct plan must use (an inner list means
 them), or says it must be refused. With `--db`, the tools run on that file and a plan with a
 summary block writes its summary, so the summary checks are measured too: give it a throwaway
 copy of a made-up world, never the real `state.db`.
+
+`answers.json` holds what a right reply says in that made-up world. It is graded apart from the
+checks that Hugo itself retries on, because a reply that passed those can still be wrong.
 """
 
 import json
@@ -39,6 +42,33 @@ class Question:
     tools: tuple[tuple[str, ...], ...]  # each entry: any one of these tools
     refuse: bool
     chat: bool = False  # small talk: code answers it, with no plan
+
+
+@dataclass(frozen=True)
+class Answer:
+    """What a right reply says, and what it never says: a name for each, and its pattern."""
+
+    says: Mapping[str, re.Pattern[str]]
+    never: Mapping[str, re.Pattern[str]]
+
+    def problems(self, reply: str) -> list[str]:
+        return [f"does not say {name}" for name, p in self.says.items() if not p.search(reply)] + [
+            f"says {name}" for name, p in self.never.items() if p.search(reply)
+        ]
+
+
+def load_answers(path: Path) -> dict[str, Answer]:
+    def patterns(raw: Mapping[str, str]) -> dict[str, re.Pattern[str]]:
+        return {name: re.compile(p, re.IGNORECASE | re.DOTALL) for name, p in raw.items()}
+
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        return {
+            id_: Answer(patterns(a["says"]), patterns({**raw["everywhere"], **a.get("never", {})}))
+            for id_, a in raw["answers"].items()
+        }
+    except (OSError, ValueError, KeyError, re.error) as exc:
+        raise ScreenEvalError(f"cannot read {path}: {exc!r}") from exc
 
 
 def load_questions(path: Path) -> list[Question]:
@@ -77,6 +107,7 @@ class Result:
     blocks: list[str]
     problems: list[str]
     chat_ok: bool | None = None  # None unless it is small talk: whether code answered it
+    wrong: list[str] | None = None  # why the answer is wrong, [] if right, None if not graded
     reply_asked: bool = False
     reply_first_try: bool | None = None
     reply_dropped: bool | None = None
@@ -121,6 +152,8 @@ class Report:
             "replies_quoting_sender": sum(
                 any(is_sender_problem(p) for p in r.reply_problems) for r in asked
             ),
+            "graded": sum(r.wrong is not None for r in rs),
+            "answered_right": sum(r.wrong == [] for r in rs),
             "seconds_per_question": round(sum(r.seconds for r in rs) / len(rs), 1) if rs else 0,
             **(
                 {
@@ -139,6 +172,19 @@ def tools_ok(question: Question, used: Sequence[str]) -> bool:
     return all(any(t in used for t in group) for group in question.tools)
 
 
+def wrong(q: Question, result: Result, answers: Mapping[str, Answer]) -> list[str] | None:
+    """Why the owner did not get a right answer, or None when no right answer is written down."""
+    if q.chat:
+        return [] if result.chat_ok else ["small talk went to the model"]
+    if q.refuse:
+        return [] if result.refusal_ok else ["did not refuse"]
+    if q.id not in answers:
+        return None
+    if result.reply is None:
+        return ["refused" if result.refused else "gave no reply"]
+    return answers[q.id].problems(result.reply)
+
+
 def run_eval(
     brain: Brain,
     model: ModelClient,
@@ -150,6 +196,7 @@ def run_eval(
     where: Where,
     on_result: Any = None,
     hear: Callable[[str], tuple[str, float]] | None = None,
+    answers: Mapping[str, Answer] | None = None,
 ) -> Report:
     """Answer every question the way the worker does (`answer.answer_question`): small talk,
     plan, tools, reply. With `hear`, each is first read aloud and transcribed, and the answer
@@ -177,6 +224,7 @@ def run_eval(
                 think=think,
             )
             result = _result(q, outcome)
+            result.wrong = wrong(q, result, answers or {})
             result.heard = heard
             result.speech_seconds = speech_seconds
             result.heard_exactly = None if heard is None else _words(heard) == _words(q.question)
@@ -273,6 +321,7 @@ def totals_lines(totals: Mapping[str, Any]) -> list[str]:
         f"replies dropped         {pct(totals['replies_dropped'], totals['replies_asked'])}",
         "replies quoting sender  "
         f"{pct(totals.get('replies_quoting_sender', 0), totals['replies_asked'])}",
+        f"answered right          {pct(totals['answered_right'], totals['graded'])}",
         f"model errors            {totals['model_errors']}",
         f"seconds per question    {totals['seconds_per_question']}",
     ]
@@ -281,13 +330,16 @@ def totals_lines(totals: Mapping[str, Any]) -> list[str]:
 __all__ = [
     "PLAN_SKILL",
     "REPLY_SKILL",
+    "Answer",
     "Question",
     "Report",
     "Result",
     "ScreenEvalError",
+    "load_answers",
     "load_questions",
     "run_eval",
     "tools_ok",
     "totals_lines",
     "write_report",
+    "wrong",
 ]

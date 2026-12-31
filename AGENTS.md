@@ -83,6 +83,8 @@ This file is the project's committed home for project-intrinsic agent knowledge:
 - Committed eval reports and results in `docs/evals/` are history from before the restart.
   Never edit a results file.
   Stage 4 lives in `src/hugo/evals/`: `hugo eval` scores a set through `triage.pipeline.decide_email`, the same path as `hugo triage`, and never counts lesson firings or writes the message ledger.
+- `scripts/hugo_eval.py` measures sorting, Ask Hugo, clicking, and the brief in one page; run it before and after a change to any of them.
+  The made-up world (`tests/board_world.py`, `tests/money_world.py`) and `evals/screen-questions/answers.json` change together, and no grader reuses the checks Hugo retries on.
 - Eval sets: dev is `data/eval/`, test is the held-out `data/eval/test/`, each with its own runs and baseline (`--set`).
   Changes are tuned on dev and checked on test.
   The test set is never used to tune skills, prompts, examples, or code rules: report what it shows and let the owner decide, never change a skill because of it.
