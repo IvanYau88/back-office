@@ -66,12 +66,14 @@ def ask_by_voice(
 
 
 def call_status(brain: Brain, question_id: int) -> dict[str, Any]:
-    """Whether the worker finished a question: pending, answered, refused, or failed."""
+    """Whether the worker finished a question: pending, answered, refused, or failed.
+    `found` says that a pending question's figures are ready to show."""
     asked = question(brain, question_id)
     if asked is None:
         return {"status": "missing"}
     if asked.status == "pending":
-        return {"status": "failed" if asked.event_status == "needs_owner" else "pending"}
+        failed = asked.event_status == "needs_owner"
+        return {"status": "failed" if failed else "pending", "found": asked.answer is not None}
     return {"status": asked.status}
 
 

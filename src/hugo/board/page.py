@@ -859,8 +859,9 @@ def _hugo_page(data: Hub, ctx: Context, view: AskView) -> str:
     box (the older dimmer), and an answer's blocks on a card over Hugo. With nothing asked in
     this conversation, Hugo greets the owner in that place, and questions to ask sit above
     the box. While the worker answers, the reply line says so; board.js looks for the checked
-    reply and shows it only once it is stored (with scripts off, the page reloads instead). A
-    call (board.js, `data-call`) keeps the same layout; it only asks."""
+    reply and shows it only once it is stored, and shows the card as soon as code has fetched
+    its figures (with scripts off, the page reloads instead). A call (board.js,
+    `data-call`) keeps the same layout; it only asks."""
     last = view.thread[-1] if view.thread else None
     working = last is not None and last.status == "pending" and last.event_status != "needs_owner"
     mood = ""
@@ -874,7 +875,7 @@ def _hugo_page(data: Hub, ctx: Context, view: AskView) -> str:
     pending = f' data-pending="{last.id}"' if working and last is not None else ""
     shown = view.thread[-2:]
     strip = "".join(_exchange(q, ctx, old=n < len(shown) - 1) for n, q in enumerate(shown))
-    card = _result_card(last, ctx) if last is not None and not working else ""
+    card = _result_card(last, ctx) if last is not None else ""
     waiting = len(data.waiting)
     main = (
         f'<div class="hv" id="hv" data-mode="{"talk" if view.thread else "idle"}">'
@@ -989,8 +990,8 @@ def _exchange(asked: Question, ctx: Context, *, old: bool) -> str:
 
 
 def _result_card(asked: Question, ctx: Context) -> str:
-    """The newest answer's blocks on a card under its reply; an answer without blocks has
-    none. Its line says where the figures came from."""
+    """The newest answer's blocks on a card under its reply, there as soon as code has fetched
+    them; an answer without blocks has none. Its line says where the figures came from."""
     blocks = card_html(asked)
     if blocks is None:
         return ""

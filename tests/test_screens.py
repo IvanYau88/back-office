@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from hugo.brain.store import Brain
+from hugo.brain.store import Brain, Run
 from hugo.config import AppConfig, MoneyConfig, RuntimeConfig
 from hugo.model.backends import make_backend
 from hugo.model.client import ModelClient
@@ -28,7 +28,15 @@ from hugo.screens.chat import REPLIES, Chat, small_talk
 from hugo.screens.job import AskJob
 from hugo.screens.planner import PLAN_SKILL, REPLY_SKILL, reply_problems
 from hugo.screens.render import answer_html
-from hugo.screens.store import Answer, Block, Question, add_question, question, store_answer
+from hugo.screens.store import (
+    Answer,
+    Block,
+    Question,
+    add_question,
+    question,
+    store_answer,
+    store_found,
+)
 from hugo.screens.tools import Count, Data, Item, Stat, Where, read_only, run_tools
 from hugo.skills.loader import load_skill
 from hugo.triage import signals
@@ -402,6 +410,68 @@ def test_the_question_text_never_reaches_raw_log_or_events(
     payloads = " ".join(json.dumps(dict(e.payload)) for e in events(world))
     assert "amazon" not in logged.lower()
     assert "amazon" not in payloads.lower()
+
+
+def test_the_figures_are_stored_before_the_reply_is_written(
+    world: Brain, screens_config: AppConfig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    early: list[Question | None] = []
+
+    def spy(brain: Brain, run: Run, asked: int, answer: Answer) -> None:
+        store_found(brain, run, asked, answer)
+        early.append(question(brain, asked))
+
+    monkeypatch.setattr("hugo.screens.job.store_found", spy)
+    bad = json.dumps({"reply": "I sorted 9999 emails last night."})
+    answers: list[str | dict[str, Any]] = [plan(block("stat_tiles", "sort_counts")), bad, bad, bad]
+    asked, _ = answer_with(world, screens_config, tmp_path, "How did the sort go?", answers)
+    [found] = early
+    stored = question(world, asked)
+    assert found is not None
+    assert stored is not None
+    assert (found.status, found.summary) == ("pending", None)  # nothing the model wrote
+    assert found.answer == stored.answer
+
+
+def test_a_slow_read_warms_both_skills_once_and_sends_no_question(
+    world: Brain, screens_config: AppConfig, tmp_path: Path
+) -> None:
+    def said(text: str, read_ms: int) -> dict[str, Any]:
+        return {
+            "message": {"role": "assistant", "content": text},
+            "done": True,
+            "prompt_eval_duration": read_ms * 1_000_000,
+        }
+
+    def ask(job: AskJob) -> None:
+        with world.run("screen-plan", dry_run=False) as run:
+            add_question(world, run, "Unsubscribe me from every promo", now=NOW)
+        jobs = {EventKind.ASK_QUESTION: job}
+        worker = Worker(world, screens_config, jobs, clock=lambda: NOW, holder="test", pid=1)
+        worker.start()
+        worker.run_forever(idle=lambda: job.warm(world), once=True)
+        worker.stop()
+
+    refuse = REFUSE_ACTION if isinstance(REFUSE_ACTION, str) else json.dumps(REFUSE_ACTION)
+    answers: list[str | dict[str, Any]] = [
+        said(refuse, 1050),
+        "{",  # what a warm-up brings back is cut off and never read
+        "{",
+        said(refuse, 360),
+    ]
+    model, ollama = model_with(tmp_path, world, answers)
+    job = AskJob(screens_config, open_model=lambda b: model, clock=lambda: NOW)
+    ask(job)
+    first, *warmed = ollama.chats
+    assert len(warmed) == 2
+    for chat in warmed:
+        assert chat["options"]["num_predict"] == 1
+        assert not any("Unsubscribe me" in m["content"] for m in chat["messages"])
+    # The start must be the same bytes, or the server saves something no question can use.
+    assert warmed[0]["messages"][:-1] == first["messages"][:-1]
+    assert "num_predict" not in first["options"]
+    ask(job)
+    assert len(ollama.chats) == 4  # a quick read warms nothing
 
 
 def test_an_unreachable_model_retries_the_event(
@@ -861,13 +931,37 @@ def test_hugos_page_shows_no_reply_until_a_checked_one_is_stored(board: Board) -
     # The question's only reply text is the status: what the worker writes stays unseen
     # until it is stored, which happens only after its checks passed.
     _, _, status = board.request("GET", f"/ask/voice/status?id={asked}")
-    assert json.loads(status) == {"status": "pending"}
+    assert json.loads(status) == {"status": "pending", "found": False}
     _answer_with_cards(board.db, "You have one application in interviews.")
     _, _, page = board.request("GET", headers["Location"])
     assert "data-pending" not in page
     assert "Working…" not in page
     assert '<span class="rl">You have one application in interviews.</span>' in page
     assert "<noscript>" not in page
+
+
+def test_the_figures_show_while_the_reply_is_still_being_written(board: Board) -> None:
+    board.sign_in()
+    _, headers, _ = board.post("/ask", text="Where do my applications stand?")
+    [(asked,)] = board.query("SELECT id FROM questions")
+    table = Data(tool="applications", title="Job applications", columns=["Company", "Stage"])
+    table.rows = [["Northwind <b>Talent</b>", "Interviewing"]]
+    brain = Brain.open(board.db)
+    try:
+        with brain.run("screen-plan", dry_run=False) as run:
+            store_found(brain, run, asked, Answer("stack", [Block("table", table)]))
+    finally:
+        brain.close()
+    _, _, status = board.request("GET", f"/ask/voice/status?id={asked}")
+    assert json.loads(status) == {"status": "pending", "found": True}  # never the text itself
+    _, _, page = board.request("GET", headers["Location"])
+    assert f'data-pending="{asked}"' in page
+    assert "Working…" in page
+    card = page[page.index('<section class="rcard"') :]
+    assert "Northwind &lt;b&gt;Talent&lt;/b&gt;" in card
+    _answer_with_cards(board.db, "You have one application in interviews.")
+    [row] = board.query("SELECT status, found FROM questions")
+    assert tuple(row) == ("answered", None)
 
 
 def test_an_answer_with_blocks_gets_a_card_with_a_close_button(board: Board) -> None:

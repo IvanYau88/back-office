@@ -3,7 +3,8 @@
 1. Small talk (`chat.small_talk`) gets its fixed reply from code: no model call, no tool.
 2. Otherwise the model plans the screen (`planner.plan_question`); a plan that fails its
    checks after the retries, or a refusal, runs no tool.
-3. Code runs the plan's read-only tools (`tools.run_tools`).
+3. Code runs the plan's read-only tools (`tools.run_tools`), and hands what they fetched to
+   `on_found`, so The Hub can show it while the reply is written.
 4. The model writes the first-person reply from what they fetched (`planner.write_reply`),
    kept only if every number, date, and name in it is in that data.
 """
@@ -52,6 +53,7 @@ def answer_question(
     where: Where,
     item_ref: str,
     think: bool | None = None,
+    on_found: Callable[[Plan, list[Data]], None] | None = None,
 ) -> Outcome:
     chat = small_talk(question)
     if chat is not None:
@@ -62,6 +64,8 @@ def answer_question(
     if planned.model_error or plan is None or not plan.answerable:
         return Outcome(planned=planned)
     data = run_tools(brain, plan, where)
+    if on_found is not None:
+        on_found(plan, data)
     reply = write_reply(
         client, run, skills.reply, question, data, item_ref=f"{item_ref}:reply", think=think
     )
