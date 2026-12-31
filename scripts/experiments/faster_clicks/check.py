@@ -137,7 +137,11 @@ def real(goals):
         for top in look.tops():  # none was open before, so these are the test's own
             said = look.inside(top.window, browser=False, dialog=True)
             shown = next(
-                (x for x in [*said.said, *(c.name for c in said.controls)] if "display" in x.lower()),
+                (
+                    x
+                    for x in [*said.said, *(c.name for c in said.controls)]
+                    if "display" in x.lower()
+                ),
                 str(said.said)[:80],
             )
             subprocess.run(
