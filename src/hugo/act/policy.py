@@ -3,6 +3,7 @@
 - `may_use`: the windows Show me where refuses (`point/policy.py`), and also the programs that
   can run commands, manage files, or change Windows itself, or that are another assistant.
 - `wants_doing`: whether what the owner typed to Ask Hugo is a task for their PC, not a question.
+- `goes_on`: whether what they typed right after a task goes on with that task.
 - `needs_yes`: why a step waits for the owner's yes, or None. A web page can call a button
   anything, so in a browser every button waits but those that only look or move around.
 
@@ -103,6 +104,29 @@ def wants_doing(text: str) -> bool:
     """Whether the owner typed a task ("open Discord"), by its first verb. Code decides, so
     no model ever starts one, and a question goes to Ask Hugo's planner as always."""
     return _DO.match(text.strip()) is not None and _ASKS.search(text) is None
+
+
+# After a task, what goes on with it: another thing to do, or a sum. Not enough on its own.
+_MORE = re.compile(
+    _BEFORE + r"(?:and |also |next )*(?:please )?"
+    r"(?:work ?out|calculate|compute|add|subtract|multiply|divide|do(?! (?:i|we|you|they|my)\b)"
+    r"|put|write|draw|set|make|change|clear|save|send|search|pick|try|zoom|undo|times|plus|minus"
+    r"|divided by)\b[\s:,]*\S",
+    re.IGNORECASE,
+)
+_SUM = re.compile(
+    r"\d\s*(?:x|\*|\+|times?|plus|minus|divided by|multiplied by)\s*\d|\d\s[-/]\s\d", re.IGNORECASE
+)
+_OPENS = re.compile(_BEFORE + r"(?:re)?(?:open|launch)\b", re.IGNORECASE)
+
+
+def goes_on(text: str) -> bool:
+    """Whether what the owner typed right after a task goes on in the window it used. Opening a
+    program starts afresh, and what Ask Hugo answers itself stays a question."""
+    line = text.strip()
+    if _OPENS.match(line) or _ASKS.search(line):
+        return False
+    return wants_doing(line) or _MORE.match(line) is not None or _SUM.search(line) is not None
 
 
 def may_use(window: Window) -> bool:

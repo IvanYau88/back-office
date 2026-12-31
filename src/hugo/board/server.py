@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlencode
 
-from hugo.act.policy import wants_doing
+from hugo.act.policy import goes_on, wants_doing
 from hugo.act.store import (
     ACT_SKILL,
     OPEN,
@@ -105,6 +105,7 @@ from hugo.screens.store import (
     add_question,
     conversations,
     current_conversation,
+    last_task,
     new_conversation,
     question,
     thread,
@@ -663,31 +664,31 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
 
         def _ask(self, form: dict[str, str]) -> tuple[int | None, tuple[str, str] | None]:
             """Store a free question and its event; the worker answers it, never the board.
-            What the owner typed as a task for their PC (`wants_doing`) starts as one, and a
-            typed "stop" stops the one under way."""
+            What the owner typed as a task for their PC (`wants_doing`) starts as one, as does
+            what goes on with the task just before it (`goes_on`), and a typed "stop" stops the
+            one under way."""
             text = form.get("text", "")
             try:
                 if _STOP.fullmatch(text) and (open_task := self._open_task()) is not None:
                     self._task_post("/do/stop", {"task": str(open_task.id)})
                     return None, None
-                if wants_doing(text):
-                    with app.brain() as brain, brain.run(ACT_SKILL, dry_run=False) as run:
-                        now, chat = app.clock(), _number(form.get("conversation"))
-                        with brain.transaction():  # the task and its place in the chat, or none
-                            task = add_task(brain, run, text, now=now)
-                            asked = add_question(
-                                brain, run, text, now=now, conversation=chat, task=task
-                            )
+                now, chat = app.clock(), _number(form.get("conversation"))
+                with app.brain() as brain:
+                    after = last_task(brain, chat, now=now) if goes_on(text) else None
+                if after is not None or wants_doing(text):
+                    with (
+                        app.brain() as brain,
+                        brain.run(ACT_SKILL, dry_run=False) as run,
+                        brain.transaction(),  # the task and its place in the chat, or none
+                    ):
+                        task = add_task(brain, run, text, now=now, after=after)
+                        asked = add_question(
+                            brain, run, text, now=now, conversation=chat, task=task
+                        )
                     app.wake_worker()
                     return asked, None
                 with app.brain() as brain, brain.run(ASK_SKILL, dry_run=False) as run:
-                    asked = add_question(
-                        brain,
-                        run,
-                        text,
-                        now=app.clock(),
-                        conversation=_number(form.get("conversation")),
-                    )
+                    asked = add_question(brain, run, text, now=now, conversation=chat)
             except ValueError as exc:
                 return None, ("bad", str(exc).capitalize() + ".")
             app.wake_worker()

@@ -1,10 +1,11 @@
 """Measure the screen planner on a written question set: `hugo screens eval`.
 
-A set is a JSON list in `evals/screen-questions/`: dev to tune on, and test, held out, to run
-once. Each question names the tools a correct plan must use (an inner list means any one of
-them), or says it must be refused. With `--db`, the tools run on that file and a plan with a
-summary block writes its summary, so the summary checks are measured too: give it a throwaway
-copy of a made-up world, never the real `state.db`.
+A set is a JSON list in `evals/screen-questions/`: dev to tune on, test, held out, to run once,
+and follow, whose questions come after others (`before`). Each question names the tools a
+correct plan must use (an inner list means any one of them), or says it must be refused. With
+`--db`, the tools run on that file and a plan with a summary block writes its summary, so the
+summary checks are measured too: give it a throwaway copy of a made-up world, never the real
+`state.db`.
 """
 
 import json
@@ -20,6 +21,7 @@ from hugo.brain.store import Brain
 from hugo.model.client import DecisionStatus, ModelClient
 from hugo.screens.answer import Outcome, Skills, answer_question
 from hugo.screens.catalog import TOOLS
+from hugo.screens.follow import leans
 from hugo.screens.planner import PLAN_SKILL, REPLY_SKILL
 from hugo.screens.provenance import is_sender_problem
 from hugo.screens.tools import Where
@@ -39,6 +41,7 @@ class Question:
     tools: tuple[tuple[str, ...], ...]  # each entry: any one of these tools
     refuse: bool
     chat: bool = False  # small talk: code answers it, with no plan
+    before: tuple[str, ...] = ()  # what was asked just before, oldest first
 
 
 def load_questions(path: Path) -> list[Question]:
@@ -58,7 +61,10 @@ def load_questions(path: Path) -> list[Question]:
         chat = bool(item.get("chat", False))
         if [refuse, chat, bool(tools)].count(True) != 1:
             raise ScreenEvalError(f"{item['id']} must be refused, be small talk, or name tools")
-        found.append(Question(item["id"], item["group"], item["question"], tools, refuse, chat))
+        before = tuple(item.get("before", ()))
+        found.append(
+            Question(item["id"], item["group"], item["question"], tools, refuse, chat, before)
+        )
     return found
 
 
@@ -175,6 +181,7 @@ def run_eval(
                 where=where,
                 item_ref=f"eval:{q.id}",
                 think=think,
+                before=q.before if leans(asked) else (),
             )
             result = _result(q, outcome)
             result.heard = heard

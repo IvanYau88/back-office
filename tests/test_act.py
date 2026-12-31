@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 
 from hugo.act.job import SAME, ActJob
-from hugo.act.policy import may_open, may_use, needs_yes, site_address, wants_doing
+from hugo.act.policy import goes_on, may_open, may_use, needs_yes, site_address, wants_doing
 from hugo.act.store import (
     ACT_SKILL,
     CHECK_SKILL,
@@ -799,3 +799,104 @@ def test_a_task_typed_in_the_chat_shows_there_and_takes_its_answers(
     assert "I think that&#x27;s done, in 2 steps. This is how the window looks now." in page
     assert "Send" not in page.partition('id="strip"')[2].partition("composer")[0]
     assert "/do/picture?task=1" in board.request("GET", f"{chat}&all=1")[2]
+
+
+def test_what_follows_a_task_goes_on_with_it(board: Board) -> None:  # noqa: F811
+    board.sign_in()
+    chat = board.post("/ask", text="open calculator")[1]["Location"]
+    with sqlite3.connect(board.db) as conn:
+        conn.execute("UPDATE tasks SET status = 'finished', done_at = '2026-12-16T09:16:00Z'")
+    board.post("/ask", text="workout 12 time 7", conversation="1")
+    made = [(r[0], json.loads(r[1])) for r in board.query("SELECT kind, payload FROM events")]
+    assert chat
+    assert made[-2:] == [("do_task", {"task": 1}), ("do_task", {"task": 2, "after": 1})]
+
+
+def test_only_what_goes_on_with_a_task_does() -> None:
+    for text in (
+        "workout 12 time 7",
+        "work out 12 times 7",
+        "what's 12 x 7?",
+        "now add 5",
+        "plus 5",
+        "and then do 8 times 9",
+        "do the same with 9 times 9",
+        "press Clear",
+        "ok now type North corner",
+    ):
+        assert goes_on(text), text
+    for text in (
+        "What needs me today?",
+        "What about Roth?",
+        "do I have any interviews?",
+        "How is my portfolio doing?",
+        "Send my latest email to Sam",
+        "Any headlines from 12/30?",
+        "Show my job applications by stage",
+        "thanks",
+        "open Paint",
+    ):
+        assert not goes_on(text), text
+
+
+@pytest.mark.parametrize("why", ["question", "new topic", "old", "new chat", "between"])
+def test_anything_else_after_a_task_is_a_question(
+    board: Board,  # noqa: F811
+    why: str,
+) -> None:
+    board.sign_in()
+    board.post("/ask", text="open calculator")
+    with sqlite3.connect(board.db) as conn:
+        conn.execute("UPDATE tasks SET status = 'finished', done_at = '2026-12-16T09:16:00Z'")
+        if why == "old":
+            conn.execute("UPDATE questions SET created_at = '2026-01-01T00:00:00Z'")
+    if why == "new chat":
+        board.post("/ask/new")
+    if why == "between":
+        board.post("/ask", text="What needs me today?")
+    text = {"question": "What needs me today?", "new topic": "How is my portfolio doing?"}
+    board.post("/ask", text=text.get(why, "work out 12 times 7"))
+    kinds = [r[0] for r in board.query("SELECT kind FROM events ORDER BY id")]
+    assert kinds[-1] == "ask_question"
+    assert kinds.count("do_task") == 1
+
+
+@pytest.mark.parametrize("still", ["there", "reused", "worker restarted"])
+def test_a_task_that_goes_on_starts_in_the_window_of_the_last_one(
+    world: tuple[Brain, AppConfig], still: str
+) -> None:
+    brain, config = world
+    desk = plant()
+    ollama = FakeOllama(
+        answers=[
+            json.dumps(a)
+            for a in (GO_TO, press("Light"), DONE, checked("done"), press("Water"), step("stuck"))
+        ]
+    )
+    client = ModelClient(
+        make_backend(model_config(ollama, name=ollama.name)),
+        max_retries=0,
+        boundary_key=TEST_KEY,
+        brain=brain,
+        traces=TraceWriter(config.paths.data_dir / "traces"),
+    )
+
+    def job() -> ActJob:
+        return ActJob(
+            config, open_model=lambda _: client, desk=desk, clock=lambda: NOW, sleep=lambda _: None
+        )
+
+    worker = job()
+    with brain.run(ACT_SKILL, dry_run=False) as run:
+        first = add_task(brain, run, "press the light", now=NOW)
+        worker(brain, run, [events(brain)[-1]], earlier=[])
+        add_task(brain, run, "now water it", now=NOW, after=first)
+        if still == "reused":  # the number now belongs to a window of another program
+            desk.windows = [Top(replace(PLAN, process="paint"), 0, False)]
+        event = [e for e in events(brain) if e.kind == EventKind.DO_TASK][-1]
+        (job() if still == "worker restarted" else worker)(brain, run, [event], earlier=[])
+    asked = ollama.chats[4]["messages"][-1]["content"]
+    assert '"earlier_goal"' in asked
+    assert "press the light" in asked
+    # Otherwise the model has to choose the window first, so a press there is refused.
+    assert names(desk) == (["Light", "Water"] if still == "there" else ["Light"])

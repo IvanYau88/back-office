@@ -57,6 +57,7 @@ This file is the project's committed home for project-intrinsic agent knowledge:
   A reply line shows only a stored reply, so nothing the model wrote appears before its checks pass.
   The card shows sooner: `questions.found` holds what code fetched while the reply is written, and never the model's words.
   `catalog`, `tools`, `render`, and `store` are the board's side and never import `hugo.model`; the skill's schema must equal `catalog.plan_schema()`.
+  A question that leans on the last one (`screens/follow.py` `leans`, code) also shows the planner the owner's last one or two questions, never an answer; one that stands alone is planned alone.
   The skill loader keeps only numbered lines of a Steps section, so anything the model must read there, such as the catalog, is a numbered step.
   `hugo screens eval` measures the planner on `evals/screen-questions/` against a made-up world (`uv run python -m tests.board_demo --world DIR`), never the real `state.db`.
 - Notes (`src/hugo/notes/`): the job only proposes, and only the owner keeps a line, which the schema enforces for lines from mail.
@@ -72,7 +73,7 @@ This file is the project's committed home for project-intrinsic agent knowledge:
   A window's plain text goes only to `skills/act-check.md`, which can answer nothing but done, not done, or cannot tell; never give it to the step skill.
   All scripts of a task share one PowerShell (`point/windows.py` `Session`), so a script never uses `exit` and disposes the pictures it makes.
   A task that a dead worker left is ended, never run again.
-  Typed to Ask Hugo, a task starts by its first verb (`wants_doing`, code, never the planner), and its question's answer holds only the task's id (`Answer.task`).
+  Typed to Ask Hugo, a task starts by its first verb (`wants_doing`, code, never the planner), or because it goes on with the task just before it in the chat (`goes_on`, code), and its question's answer holds only the task's id (`Answer.task`).
   `act/view.py` hands the board pictures of the working window through `$XDG_RUNTIME_DIR`, which is memory: take one only of windows `_look` just allowed, and never put one in `data/`, a log, a trace, or a model call.
   Try it only on your own test windows, with a `Desk` whose `tops` returns nothing else.
 - The worker reads `skills/*.md` fresh on each run but keeps its Python in memory, and the board reads `static/` live: after changing a skill together with code, restart the services at once.

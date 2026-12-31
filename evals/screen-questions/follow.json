@@ -1,0 +1,15 @@
+[
+  {"id": "f01", "group": "leans", "before": ["What is in my brokerage account?"], "question": "What about Roth?", "tools": ["holdings"]},
+  {"id": "f02", "group": "leans", "before": ["How many promos did I get this week?"], "question": "And newsletters?", "tools": ["emails"]},
+  {"id": "f03", "group": "leans", "before": ["Chart my portfolio value over the last 6 months"], "question": "Just the last month", "tools": ["value_history"]},
+  {"id": "f04", "group": "leans", "before": ["What has amazon sent me?"], "question": "What was the latest one?", "tools": ["emails"]},
+  {"id": "f05", "group": "leans", "before": ["Show my job applications by stage"], "question": "Which of those have an offer?", "tools": ["applications"]},
+  {"id": "f06", "group": "leans", "before": ["What are my holdings?", "What about Roth?"], "question": "And my brokerage account?", "tools": ["holdings"]},
+  {"id": "f07", "group": "leans", "before": ["Any news about VTI?"], "question": "How about VXUS?", "tools": ["headlines"]},
+  {"id": "f08", "group": "topic", "before": ["What is in my brokerage account?"], "question": "And what needs me today?", "tools": ["waiting"]},
+  {"id": "f09", "group": "topic", "before": ["What are my holdings?"], "question": "Also, is the worker running?", "tools": ["runtime_status"]},
+  {"id": "f10", "group": "topic", "before": ["What has amazon sent me?"], "question": "What's my Sharpe ratio?", "tools": ["metrics"]},
+  {"id": "f11", "group": "topic", "before": ["Show my job applications by stage"], "question": "What's my latest email?", "tools": ["emails"]},
+  {"id": "f12", "group": "topic", "before": ["Any news about VTI?"], "question": "And the weather?", "refuse": true, "tools": []},
+  {"id": "f13", "group": "topic", "before": ["What has amazon sent me?"], "question": "Delete those", "refuse": true, "tools": []}
+]

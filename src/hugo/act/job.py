@@ -90,6 +90,7 @@ class ActJob:
         self._clock = clock
         self._sleep = sleep
         self._view = View(config.paths.state_db)
+        self._last = (0, 0, "")  # the task done last, and the window it ended in with its program
 
     def __call__(
         self, brain: Brain, run: Run, events: Sequence[Event], *, earlier: Sequence[str]
@@ -100,12 +101,13 @@ class ActJob:
             if task is None or task.status not in OPEN:
                 continue
             counts["tasks"] += 1
-            status = self._do(brain, run, task)
+            after = get_task(brain, int(str(event.payload.get("after", 0))))
+            status = self._do(brain, run, task, after)
             finish_task(brain, run, task.id, status, now=self._clock())
             counts["finished"] += status is TaskStatus.FINISHED
         return JobResult(counts=counts)
 
-    def _do(self, brain: Brain, run: Run, task: Task) -> TaskStatus:
+    def _do(self, brain: Brain, run: Run, task: Task, after: Task | None) -> TaskStatus:
         started = self._clock()
         if task.status is not TaskStatus.PENDING:  # a worker died in it: never press again
             return TaskStatus.FAILED
@@ -117,7 +119,13 @@ class ActJob:
             work = _Work(
                 self._config, self._desk, brain, run, task, model, self._clock, self._sleep, show
             )
-            return work.go(started)
+            if after is not None:
+                work.earlier = after.goal
+                work.start_in(*(self._last[1:] if self._last[0] == after.id else (0, "")))
+            try:
+                return work.go(started)
+            finally:
+                self._last = (task.id, work.handle, work.process)
         except _EndError as end:
             if end.status is TaskStatus.BLOCKED:
                 show.drop()  # it would pass for how the task ended
@@ -179,6 +187,7 @@ class _Work:
     last: tuple[int, ...] = ()  # the control used last, and how often in a row
     row: int = 0
     programs: list[tuple[str, str]] | None = None
+    earlier: str = ""  # the goal just before, when this one goes on with it
     ahead: list[Mapping[str, Any]] = field(default_factory=list)  # steps planned after this one
     # The windows and controls the model saw as it planned them.
     saw: _Seen = field(default_factory=lambda: ([], set()))
@@ -186,6 +195,11 @@ class _Work:
     sight: tuple[object, ...] = ()  # everything the last look read
     touched: bool = False  # the last step should have changed something
     refused: bool = False  # the check at the end has said no before
+
+    def start_in(self, handle: int, process: str) -> None:
+        """Go on in this window, if it is still that program's: Windows uses numbers again."""
+        if any((t.window.handle, t.window.process) == (handle, process) for t in self.desk.tops()):
+            self.handle, self.process = handle, process
 
     def go(self, started: datetime) -> TaskStatus:
         self._tell("Looking at your windows")
@@ -344,6 +358,7 @@ class _Work:
     ) -> Mapping[str, Any] | None:
         payload = {
             "goal": self.task.goal,
+            **({"earlier_goal": self.earlier} if self.earlier else {}),
             "done_so_far": self.done[-MAX_HISTORY:],
             "window": here.window.title if here is not None else "",
             "controls": {str(n): s.label for n, s in enumerate(spots, 1)},

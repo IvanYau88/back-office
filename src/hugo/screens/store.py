@@ -8,16 +8,17 @@ raw_log, and the outbox carry only its id.
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from hugo.brain.store import Actor, Brain, LogKind, Run
-from hugo.runtime.clock import iso
+from hugo.runtime.clock import iso, parse_iso
 from hugo.runtime.store import EventKind, add_event
 from hugo.screens.catalog import check_question
 from hugo.screens.tools import Data
 
 INVALID_PLAN = "invalid_plan"
+FRESH = timedelta(minutes=30)  # nothing goes on with what was typed longer ago
 ASK_SKILL = "screen-plan"  # the run a question is asked and answered in
 
 
@@ -168,6 +169,18 @@ def _asked_in(brain: Brain, conversation: int) -> bool:
         "SELECT 1 FROM questions WHERE conversation_id = ? LIMIT 1", (conversation,)
     )
     return found.fetchone() is not None
+
+
+def last_task(brain: Brain, conversation: int | None, *, now: datetime) -> int | None:
+    """The task this conversation ended with, if it is from the last half hour."""
+    row = brain.conn.execute(
+        "SELECT id FROM questions WHERE conversation_id = ? ORDER BY id DESC LIMIT 1",
+        (conversation or current_conversation(brain),),
+    ).fetchone()
+    last = None if row is None else question(brain, int(row[0]))
+    if last is None or last.answer is None or parse_iso(last.created_at) < now - FRESH:
+        return None
+    return last.answer.task
 
 
 def thread(brain: Brain, conversation: int) -> list[Question]:
@@ -323,6 +336,7 @@ __all__ = [
     "add_question",
     "conversations",
     "current_conversation",
+    "last_task",
     "new_conversation",
     "pending",
     "question",

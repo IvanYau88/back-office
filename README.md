@@ -460,6 +460,8 @@ For your phone, [`deploy/README.md`](deploy/README.md) explains Tailscale: the b
 Hugo answers in the first person, with a short reply first and the cards that back it below; the model designs the screen, and code fills in every fact.
 - Small talk (a greeting, thanks, "testing", "what can you do?") gets a fixed first-person reply from code (`screens/chat.py`), with no model call, when every word in it is small talk.
 - Ask Hugo shows the current conversation as a thread; "New chat" starts another, and the History menu (top left) reopens a past one. Each question belongs to a row of `conversations`.
+- A question that leans on the last one, such as "What about Roth?", is planned with the owner's last one or two questions beside it, if they are from the last half hour (`screens/follow.py`).
+  One that stands alone is planned alone, so a new topic is never mixed with the old one.
 - The board stores the question in the `questions` table and adds an `ask_question` event; the event and `raw_log` carry only the question's id.
   The board never calls the model.
 - The worker plans it with one call (`skills/screen-plan.md`), which sees only the question and the catalog: blocks (stat tiles, table, line chart, bar chart, stacked bar, item list, pipeline, comparison) and typed tools (the last sort, emails by label, sender or date, what waits on you, the runtime, applications, holdings, value history, metrics, screen matches, headlines).
@@ -475,7 +477,7 @@ Hugo answers in the first person, with a short reply first and the cards that ba
   A call speaks the same reply.
   Neither call's answer is copied into `raw_log`, only its keys.
 
-Measure the planner on the written question sets in `evals/screen-questions/` (dev to tune on, test held out) against a throwaway made-up world:
+Measure the planner on the written question sets in `evals/screen-questions/` (dev to tune on, test held out, follow for questions that lean on an earlier one) against a throwaway made-up world:
 
 ```
 uv run python -m tests.board_demo --world /tmp/hub-world      # writes /tmp/hub-world/data/state.db
@@ -521,6 +523,7 @@ Those lists called every control a button, so real programs may do a little bett
 
 The owner types a task to Ask Hugo, such as "Open Calculator and work out 12 times 7", and Hugo works through it in the programs on their PC.
 A line that starts with open, click, press, type, or a like word is a task (`act/policy.py` `wants_doing`); everything else is a question, as before.
+A line typed within half an hour of a task, such as "work out 12 times 7" after "open calculator", goes on with it in the same window when it asks to do something or is a sum (`goes_on`); a question stays a question, and a call never starts a task.
 The Do it for me page takes tasks too.
 The worker waits in the background and starts a task only when the owner asks, from the PC, a laptop, or the phone.
 

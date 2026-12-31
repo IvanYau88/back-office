@@ -23,6 +23,7 @@ from hugo.runtime.store import Event
 from hugo.screens.answer import Skills, answer_question
 from hugo.screens.catalog import Plan
 from hugo.screens.chat import chat_reply
+from hugo.screens.follow import just_before
 from hugo.screens.planner import PLAN_SKILL, REPLY_SKILL
 from hugo.screens.store import (
     ASK_SKILL,
@@ -30,6 +31,7 @@ from hugo.screens.store import (
     Answer,
     Block,
     pending,
+    question,
     store_answer,
     store_found,
     store_refusal,
@@ -107,8 +109,17 @@ class AskJob:
             def found(plan: Plan, data: list[Data], asked: int = question_id) -> None:
                 store_found(brain, run, asked, _answer(plan, data))
 
+            asked = question(brain, question_id)
             outcome = answer_question(
-                brain, model, run, skills, text, where=where, item_ref=ref, on_found=found
+                brain,
+                model,
+                run,
+                skills,
+                text,
+                where=where,
+                item_ref=ref,
+                on_found=found,
+                before=just_before(brain, asked) if asked is not None else (),
             )
             if outcome.planned is not None and outcome.planned.decision.attempts:
                 first = outcome.planned.decision.attempts[0].reply
