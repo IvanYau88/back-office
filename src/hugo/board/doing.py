@@ -24,6 +24,10 @@ _SAYS = {
     TaskStatus.FAILED: "Something went wrong after {steps}, so I stopped.",
 }
 _LATE = "I was busy with something else and could not start in time. Ask me again."
+_NOWHERE = (
+    "I couldn't start on that: I found no program I may use for it. "
+    "I leave email, banks, passwords, files, and terminals alone."
+)
 _PICTURE = " This is how the window looks now."
 _POINTER = (
     '<svg class="ptr" id="live-ptr" viewBox="0 0 24 24" aria-hidden="true">'
@@ -63,6 +67,8 @@ def task_says(doing: Doing) -> str:
         waited = parse_iso(task.done_at) - parse_iso(task.created_at)
         if waited > timedelta(seconds=LATE_S):
             return _LATE
+    if task.status is TaskStatus.STUCK and not task.steps:
+        return _NOWHERE
     said = _SAYS[task.status].format(steps=steps(task.steps))
     return said + (_PICTURE if doing.picture and not doing.open else "")
 

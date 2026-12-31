@@ -260,6 +260,8 @@ def test_the_model_can_only_type_the_owners_words_and_use_what_is_there(
         step("open", text="evil.example.com"),
         step("window", number=2),
     ]
+    # "open Discord" while it is open: the owner still wants to see it.
+    assert do(world, FakeDesk(), [DONE])[0] is TaskStatus.STUCK
     for answer in bad:
         desk = FakeDesk()
         assert do(world, desk, [GO_TO, answer])[0] is TaskStatus.STUCK
@@ -528,6 +530,17 @@ def test_pictures_are_dropped_when_the_window_changed_or_became_refused(
     assert do(world, desk, [GO_TO, press("Reminders")])[0] is TaskStatus.BLOCKED
     assert desk.shots == [(7,)]
     assert view.picture(2) is None
+
+
+def test_a_window_that_is_closed_leaves_no_picture(world: tuple[Brain, AppConfig]) -> None:
+    class Closes(FakeDesk):
+        def act(self, *args: Any, **kwargs: Any) -> bool:
+            self.windows = []
+            return True
+
+    desk = Closes()
+    assert do(world, desk, [GO_TO, press("Reminders"), DONE])[0] is TaskStatus.FINISHED
+    assert not View(world[1].paths.state_db).has(1)
 
 
 def test_only_the_newest_pictures_are_kept(world: tuple[Brain, AppConfig]) -> None:
