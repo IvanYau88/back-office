@@ -28,7 +28,7 @@ from hugo.board.page import (
 )
 from hugo.board.views import RESCUED, Decision, Hub, Job
 from hugo.brief.store import MorningBrief
-from hugo.money.view import ALL, MoneyPage, cash_label, dollars, percent
+from hugo.money.view import ALL, MoneyPage, cash_label, percent, whole
 
 BIG_MOVE = 0.02  # a day's portfolio change, as a share, that leads the headline
 PREVIEWS = 4  # items "Waiting on you" shows in full
@@ -236,7 +236,7 @@ def _brief_money(brief: MorningBrief) -> str:
     if brief.day_change is not None and brief.day_return is not None:
         tone = "good" if brief.day_change > 0 else "bad" if brief.day_change < 0 else ""
         change = (
-            f'<p class="chg {tone}">{_secret(_e(dollars(brief.day_change, sign=True)), "$•••")}'
+            f'<p class="chg {tone}">{_secret(_e(whole(brief.day_change, sign=True)), "$•••")}'
             f'<span class="pct">{_e(percent(brief.day_return, places=2, sign=True))}</span>'
             f'<span class="when">on {_e(_short(brief.close_day))}</span></p>'
         )
@@ -253,7 +253,7 @@ def _brief_money(brief: MorningBrief) -> str:
     )
     return (
         f'<h3 class="sub-h">{TOTAL}</h3>'
-        f'<div class="big">{_secret(_count(dollars(brief.value)))}'
+        f'<div class="big">{_secret(_count(whole(brief.value)))}'
         f"</div>{change}{stale}"
         '<h3 class="sub-h">Headlines on your holdings</h3>'
         + (
@@ -384,7 +384,7 @@ def _waiting_card(data: Hub, ctx: Context) -> str:
         f'<div class="wait-cols"><div><div class="big">{_count(str(total))}'
         f'<span class="unit">{"thing" if total == 1 else "things"}</span></div>'
         f'<p class="note">{_e(" and ".join(split))}</p>'
-        f"{_bar(segments, f'{total} things waiting, by kind')}{_keys(segments)}</div>"
+        f"{_keys(segments)}</div>"
         f'<div><h3 class="sub-h">First up</h3>{previews}</div></div>'
         f'<div class="card-f">{unseen}{review}</div>'
     )
@@ -447,14 +447,14 @@ def _portfolio_card(data: Hub, ctx: Context) -> str:
         body = '<p class="calm">The accounts are in. Values show after the first close.</p>'
         return _card("money", "Total money", body, link=("/money", "Open Money"), desk=desk)
     scope = page.scopes.get(ALL)
-    big = _secret(_count(dollars(page.value)))
+    big = _secret(_count(whole(page.value)))
     change = ""
     brief = page.brief
     move = day_move(page)
     if move is not None:
         tone = "good" if move > 0 else "bad" if move < 0 else ""
         cash = (
-            _secret(_e(dollars(brief.day_change, sign=True)), "$•••")
+            _secret(_e(whole(brief.day_change, sign=True)), "$•••")
             if brief is not None and brief.day_change is not None and brief.day_return == move
             else ""
         )
@@ -474,9 +474,9 @@ def _portfolio_card(data: Hub, ctx: Context) -> str:
     if scope is not None and scope.cash > 0:
         split = (
             f'<p class="split">Invested <b>'
-            f"{_secret(_e(dollars(page.value - scope.cash)), '$•••')}</b> "
+            f"{_secret(_e(whole(page.value - scope.cash)), '$•••')}</b> "
             f"· <span>{_e(cash_label(page.accounts))} "
-            f"<b>{_secret(_e(dollars(scope.cash)), '$•••')}</b></span></p>"
+            f"<b>{_secret(_e(whole(scope.cash)), '$•••')}</b></span></p>"
         )
     body = (
         f'<div class="big money-big">{big}{toggle}</div>{split}{change}{stale}'
@@ -566,7 +566,7 @@ def _jobs_card(data: Hub, ctx: Context) -> str:
         '<dl class="facts">'
         f"<div><dt>Updated this week</dt><dd>{recent}</dd></div>"
         f"<div><dt>Ended</dt><dd>{jobs.ended}</dd></div></dl>"
-        f"{_bar(segments, f'{len(jobs.open)} active applications by stage')}{_keys(segments)}"
+        f"{_keys(segments)}"
         f"{nxt}"
     )
     return _card("jobs", "Jobs", body, link=("/jobs", "Open Jobs"), desk=desk)

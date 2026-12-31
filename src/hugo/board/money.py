@@ -546,7 +546,7 @@ def forms(page: MoneyPage, csrf: str, today: str, view: str = "all") -> str:
         "<h3>Add an account</h3>"
         + field("name", "Name, in words", extra=' maxlength="40" placeholder="Brokerage"')
         + f'<label><span>Kind</span><select name="kind">{kinds}</select></label>'
-        '<p class="hint">Never an account number.</p>'
+        '<p class="hint">Never an account number</p>'
         '<button class="btn small" type="submit">Add account</button></form>'
     )
     if not page.accounts:
