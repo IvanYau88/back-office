@@ -19,7 +19,6 @@ from hugo.board.views import (
     Decision,
     Hub,
     Job,
-    Jobs,
     MailRow,
     TriageRun,
     Waiting,
@@ -110,6 +109,7 @@ ICONS = {
     '<path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
     "mic-off": '<path d="M3 3l18 18M9 9v2a3 3 0 0 0 5.1 2.1M15 9.3V6a3 3 0 0 0-5.7-1.3"/>'
     '<path d="M5 11a7 7 0 0 0 11.5 5.4M19 11a7 7 0 0 1-.6 2.8M12 18v3"/>',
+    "dots": '<path d="M5 12h.01M12 12h.01M19 12h.01"/>',
     "x": '<path d="M6 6l12 12M18 6 6 18"/>',
     "status": '<circle cx="12" cy="12" r="2.5"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 '
     '1 0 8.4M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14"/>',
@@ -1292,55 +1292,6 @@ def _email_record(row: MailRow, ctx: Context) -> str:
         '<p class="fine">The first lines Hugo kept. Images are never loaded</p></div>'
         f'<div class="sheet-foot mail-foot">{foot}</div></section>'
     )
-
-
-# --- Jobs -------------------------------------------------------------------------------------
-
-
-def _next_cell(job: Job, jobs: Jobs) -> str:
-    days = job.days_to_next
-    if days is not None and days < 0:
-        return f'<span class="tag bad">{_plural(-days, "day")} overdue</span>'
-    if days is not None and job.next_step_due:
-        when = _due(job)
-        what = "Interview" if job.stage == "interviewing" else "Next step"
-        return f'<span class="sub-t">{what} {_e(when)}</span>'
-    if job.days_quiet >= jobs.quiet_days:
-        return f'<span class="sub-t">Quiet for {job.days_quiet} days</span>'
-    return '<span class="sub-t muted">None set</span>'
-
-
-def jobs_page(data: Hub, ctx: Context) -> str:
-    jobs = data.jobs
-    lead = _plural(len(jobs.open), "open application")
-    if jobs.ended:
-        lead += f", {jobs.ended} ended"
-    if not jobs.open:
-        main = (
-            "<h1>Jobs</h1>"
-            f'<p class="lead">{_e(lead)}. Hugo adds applications from recruiting mail, or run '
-            "<code>hugo jobs add</code>.</p>"
-        )
-        return shell("Jobs - The Hub", "jobs", data, ctx, main)
-    stage_class = {"interviewing": "key", "offer": "good"}
-    body = "".join(
-        "<tr>"
-        f"<td>{_e(j.company)}</td>"
-        f'<td class="sub">{_e(j.role) if j.role else "<span class=muted>No role given</span>"}</td>'
-        f'<td><span class="tag {stage_class.get(j.stage, "")}">'
-        f"{_e(STAGE_NAMES[j.stage])}</span></td>"
-        f'<td class="sub">{_next_cell(j, jobs)}</td>'
-        f'<td class="stamp">{_e(day(j.last_activity, ctx.zone))}</td>'
-        "</tr>"
-        for j in jobs.open
-    )
-    main = (
-        "<h1>Jobs</h1>"
-        f'<p class="lead">{_e(lead)}</p>'
-        '<div class="table"><table><thead><tr><th>Company</th><th>Role</th><th>Stage</th>'
-        f"<th>Next</th><th>Last news</th></tr></thead><tbody>{body}</tbody></table></div>"
-    )
-    return shell("Jobs - The Hub", "jobs", data, ctx, main)
 
 
 # --- Money ------------------------------------------------------------------------------------

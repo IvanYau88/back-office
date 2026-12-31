@@ -43,6 +43,7 @@ from hugo.act.store import (
     tasks,
 )
 from hugo.board.home import home_page
+from hugo.board.jobs import jobs_page
 from hugo.board.mailday import day_links, mail_day, mail_day_page, parse_day
 from hugo.board.notes import notes_page
 from hugo.board.page import (
@@ -53,7 +54,6 @@ from hugo.board.page import (
     ask_page,
     decisions_page,
     email_page,
-    jobs_page,
     login_page,
     money_page,
     settings_page,
@@ -74,6 +74,8 @@ from hugo.brain.db import BrainError
 from hugo.brain.store import Brain
 from hugo.brief.store import load as load_brief
 from hugo.config import AppConfig, check_board_address
+from hugo.jobsearch.commands import JOBS_SKILL
+from hugo.jobsearch.store import JobsError, owner_edit, undo_stage
 from hugo.learn.corrections import CorrectionError, correct, review_items
 from hugo.mail.policy import MailPolicyError
 from hugo.mail.received import load_day
@@ -103,6 +105,7 @@ from hugo.screens.store import (
     question,
     thread,
 )
+from hugo.screens.tools import STAGE_TITLES
 from hugo.secret import Secret
 from hugo.voice.client import VoiceClient
 from hugo.voice.files import DEFAULT_VOICE, VOICES, installed_voices
@@ -138,6 +141,7 @@ SECURITY_HEADERS = {
 }
 _CARD = re.compile(r"[ame][1-9]\d{0,9}")
 _DECISION = re.compile(r"/decisions/(?P<kind>[ame])(?P<id>[1-9]\d{0,9})")
+_JOB = re.compile(r"/jobs/(?P<id>[1-9]\d{0,9})(?P<undo>/undo)?")
 _NOTE = re.compile(r"/notes/(?P<id>[1-9]\d{0,9})")
 _EMAIL = re.compile(r"/email/(?P<id>[1-9]\d{0,9})")
 PAGES = (
@@ -195,6 +199,7 @@ class Session:
     csrf: str
     created: float
     flash: tuple[str, str] | None = None
+    moved: int | None = None  # the application just moved, for the Jobs page's Undo
     later: list[str] = field(default_factory=list)  # deck cards put off, oldest first
 
 
@@ -463,6 +468,8 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                         picked=_number(args.get("n")),
                         mail=note_mail(brain),
                     )
+            if path == "/jobs":
+                moved, session.moved = session.moved, None
             if path == "/decisions":
                 return decisions_page(
                     data,
@@ -485,7 +492,7 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                     if one_day is None
                     else mail_day_page(data, ctx, one_day)
                 ),
-                "/jobs": lambda: jobs_page(data, ctx),
+                "/jobs": lambda: jobs_page(data, ctx, moved=moved),
                 "/money": lambda: money_page(data, ctx, account=args.get("account")),
                 "/settings": lambda: settings_page(
                     data,
@@ -552,9 +559,10 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                     self._plain(HTTPStatus.NOT_FOUND, "not found\n")
 
         def _record_post(self, session: Session, path: str, form: dict[str, str]) -> bool:
-            """A form on one email, on the notes, or on Show me where. False when the path is
-            none of them."""
+            """A form on one email, one application, the notes, or Show me where. False when
+            the path is none of them."""
             email, note = _EMAIL.fullmatch(path), _NOTE.fullmatch(path)
+            job = _JOB.fullmatch(path)
             if email is not None:
                 # "Not right" on a sorted email: the owner's label, as a correction.
                 # Nothing moves; it is the same path as a label decision.
@@ -562,6 +570,9 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                 with app.brain() as brain:
                     session.flash = self._label(brain, message_id, form.get("choice", ""))
                 self._redirect(f"/email?m={message_id}")
+            elif job is not None:
+                self._move_job(session, int(job.group("id")), form, undo=bool(job.group("undo")))
+                self._redirect("/jobs")
             elif note is not None or path == "/notes/add":
                 shown, session.flash = self._note(note, form)
                 self._redirect(f"/notes?n={shown}" if shown else "/notes")
@@ -579,6 +590,25 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
             else:
                 return False
             return True
+
+        def _move_job(
+            self, session: Session, app_id: int, form: dict[str, str], *, undo: bool
+        ) -> None:
+            """The owner moves an application to another stage, or takes the last move back."""
+            session.moved = None
+            try:
+                with app.brain() as brain, brain.run(JOBS_SKILL, dry_run=False) as run:
+                    if undo:
+                        moved = undo_stage(brain, run, app_id)
+                        said = f"{moved.company} is back in {STAGE_TITLES[moved.stage]}."
+                    else:
+                        moved = owner_edit(brain, run, app_id, stage=form.get("stage", ""))
+                        said = f"Moved {moved.company} to {STAGE_TITLES[moved.stage]}."
+                        session.moved = moved.id
+            except JobsError as exc:
+                session.flash = ("bad", f"Not moved: {exc}.")
+            else:
+                session.flash = ("good", said)
 
         def _task_post(self, path: str, form: dict[str, str]) -> tuple[str, str] | None:
             """Ask for a task, stop it, or answer the step that waits. Hugo's worker acts."""

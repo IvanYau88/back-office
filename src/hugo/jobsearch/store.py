@@ -421,7 +421,45 @@ def owner_edit(brain: Brain, run: Run, app_id: int, **fields: str | None) -> App
                     for k, v in changes.items()
                     if k != "notes"
                 },
+                # what `undo_stage` puts back
+                **(
+                    {"old_stage": app.stage, "old_stage_set": app.owner_set.get("stage")}
+                    if "stage" in changes
+                    else {}
+                ),
             },
+        )
+    return application(brain, app.id)
+
+
+def undo_stage(brain: Brain, run: Run, app_id: int) -> Application:
+    """Take back the owner's last stage change, as if it never was: whose word the stage was
+    comes back too, so an email from before it can still move the application. Refused once the
+    stage has changed again, or was already put back."""
+    app = live_application(brain, app_id)
+    with brain.transaction():
+        row = brain.conn.execute(
+            "SELECT data FROM raw_log WHERE item_ref = ? AND kind = ? "
+            "AND (json_extract(data, '$.old_stage') IS NOT NULL "
+            "OR json_extract(data, '$.change') = 'stage_undone') ORDER BY id DESC LIMIT 1",
+            (f"application:{app.id}", LogKind.CORRECTION),
+        ).fetchone()
+        last = json.loads(row["data"]) if row else {}
+        if last.get("new_stage") != app.stage or "stage" not in app.owner_set:
+            raise JobsError("there is no stage change to undo")
+        owner_set = {k: v for k, v in app.owner_set.items() if k != "stage"}
+        if last["old_stage_set"]:
+            owner_set["stage"] = last["old_stage_set"]
+        brain.conn.execute(
+            "UPDATE applications SET stage = ?, owner_set = ?, updated_at = ? WHERE id = ?",
+            (last["old_stage"], json.dumps(owner_set, sort_keys=True), now_iso(), app.id),
+        )
+        brain.log(
+            run,
+            LogKind.CORRECTION,
+            Actor.OWNER,
+            item_ref=f"application:{app.id}",
+            data={"change": "stage_undone", "from": app.stage, "to": last["old_stage"]},
         )
     return application(brain, app.id)
 
