@@ -9,6 +9,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from html import escape
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from hugo.board import money
@@ -20,7 +21,6 @@ from hugo.board.views import (
     Decision,
     Hub,
     Job,
-    Jobs,
     MailRow,
     TriageRun,
     Waiting,
@@ -31,6 +31,7 @@ from hugo.runtime.clock import parse_iso
 from hugo.screens.catalog import CAN_ANSWER, MAX_QUESTION
 from hugo.screens.render import answer_html, card_html, card_title, reply_text
 from hugo.screens.store import Conversation, Question
+from hugo.screens.tools import STAGE_TITLES
 from hugo.voice.files import DEFAULT_VOICE, Voice
 
 LABEL_NAMES = {
@@ -111,6 +112,7 @@ ICONS = {
     '<path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
     "mic-off": '<path d="M3 3l18 18M9 9v2a3 3 0 0 0 5.1 2.1M15 9.3V6a3 3 0 0 0-5.7-1.3"/>'
     '<path d="M5 11a7 7 0 0 0 11.5 5.4M19 11a7 7 0 0 1-.6 2.8M12 18v3"/>',
+    "dots": '<path d="M5 12h.01M12 12h.01M19 12h.01"/>',
     "x": '<path d="M6 6l12 12M18 6 6 18"/>',
     "status": '<circle cx="12" cy="12" r="2.5"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 '
     '1 0 8.4M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14"/>',
@@ -825,8 +827,11 @@ def _hugo_page(data: Hub, ctx: Context, view: AskView) -> str:
     live = next((q for q in view.thread if (d := view.doing(q)) is not None and d.open), None)
     working = last is not None and last.status == "pending" and last.event_status != "needs_owner"
     mood = ""
+    asked = next((q for q in reversed(view.thread[-2:]) if _with_careerops(q)), None)
     if working and not data.worker_alive:
         words = "waiting for the worker, which is not running"
+    elif asked is not None and (asked is last or not working):
+        words = "waiting for Career Ops"
     elif working:
         data = replace(data, running=max(data.running, 1))
         words, mood = "thinking · writing the reply", ' data-mood="thinking"'
@@ -835,7 +840,11 @@ def _hugo_page(data: Hub, ctx: Context, view: AskView) -> str:
         words = "working on your PC"
     else:
         words = hugo_words(data)
-    pending = f' data-pending="{last.id}"' if working and last is not None else ""
+    # The question board.js watches: the newest, else one that CareerOps still works on.
+    watched = last if working else asked
+    pending = f' data-pending="{watched.id}"' if watched is not None else ""
+    if watched is not None and watched is asked:
+        pending += " data-slow"
     shown = view.thread[-2:]
     # Whose card it is: a question asked meanwhile does not hide how the task ended.
     shows = live or next((q for q in shown if _ended_after(view.doing(q), last)), last)
@@ -865,7 +874,7 @@ def _hugo_page(data: Hub, ctx: Context, view: AskView) -> str:
         data,
         ctx,
         main,
-        refresh=ASK_REFRESH if working or live is not None else None,
+        refresh=ASK_REFRESH if watched is not None or live is not None else None,
         scripted=True,
     )
 
@@ -936,7 +945,9 @@ def _exchange(asked: Question, ctx: Context, doing: Doing | None, *, old: bool, 
     shown until its checks pass."""
     me = f'<div class="r me"><span>{_e(asked.text)}</span></div>'
     work = ""
-    if asked.status == "pending":
+    if _with_careerops(asked):
+        said, work, when = CAREEROPS_ASKED, " work", ""
+    elif asked.status == "pending":
         failed = asked.event_status == "needs_owner"
         said = (
             "I couldn't answer: the local model did not reply after my retries. "
@@ -972,6 +983,10 @@ def _result_card(asked: Question, ctx: Context, doing: Doing | None) -> str:
     task, the window Hugo works in."""
     if doing is not None:
         return task_card(doing, question=asked.id, csrf=ctx.csrf, close=_icon("x"))
+    if asked.answer is not None and asked.answer.job:
+        return _job_card(asked, asked.answer.job, ctx)
+    if asked.answer is not None and asked.answer.career:
+        return "" if asked.status == "pending" else _career_card(asked, asked.answer.career, ctx)
     blocks = card_html(asked)
     if blocks is None:
         return ""
@@ -984,6 +999,95 @@ def _result_card(asked: Question, ctx: Context, doing: Doing | None) -> str:
         f'<p class="stamp">figures from state.db on this PC · {_e(when)}</p>'
         f"{blocks}</section>"
     )
+
+
+def _job_card(asked: Question, job: Mapping[str, Any], ctx: Context) -> str:
+    """An application the owner moved, with Undo, or the ones to choose from. The company and
+    the role may be an email's words, so they stand here, escaped, and not in the reply."""
+    if not job.get("apps"):
+        return ""
+    which = job["kind"] == "which"
+    here = f'<input type="hidden" name="csrf" value="{_e(ctx.csrf)}">' + (
+        f'<input type="hidden" name="conversation" value="{asked.conversation_id}">'
+    )
+    to = STAGE_TITLES[job["to"]]
+    rows = "".join(
+        f"<li><div><b>{_e(a['company'])}</b><span>{_e(a['role'] or 'No role given')}</span>"
+        f"<span>{STAGE_TITLES[a['stage']]}{'' if which else f' to {to}'}</span></div>"
+        f'<form method="post" action="/ask">{here}'
+        + (
+            f'<input type="hidden" name="pick" value="{a["id"]}">'
+            '<button class="btn small" type="submit" name="text" value="This one" '
+            f'aria-label="Move {_e(a["company"])}, {_e(a["role"])}">This one</button>'
+            if which
+            else '<button class="btn small" type="submit" name="text" value="Undo">Undo</button>'
+        )
+        + "</form></li>"
+        for a in job["apps"]
+    )
+    return (
+        f'<section class="rcard jobs" id="rcard" aria-labelledby="rcard-t" data-q="{asked.id}">'
+        '<button class="x" type="button" id="rcard-x" aria-label="Close the card" '
+        f'title="Close (Esc)">{_icon("x")}</button>'
+        f'<h2 id="rcard-t">{f"Move to {to}" if which else f"Moved to {to}"}</h2>'
+        f'<ul class="jrows">{rows}</ul>'
+        '<p class="jlink"><a class="more-link" href="/jobs">Open Jobs</a></p></section>'
+    )
+
+
+CAREEROPS_ASKED = (
+    "I passed your words on to Career Ops. Its answer shows here when it's done, which can take "
+    "a few minutes."
+)
+
+
+def _with_careerops(asked: Question) -> bool:
+    return asked.status == "pending" and asked.answer is not None and bool(asked.answer.career)
+
+
+def _career_card(asked: Question, career: Mapping[str, Any], ctx: Context) -> str:
+    """CareerOps' answer, as Claude wrote it and marked as Claude's: text only, never a link or
+    markup of its own. Under it what it changed on the board, with Undo, and a box to answer it."""
+    csrf = f'<input type="hidden" name="csrf" value="{_e(ctx.csrf)}">'
+    when = clock(asked.answered_at or asked.created_at, ctx)
+    rows = "".join(
+        f"<li><div><b>{_e(j['company'])}</b><span>{_e(j['role'] or 'No role given')}</span>"
+        f"<span>{_e(_career_move(j))}</span></div>"
+        f'<form method="post" action="/jobs/{int(j["id"])}/undo">{csrf}'
+        f'<input type="hidden" name="report" value="{asked.id}">'
+        f'<button class="btn small" type="submit" aria-label="Undo {_e(j["company"])}">Undo'
+        "</button></form></li>"
+        for j in career["changed"]
+    ) + "".join(
+        f"<li><div><b>{_e(j['company'])}</b><span>{_e(j['role'] or 'No role given')}</span>"
+        f"<span>Left in {STAGE_TITLES[j['from']]}, where you put it. Career Ops says "
+        f"{STAGE_TITLES[j['to']]}.</span></div></li>"
+        for j in career["kept"]
+    )
+    board = f'<h3>On your Jobs board</h3><ul class="jrows">{rows}</ul>' if rows else ""
+    said = f'<div class="claude">{_e(career["text"])}</div>' if career["text"] else ""
+    return (
+        f'<section class="rcard career" id="rcard" aria-labelledby="rcard-t" data-q="{asked.id}">'
+        '<button class="x" type="button" id="rcard-x" aria-label="Close the card" '
+        f'title="Close (Esc)">{_icon("x")}</button>'
+        '<h2 id="rcard-t">Career Ops</h2>'
+        f'<p class="stamp">written by Claude in your Career Ops chat · {_e(when)}</p>'
+        f'<div class="cbody" tabindex="0" role="group" aria-label="The answer">{said}{board}'
+        f'<p class="jlink"><a class="more-link" href="/jobs">Open Jobs</a>'
+        f'<a class="more-link" href="{_e(career["link"])}" rel="noopener noreferrer">'
+        "Open the chat</a></p></div>"
+        f'<form class="careply" method="post" action="/ask">{csrf}'
+        f'<input type="hidden" name="conversation" value="{asked.conversation_id}">'
+        '<input type="hidden" name="to" value="careerops">'
+        '<input name="text" placeholder="Reply to Career Ops" aria-label="Reply to Career Ops" '
+        f'maxlength="{MAX_QUESTION}" autocomplete="off" required>'
+        '<button class="btn small" type="submit">Send</button></form></section>'
+    )
+
+
+def _career_move(job: Mapping[str, Any]) -> str:
+    to = STAGE_TITLES[job["to"]]
+    return f"{STAGE_TITLES[job['from']]} to {to}" if job["from"] else f"Added to {to}"
 
 
 def _askbar(view: AskView, ctx: Context) -> str:
@@ -1055,7 +1159,10 @@ def _thread(view: AskView, data: Hub, ctx: Context) -> tuple[str, int | None]:
 def _turn(asked: Question, ctx: Context, doing: Doing | None, *, first: bool) -> str:
     """One question and its answer; `first` when it opens the conversation."""
     ask = f'<div class="ask">{_e(asked.text)}</div>'
-    if asked.status == "pending":
+    career = asked.answer.career if asked.answer is not None else None
+    if _with_careerops(asked):
+        body = f"<p>{_e(CAREEROPS_ASKED)}</p>"
+    elif asked.status == "pending":
         failed = asked.event_status == "needs_owner"
         body = (
             "<p>I couldn't answer: the local model did not reply after my retries. "
@@ -1066,10 +1173,19 @@ def _turn(asked: Question, ctx: Context, doing: Doing | None, *, first: bool) ->
     elif doing is not None:
         shot = f'<p class="did">{task_picture(doing.task)}</p>' if doing.picture else ""
         body = f"<p>{_e(task_says(doing))}</p>{shot}"
+    elif asked.answer is not None and asked.answer.job:
+        body = f'<p class="reply">{_e(asked.summary or "")}</p>'
+    elif career:
+        body = f'<p class="reply">{_e(asked.summary or "")}</p>'
+        if career["text"]:
+            body += f'<div class="claude">{_e(career["text"])}</div>'
     else:
         body = answer_html(asked, first=first)
     when = clock(asked.answered_at or asked.created_at, ctx)
-    if asked.answer is not None and asked.answer.chat:
+    if career:
+        source = "asked in" if asked.status == "pending" else "written by Claude in"
+        source += " your Career Ops chat"
+    elif asked.answer is not None and (asked.answer.chat or asked.answer.job):
         source = "a reply written by code"
     elif doing is not None:
         source = "done on your PC"
@@ -1327,55 +1443,6 @@ def _email_record(row: MailRow, ctx: Context) -> str:
         '<p class="fine">The first lines Hugo kept. Images are never loaded</p></div>'
         f'<div class="sheet-foot mail-foot">{foot}</div></section>'
     )
-
-
-# --- Jobs -------------------------------------------------------------------------------------
-
-
-def _next_cell(job: Job, jobs: Jobs) -> str:
-    days = job.days_to_next
-    if days is not None and days < 0:
-        return f'<span class="tag bad">{_plural(-days, "day")} overdue</span>'
-    if days is not None and job.next_step_due:
-        when = _due(job)
-        what = "Interview" if job.stage == "interviewing" else "Next step"
-        return f'<span class="sub-t">{what} {_e(when)}</span>'
-    if job.days_quiet >= jobs.quiet_days:
-        return f'<span class="sub-t">Quiet for {job.days_quiet} days</span>'
-    return '<span class="sub-t muted">None set</span>'
-
-
-def jobs_page(data: Hub, ctx: Context) -> str:
-    jobs = data.jobs
-    lead = _plural(len(jobs.open), "open application")
-    if jobs.ended:
-        lead += f", {jobs.ended} ended"
-    if not jobs.open:
-        main = (
-            "<h1>Jobs</h1>"
-            f'<p class="lead">{_e(lead)}. Hugo adds applications from recruiting mail, or run '
-            "<code>hugo jobs add</code>.</p>"
-        )
-        return shell("Jobs - The Hub", "jobs", data, ctx, main)
-    stage_class = {"interviewing": "key", "offer": "good"}
-    body = "".join(
-        "<tr>"
-        f"<td>{_e(j.company)}</td>"
-        f'<td class="sub">{_e(j.role) if j.role else "<span class=muted>No role given</span>"}</td>'
-        f'<td><span class="tag {stage_class.get(j.stage, "")}">'
-        f"{_e(STAGE_NAMES[j.stage])}</span></td>"
-        f'<td class="sub">{_next_cell(j, jobs)}</td>'
-        f'<td class="stamp">{_e(day(j.last_activity, ctx.zone))}</td>'
-        "</tr>"
-        for j in jobs.open
-    )
-    main = (
-        "<h1>Jobs</h1>"
-        f'<p class="lead">{_e(lead)}</p>'
-        '<div class="table"><table><thead><tr><th>Company</th><th>Role</th><th>Stage</th>'
-        f"<th>Next</th><th>Last news</th></tr></thead><tbody>{body}</tbody></table></div>"
-    )
-    return shell("Jobs - The Hub", "jobs", data, ctx, main)
 
 
 # --- Money ------------------------------------------------------------------------------------

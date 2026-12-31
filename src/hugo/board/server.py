@@ -49,6 +49,7 @@ from hugo.act.store import (
 from hugo.act.view import View
 from hugo.board.doing import Doing, task_line, task_state
 from hugo.board.home import home_page
+from hugo.board.jobs import jobs_page
 from hugo.board.mailday import day_links, mail_day, mail_day_page, parse_day
 from hugo.board.notes import notes_page
 from hugo.board.page import (
@@ -59,7 +60,6 @@ from hugo.board.page import (
     ask_page,
     decisions_page,
     email_page,
-    jobs_page,
     login_page,
     money_page,
     settings_page,
@@ -79,7 +79,16 @@ from hugo.board.voice import (
 from hugo.brain.db import BrainError
 from hugo.brain.store import Brain
 from hugo.brief.store import load as load_brief
+from hugo.careerops.desk import CAREER_SKILL, ask_careerops
+from hugo.careerops.words import for_careerops
 from hugo.config import AppConfig, check_board_address
+from hugo.jobsearch.commands import JOBS_SKILL
+from hugo.jobsearch.store import (
+    JobsError,
+    owner_edit,
+    undo_report,
+    undo_stage,
+)
 from hugo.learn.corrections import CorrectionError, correct, review_items
 from hugo.mail.policy import MailPolicyError
 from hugo.mail.received import load_day
@@ -100,8 +109,10 @@ from hugo.point.store import POINT_SKILL, PointError, add_point, points
 from hugo.runtime.actions import action, approve, reject
 from hugo.runtime.store import RUNTIME_SKILL, mark_shown, outbox
 from hugo.runtime.wake import wake, wake_path
+from hugo.screens.jobmove import job_move, may_be_move
 from hugo.screens.store import (
     ASK_SKILL,
+    Answer,
     add_question,
     conversations,
     current_conversation,
@@ -110,6 +121,7 @@ from hugo.screens.store import (
     question,
     thread,
 )
+from hugo.screens.tools import STAGE_TITLES
 from hugo.secret import Secret
 from hugo.voice.client import VoiceClient
 from hugo.voice.files import DEFAULT_VOICE, VOICES, installed_voices
@@ -146,6 +158,7 @@ SECURITY_HEADERS = {
 _STOP = re.compile(r"\W*(?:please )?(?:stop|cancel|no)(?: it| that| please)*\W*", re.IGNORECASE)
 _CARD = re.compile(r"[ame][1-9]\d{0,9}")
 _DECISION = re.compile(r"/decisions/(?P<kind>[ame])(?P<id>[1-9]\d{0,9})")
+_JOB = re.compile(r"/jobs/(?P<id>[1-9]\d{0,9})(?P<undo>/undo)?")
 _NOTE = re.compile(r"/notes/(?P<id>[1-9]\d{0,9})")
 _EMAIL = re.compile(r"/email/(?P<id>[1-9]\d{0,9})")
 PAGES = (
@@ -205,6 +218,7 @@ class Session:
     csrf: str
     created: float
     flash: tuple[str, str] | None = None
+    moved: int | None = None  # the application just moved, for the Jobs page's Undo
     later: list[str] = field(default_factory=list)  # deck cards put off, oldest first
 
 
@@ -221,6 +235,7 @@ class BoardApp:
     monotonic: Callable[[], float] = time.monotonic
     sessions: dict[str, Session] = field(default_factory=dict)
     failures: list[float] = field(default_factory=list)
+    careerops: bool = False  # whether the owner's CareerOps chat is connected
     lock: threading.Lock = field(default_factory=threading.Lock)
 
     def view(self) -> View:
@@ -476,6 +491,8 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                         picked=_number(args.get("n")),
                         mail=note_mail(brain),
                     )
+            if path == "/jobs":
+                moved, session.moved = session.moved, None
             if path == "/decisions":
                 return decisions_page(
                     data,
@@ -498,7 +515,7 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                     if one_day is None
                     else mail_day_page(data, ctx, one_day)
                 ),
-                "/jobs": lambda: jobs_page(data, ctx),
+                "/jobs": lambda: jobs_page(data, ctx, moved=moved),
                 "/money": lambda: money_page(data, ctx, account=args.get("account")),
                 "/settings": lambda: settings_page(
                     data,
@@ -565,9 +582,10 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                     self._plain(HTTPStatus.NOT_FOUND, "not found\n")
 
         def _record_post(self, session: Session, path: str, form: dict[str, str]) -> bool:
-            """A form on one email, on the notes, or on Show me where. False when the path is
-            none of them."""
+            """A form on one email, one application, the notes, or Show me where. False when
+            the path is none of them."""
             email, note = _EMAIL.fullmatch(path), _NOTE.fullmatch(path)
+            job = _JOB.fullmatch(path)
             if email is not None:
                 # "Not right" on a sorted email: the owner's label, as a correction.
                 # Nothing moves; it is the same path as a label decision.
@@ -575,6 +593,9 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                 with app.brain() as brain:
                     session.flash = self._label(brain, message_id, form.get("choice", ""))
                 self._redirect(f"/email?m={message_id}")
+            elif job is not None:
+                self._move_job(session, int(job.group("id")), form, undo=bool(job.group("undo")))
+                self._redirect("/jobs")
             elif note is not None or path == "/notes/add":
                 shown, session.flash = self._note(note, form)
                 self._redirect(f"/notes?n={shown}" if shown else "/notes")
@@ -593,6 +614,30 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
             else:
                 return False
             return True
+
+        def _move_job(
+            self, session: Session, app_id: int, form: dict[str, str], *, undo: bool
+        ) -> None:
+            """The owner moves an application to another stage, or takes the last move back."""
+            session.moved = None
+            try:
+                with app.brain() as brain, brain.run(JOBS_SKILL, dry_run=False) as run:
+                    if undo:
+                        report = _number(form.get("report"))  # the CareerOps answer to undo
+                        moved = (
+                            undo_report(brain, run, app_id, question=report)
+                            if report
+                            else undo_stage(brain, run, app_id)
+                        )
+                        said = f"{moved.company} is back in {STAGE_TITLES[moved.stage]}."
+                    else:
+                        moved = owner_edit(brain, run, app_id, stage=form.get("stage", ""))
+                        said = f"Moved {moved.company} to {STAGE_TITLES[moved.stage]}."
+                        session.moved = moved.id
+            except JobsError as exc:
+                session.flash = ("bad", f"Not moved: {exc}.")
+            else:
+                session.flash = ("good", said)
 
         def _task_post(self, path: str, form: dict[str, str]) -> tuple[str, str] | None:
             """Ask for a task, stop it, or answer the step that waits. Hugo's worker acts."""
@@ -664,15 +709,24 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
 
         def _ask(self, form: dict[str, str]) -> tuple[int | None, tuple[str, str] | None]:
             """Store a free question and its event; the worker answers it, never the board.
-            What the owner typed as a task for their PC (`wants_doing`) starts as one, as does
-            what goes on with the task just before it (`goes_on`), and a typed "stop" stops the
-            one under way."""
+            What is for CareerOps (`for_careerops`, or a reply on its card) goes to it: typed
+            words only, as a call never comes here. What the owner typed as a task for their PC
+            (`wants_doing`) starts as one, as does what goes on with the task just before it
+            (`goes_on`), and a typed "stop" stops the one under way."""
             text = form.get("text", "")
             try:
                 if _STOP.fullmatch(text) and (open_task := self._open_task()) is not None:
                     self._task_post("/do/stop", {"task": str(open_task.id)})
                     return None, None
                 now, chat = app.clock(), _number(form.get("conversation"))
+                moved = self._job_said(text, form) if form.get("to") != "careerops" else None
+                if moved is not None:
+                    return moved, None
+                if app.careerops and (form.get("to") == "careerops" or for_careerops(text)):
+                    with app.brain() as brain, brain.run(CAREER_SKILL, dry_run=False) as run:
+                        asked = ask_careerops(brain, run, text, now=now, conversation=chat)
+                    app.wake_worker()
+                    return asked, None
                 with app.brain() as brain:
                     after = last_task(brain, chat, now=now) if goes_on(text) else None
                 if after is not None or wants_doing(text):
@@ -693,6 +747,26 @@ def make_handler(app: BoardApp) -> type[BaseHTTPRequestHandler]:
                 return None, ("bad", str(exc).capitalize() + ".")
             app.wake_worker()
             return asked, None
+
+        def _job_said(self, text: str, form: dict[str, str]) -> int | None:
+            """Move an application the owner typed about, and store what was said, or None when
+            it is about something else. Typed words only: a call stores its question elsewhere."""
+            pick, chat = _number(form.get("pick")), _number(form.get("conversation"))
+            with app.brain() as brain:
+                before = thread(brain, chat or current_conversation(brain) or 0)
+                answer = before[-1].answer if before else None
+                last = answer.job if answer else None
+                if not may_be_move(text, last, pick):
+                    return None
+                with brain.run(JOBS_SKILL, dry_run=False) as run, brain.transaction():
+                    said = job_move(brain, run, text, last=last, pick=pick)
+                    if said is None:
+                        return None
+                    done = Answer("stack", [], job=said.job or {"kind": "said"})
+                    now = app.clock()
+                    return add_question(
+                        brain, run, text, now=now, conversation=chat, done=done, said=said.text
+                    )
 
         def _open_task(self) -> Task | None:
             with app.brain() as brain:

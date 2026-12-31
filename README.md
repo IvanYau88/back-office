@@ -436,7 +436,14 @@ To run both as services, and keep WSL awake for them, follow `deploy/README.md`.
   A free question goes to the worker, which plans a screen for it (see "Ask Hugo's screen plans" below); the reply line says "Working…" until the checked reply is stored, then shows it word by word.
 - **A call:** the phone button on Ask Hugo starts a hands-free call (hold it, or the microphone, instead to ask one question): say a question, pause, and Hugo answers on screen and aloud, then listens again.
   It needs the voice service, `uv run hugo voice serve`, and only asks; [`docs/voice.md`](docs/voice.md) has the setup and measurements.
-- **Email** and **Jobs:** the last triage run as a table with label filters, and open applications with stage, next step, overdue and quiet ones.
+- **Jobs:** a board with a column per stage and a card per application; ended ones are folded in the last column.
+  Drag a card to another column, or use its "..." menu from a phone or the keyboard; Undo takes the last move back as if it never was.
+  A move is your own edit, as `hugo jobs set` makes, so it wins over Hugo's tracking until a newer email brings news.
+  In Ask Hugo, type "move Acme to interviewing" and code moves it, with no model call; if several match, Hugo asks which one, and "undo" takes it back.
+  A voice call never moves anything.
+- **CareerOps:** type "ask career ops to find new grad jobs in Houston" and Hugo passes your words on to your own Claude Code chat, shows its answer marked as Claude's, and updates the Jobs board from it, with Undo.
+  It is off until you set it up, and it is the one thing that leaves this PC; [`docs/careerops.md`](docs/careerops.md) says what does and how.
+- **Email:** the last triage run as a table with label filters.
   Today and Yesterday on Email list one day's mail as important, not important, and not sorted yet (`/email?day=YYYY-MM-DD` for any day).
   `uv run hugo mail received --day YYYY-MM-DD` reads the inbox and spam folder read-only and stores that day's senders, subjects, and times in `data/received/`, so mail Hugo has not sorted shows too; it uses no model.
 - **Settings:** your name, the mailbox, the time zone, and the appearance (Dark, Light, or Match system), which this browser keeps; nothing new goes in `state.db`.
@@ -702,6 +709,7 @@ src/hugo/
   notes/                    the owner's notes: the store, the nightly proposals, the Markdown files
   point/                    Show me where: the window policy, the look, the rings, and the worker's job
   act/                      Do it for me: the policy, the steps, the Windows scripts, and the worker's job
+  careerops/                the owner's Claude chat for job hunting: what goes out, what comes back, the worker's side
   screens/                  Ask Hugo's screen plans: catalog, tools, planner, render, and the worker's job
   voice/                    a call on The Hub: the voice service, speech, the board's client, spoken replies
   wiring.py                 build the model, mail, and Discord clients from the config

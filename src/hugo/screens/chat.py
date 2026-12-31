@@ -196,7 +196,8 @@ REPLIES = {
     Chat.CAPABILITIES: (
         "I can tell you what came in by mail, how last night's sort went, where your job "
         "applications stand, and how your money is doing. Type open and a program's name, and "
-        "I open it on your PC and click through what you ask while you watch."
+        "I open it on your PC and click through what you ask while you watch. Type move, a "
+        "company, and a stage, and I move it."
     ),
 }
 

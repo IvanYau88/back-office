@@ -326,6 +326,29 @@ def test_owner_stage_wins_over_an_older_email_but_not_a_newer_one(tmp_path: Path
     assert (app.stage, app.company) == ("offer", "Fabrikam Ltd")  # the company stays the owner's
 
 
+def test_an_undone_stage_change_leaves_tracking_as_it_was(tmp_path: Path) -> None:
+    world = World(tmp_path, [])
+    app_id = _seed(world)
+    before = store.application(world.brain, app_id)
+    with world.owner_run() as run:
+        store.owner_edit(world.brain, run, app_id, stage="offer")
+        undone = store.undo_stage(world.brain, run, app_id)
+        assert (undone.stage, undone.owner_set) == (before.stage, before.owner_set)
+        with pytest.raises(store.JobsError, match="no stage change to undo"):
+            store.undo_stage(world.brain, run, app_id)
+    # An email from before the slip still moves it: undo left no word of the owner's behind.
+    world.ollama.answers += [json.dumps({"stage": "interviewing"})]
+    world.track(mail("u1", subject="Older news", sent_at="2026-12-02T00:00:00Z"))
+    assert store.application(world.brain, app_id).stage == "interviewing"
+    # And once an email has moved it on, there is nothing to undo.
+    with world.owner_run() as run:
+        store.owner_edit(world.brain, run, app_id, stage="offer")
+    world.ollama.answers += [json.dumps({"stage": "rejected"})]
+    world.track(mail("u2", subject="Newer news", sent_at="2099-01-01T00:00:00Z"))
+    with world.owner_run() as run, pytest.raises(store.JobsError, match="no stage change"):
+        store.undo_stage(world.brain, run, app_id)
+
+
 def test_owner_edits_are_logged_as_corrections(tmp_path: Path) -> None:
     world = World(tmp_path, [])
     app_id = _seed(world)

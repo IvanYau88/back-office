@@ -3,6 +3,7 @@ mailbox from `tests/board_world.py`; requests go through the real `http.client`.
 
 import ast
 import http.client
+import json
 import re
 import socket
 import threading
@@ -120,9 +121,11 @@ class Board:
             brain.close()
 
 
-def start(config: AppConfig, db: Path) -> Iterator[None]:
+def start(config: AppConfig, db: Path, *, careerops: bool = False) -> Iterator[None]:
     """Serve the board in a thread, as the command does."""
-    app = BoardApp(db_path=db, config=config, token=Secret(TOKEN), clock=lambda: NOW)
+    app = BoardApp(
+        db_path=db, config=config, token=Secret(TOKEN), clock=lambda: NOW, careerops=careerops
+    )
     server = serve(app)
     thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
     thread.start()
@@ -132,7 +135,9 @@ def start(config: AppConfig, db: Path) -> Iterator[None]:
     thread.join(5)
 
 
-def make_board(config: AppConfig, tmp_path: Path, *, allow_moves: bool) -> Iterator[Board]:
+def make_board(
+    config: AppConfig, tmp_path: Path, *, allow_moves: bool, careerops: bool = False
+) -> Iterator[Board]:
     port = free_port()
     config = replace(
         config,
@@ -144,7 +149,7 @@ def make_board(config: AppConfig, tmp_path: Path, *, allow_moves: bool) -> Itera
     brain = Brain.open(db)
     ids = seed(brain, now=NOW)
     brain.close()
-    for _ in start(config, db):
+    for _ in start(config, db, careerops=careerops):
         yield Board(config, db, ids, port)
 
 
@@ -644,14 +649,58 @@ def test_hugo_board_token_does_not_print_the_token_unless_asked(
     assert main(["--config", str(config_file), "board", "token"]) == 0
 
 
-def test_the_jobs_page_shows_stage_next_step_and_quiet_ones(board: Board) -> None:
+def test_the_jobs_page_has_a_column_per_stage_and_folds_ended_ones(board: Board) -> None:
     board.sign_in()
     _, _, page = board.request("GET", "/jobs")
-    assert "6 open applications, 2 ended" in page
-    assert "Tailspin" not in page  # ended
-    assert '<span class="tag bad">1 day overdue</span>' in page  # Fabrikam
-    assert "Quiet for 18 days" in page  # Contoso
-    assert page.index("Woodgrove Bank") < page.index("Northwind") < page.index("Fabrikam")
+    assert "6 open applications" in page
+    columns = re.findall(r'<section class="jcol.*?</section>', page, re.S)
+    named = [re.findall(r"<h3>(.*?)</h3>", c) for c in columns]
+    assert [len(n) for n in named] == [3, 1, 1, 1, 2]
+    assert named[1:4] == [["Fabrikam"], ["Northwind Traders"], ["Woodgrove Bank"]]
+    assert set(named[4]) == {"Tailspin Toys", "Adatum"}
+    assert "<details><summary" in columns[4]  # folded
+    assert '<p class="when bad">1 day overdue</p>' in columns[1]
+    assert '<p class="when warn">Quiet for 18 days</p>' in columns[0]  # Contoso
+
+
+def _stage(board: Board, company: str) -> tuple[str, dict[str, str]]:
+    row = board.query("SELECT stage, owner_set FROM applications WHERE company = ?", company)[0]
+    return row["stage"], json.loads(row["owner_set"])
+
+
+def test_the_owner_moves_an_application_and_takes_it_back(board: Board) -> None:
+    board.sign_in()
+    job = board.ids["Contoso"]
+    status, headers, _ = board.post(f"/jobs/{job}", stage="interviewing")
+    assert (status, headers["Location"]) == (303, "/jobs")
+    stage, owner_set = _stage(board, "Contoso")
+    assert stage == "interviewing"
+    assert "stage" in owner_set  # the owner's word, which wins over tracking
+    logged = board.query("SELECT actor, kind FROM raw_log WHERE data LIKE '%old_stage%'")
+    assert [tuple(r) for r in logged] == [("owner", "correction")]
+    _, _, page = board.request("GET", "/jobs")
+    assert "Moved Contoso to Interviewing." in page
+    assert f'action="/jobs/{job}/undo"' in page
+    assert f'action="/jobs/{job}/undo"' not in board.request("GET", "/jobs")[2]  # said once
+
+    board.post(f"/jobs/{job}/undo")
+    assert _stage(board, "Contoso") == ("applied", {})
+    assert "Contoso is back in Applied." in board.request("GET", "/jobs")[2]
+    board.post(f"/jobs/{job}/undo")  # nothing left to undo
+    assert "Not moved: there is no stage change to undo." in board.request("GET", "/jobs")[2]
+
+
+def test_a_job_moves_only_to_a_stage_and_only_with_the_token(board: Board) -> None:
+    board.sign_in()
+    job = board.ids["Contoso"]
+    for path in (f"/jobs/{job}", f"/jobs/{job}/undo"):
+        assert board.request("POST", path, {"csrf": "x", "stage": "offer"})[0] == 403
+    for bad in ("", "hired", "applied"):  # none, unknown, and where it is already
+        board.post(f"/jobs/{job}", stage=bad)
+        assert "Not moved: " in board.request("GET", "/jobs")[2]
+    board.post("/jobs/9999", stage="offer")
+    assert "there is no application 9999" in board.request("GET", "/jobs")[2]
+    assert _stage(board, "Contoso") == ("applied", {})
 
 
 def test_home_shows_last_night_waiting_and_areas(board: Board) -> None:

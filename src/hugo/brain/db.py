@@ -952,6 +952,39 @@ _TASKS_MIGRATION = (
     """
 )
 
+_CAREEROPS_MIGRATION = (
+    """
+    CREATE TABLE new_applications (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        company       TEXT NOT NULL CHECK (length(company) BETWEEN 1 AND 100),
+        role          TEXT NOT NULL DEFAULT '' CHECK (length(role) <= 120),
+        stage         TEXT NOT NULL CHECK (stage IN ('lead', 'applied', 'screening',
+                                                     'interviewing',
+                                                     'offer', 'rejected', 'withdrawn',
+                                                     'closed')),
+        source        TEXT NOT NULL CHECK (source IN ('mail', 'owner', 'careerops')),
+        first_seen    TEXT NOT NULL,
+        last_activity TEXT NOT NULL,
+        next_step_due TEXT CHECK (next_step_due IS NULL OR date(next_step_due) IS next_step_due),
+        notes         TEXT NOT NULL DEFAULT '' CHECK (length(notes) <= 500),
+        owner_set     TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(owner_set)),
+        merged_into   INTEGER REFERENCES applications (id),
+        run_id        TEXT NOT NULL REFERENCES runs (id),
+        updated_at    TEXT NOT NULL,
+        CHECK (merged_into IS NULL OR merged_into IS NOT id)
+    ) STRICT;
+    INSERT INTO new_applications SELECT id, company, role, stage, source, first_seen,
+        last_activity, next_step_due, notes, owner_set, merged_into, run_id, updated_at
+        FROM applications ORDER BY id;
+    """
+    + _keep_sequence("applications")
+    + """
+    DROP TABLE applications;
+    ALTER TABLE new_applications RENAME TO applications;
+    CREATE INDEX applications_stage ON applications (stage);
+    """
+)
+
 _MIGRATIONS: tuple[str, ...] = (
     # 1: the first schema.
     """
@@ -1395,6 +1428,10 @@ _MIGRATIONS: tuple[str, ...] = (
     """
     ALTER TABLE questions ADD COLUMN found TEXT CHECK (found IS NULL OR json_valid(found));
     """,
+    # 24: what CareerOps reports. `applications` takes the stage `lead`, a job found and not
+    # applied for, and the source `careerops`; rebuilt with every row and id kept. To go back to
+    # code from before it: move the leads to `closed`, then set `user_version` to 23.
+    _CAREEROPS_MIGRATION,
 )
 
 SCHEMA_VERSION = len(_MIGRATIONS)
