@@ -195,8 +195,8 @@ REPLIES = {
     Chat.THANKS: "You're welcome. I'm here whenever you want to ask something else.",
     Chat.CAPABILITIES: (
         "I can tell you what came in by mail, how last night's sort went, where your job "
-        "applications stand, and how your money is doing. I only look and tell; I can't send, "
-        "move, or buy anything."
+        "applications stand, and how your money is doing. Type open and a program's name, and "
+        "I open it on your PC and click through what you ask while you watch."
     ),
 }
 

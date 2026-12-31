@@ -2,6 +2,7 @@
 
 - `may_use`: the windows Show me where refuses (`point/policy.py`), and also the programs that
   can run commands, manage files, or change Windows itself, or that are another assistant.
+- `wants_doing`: whether what the owner typed to Ask Hugo is a task for their PC, not a question.
 - `needs_yes`: why a step waits for the owner's yes, or None. A web page can call a button
   anything, so in a browser every button waits but those that only look or move around.
 
@@ -65,7 +66,7 @@ _CAREFUL = re.compile(
     r"|log ?(?:in|out|off)|disconnect|unlink|block|report|apply|confirm|yes|agree|accept|allow"
     r"|approve|authori[sz]e|grant|continue|proceed|turn off|disable|stop|enrol?l|register"
     r"|get|wi-?fi|airplane mode|bluetooth|network|vpn|tailscale"
-    r"|run|execute|open file|upload|import|export|print|sync)\b",
+    r"|run|execute|open file|upload|import|export|print|sync|(?:voice|stage) channel)\b",
     re.IGNORECASE,
 )
 _OK = re.compile(r"\s*(?:ok|okay|done|finish)\s*", re.IGNORECASE)
@@ -76,6 +77,32 @@ _LOOKS_ONLY = re.compile(
     re.IGNORECASE,
 )
 _SITE = re.compile(r"(?:https?://)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?:/[a-z0-9._~/-]*)?", re.IGNORECASE)
+
+
+# What may come before the verb: "ok hugo, can you please open ...", "in Paint, click ...".
+_BEFORE = (
+    r"(?:(?:hey|hi|ok|okay|hugo|please|now|then|go ahead and|(?:can|could|would|will) you"
+    r"|i (?:want|need) you to|let.?s|try to)[\s,]+)*"
+    r"(?:(?:in|on) [^,?]{1,40}?,? )?(?:please )?"
+)
+_DO = re.compile(
+    _BEFORE + r"(?:re)?(?:open|launch|start|click|press|tap|type|select|choose|scroll|play|pause"
+    r"|mute|unmute|close|minimi[sz]e|maximi[sz]e|toggle|use|enter|go to|switch to|turn (?:on|off)"
+    r"|page down|fill (?:in|out)|do it for me)\b[\s:,]*\S",
+    re.IGNORECASE,
+)
+# Ask Hugo answers about these itself, and mail is never Hugo's to click through.
+_ASKS = re.compile(
+    r"\b(?:e-?mails?|inbox|spam|unread|job applications?|portfolio|holdings|(?:my|the) notes"
+    r"|(?:my|the) brief)\b",
+    re.IGNORECASE,
+)
+
+
+def wants_doing(text: str) -> bool:
+    """Whether the owner typed a task ("open Discord"), by its first verb. Code decides, so
+    no model ever starts one, and a question goes to Ask Hugo's planner as always."""
+    return _DO.match(text.strip()) is not None and _ASKS.search(text) is None
 
 
 def may_use(window: Window) -> bool:

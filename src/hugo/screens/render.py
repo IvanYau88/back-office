@@ -33,7 +33,8 @@ STACK_COLOURS = (
     "c-spam",
 )
 REFUSALS = {
-    "action": "I can only look things up and tell you; I can't do things for you from here.",
+    "action": "I can only look things up here. For something on your PC, type it starting with "
+    "open or click, such as: open Discord.",
     "no_data": "I don't keep any data that answers that.",
     "unclear": "I couldn't tell what you'd like to see.",
     INVALID_PLAN: "I couldn't plan an answer for that that passed my checks.",

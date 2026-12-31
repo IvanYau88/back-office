@@ -10,7 +10,9 @@ Each step is one round:
    words from the goal, a program is in the Start menu. What a screen says is untrusted text:
    it can at worst make Hugo choose a wrong control that code still allows.
 4. A step that may not be undone waits for the owner's yes on The Hub (`policy.needs_yes`).
-5. Windows does the step on that very control, found again by its id and name (`act.ps1`). The
+5. The Hub shows a picture of that window, taken only after step 1 allowed it, and a pointer
+   drawn on it where Hugo presses (`view.py`). The model never gets the picture.
+6. Windows does the step on that very control, found again by its id and name (`act.ps1`). The
    owner's mouse and keyboard are never used.
 
 The owner's stop is read before every step, and while one waits. A task starts only from the
@@ -22,11 +24,13 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
+from threading import Thread
 from typing import Any
 
 from hugo.act.policy import may_open, may_use, needs_yes, site_address
 from hugo.act.store import (
     ACT_SKILL,
+    LATE_S,
     OPEN,
     Task,
     TaskStatus,
@@ -34,6 +38,7 @@ from hugo.act.store import (
     get_task,
     progress,
 )
+from hugo.act.view import Showing, View
 from hugo.act.windows import FILL, PRESS, SCROLL, Desk, Top, WindowsDesk
 from hugo.brain.store import Brain, Run
 from hugo.config import AppConfig
@@ -47,12 +52,12 @@ from hugo.runtime.clock import parse_iso, system_clock
 from hugo.runtime.store import Event
 from hugo.skills.loader import load_skill
 
-LATE_S = 120
 MAX_STEPS = 30
 MAX_S = 600  # the worker does nothing else meanwhile, so a task cannot go on for ever
 YES_S = 180
 OPEN_S = 10
 SETTLE_S = 0.7
+END_S = 1.5  # before the last picture, for a program that is still drawing
 MAX_WINDOWS = 20
 MAX_HISTORY = 30
 _NAMES = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
@@ -78,6 +83,7 @@ class ActJob:
         self._desk = desk or WindowsDesk()
         self._clock = clock
         self._sleep = sleep
+        self._view = View(config.paths.state_db)
 
     def __call__(
         self, brain: Brain, run: Run, events: Sequence[Event], *, earlier: Sequence[str]
@@ -101,11 +107,14 @@ class ActJob:
             return TaskStatus.FAILED
         try:
             model = self._open_model(brain)
+            show = Showing(self._view, task.id)
             work = _Work(
-                self._config, self._desk, brain, run, task, model, self._clock, self._sleep
+                self._config, self._desk, brain, run, task, model, self._clock, self._sleep, show
             )
             return work.go(started)
         except _EndError as end:
+            if end.status is TaskStatus.BLOCKED:
+                self._view.drop(task.id)  # it would pass for how the task ended
             return end.status
         except ScreenError, ModelError:
             return TaskStatus.FAILED
@@ -140,7 +149,13 @@ class _Work:
     model: ModelClient
     clock: Callable[[], datetime]
     sleep: Callable[[float], None]
+    show: Showing
     handle: int = 0  # the window Hugo works in, or 0
+    process: str = ""  # its program
+    before: set[int] = field(default_factory=set)  # the windows there were before the step
+    pressed: str = ""  # the program of the control just used
+    taking: Thread | None = None  # the picture on its way
+    seen: list[Window] = field(default_factory=list)  # what the last look allowed, main first
     steps: int = 0
     done: list[str] = field(default_factory=list)
     asked: set[int] = field(default_factory=set)  # browsers that have built their tree
@@ -151,35 +166,97 @@ class _Work:
     def go(self, started: datetime) -> TaskStatus:
         self._tell("Looking at your windows")
         while self.steps < MAX_STEPS and (self.clock() - started).total_seconds() < MAX_S:
-            tops = [t for t in self.desk.tops() if may_use(t.window)]
-            here = next((t for t in tops if t.window.handle == self.handle), None)
-            spots = self._look(here) if here is not None else []
-            if here is None:
-                self.handle = 0
+            every = self.desk.tops()
+            tops = [t for t in every if may_use(t.window)]
+            self._follow(tops)
+            here = self._here(tops)
+            spots = self._look(here, every) if here is not None else []
+            self._start_picture()
             mains = [t for t in tops if not t.owner and t.window.title][:MAX_WINDOWS]
             step = self._choose(here, spots, mains)
+            self._end_picture()
             self._check_stop()
             if step is None:
                 return TaskStatus.STUCK
             if step["action"] in {"done", "stuck"}:
+                self._last_picture()
                 return TaskStatus.FINISHED if step["action"] == "done" else TaskStatus.STUCK
             self.steps += 1
-            self._step(step, here, spots, mains, {t.window.handle for t in tops})
+            self.before = {t.window.handle for t in tops}
+            self._step(step, here, spots, mains)
         return TaskStatus.STUCK
 
     # --- looking --------------------------------------------------------------------------
 
-    def _look(self, here: Top) -> list[_Spot]:
-        """What the window and its dialogs and menus show, the dialogs first."""
+    def _here(self, tops: list[Top]) -> Top | None:
+        """The window Hugo works in. A program that starts with a small window of its own, as
+        Discord does, goes on in its next one."""
+        here = next((t for t in tops if t.window.handle == self.handle), None)
+        shared = {*BROWSERS, "applicationframehost", ""}  # another window there is another matter
+        if here is None and self.process.lower() not in shared:
+            same = (t for t in tops if t.window.process == self.process and t.window.title)
+            here = next((t for t in same if not t.owner), None)
+        self.handle = here.window.handle if here is not None else 0
+        self.process = here.window.process if here is not None else ""
+        self.seen = []
+        return here
+
+    def _follow(self, tops: list[Top]) -> None:
+        """A window that the program opened after Hugo's press is where the work goes on."""
+        for top in tops if self.pressed else ():
+            window = top.window
+            fresh = window.handle not in self.before and not top.owner and window.title
+            if fresh and window.process == self.pressed:
+                self.handle = window.handle
+        self.pressed = ""
+
+    def _start_picture(self) -> None:
+        """The picture is taken while the model chooses, so the owner waits for neither."""
+        self.taking = Thread(target=self._picture, daemon=True)
+        self.taking.start()
+
+    def _end_picture(self) -> None:
+        if self.taking is not None:
+            self.taking.join()
+
+    def _picture(self) -> None:
+        """Show the owner the windows the last look allowed. One whose title changed since may
+        show another page by now, so that picture is thrown away and the next look decides."""
+        if not self.seen:
+            return
+        try:
+            shot = self.desk.shot(self.seen)
+        except ScreenError:
+            return  # only the picture is missing
+        if shot.titles == tuple(w.title for w in self.seen):
+            self.show.picture(shot.jpeg, shot.box)
+
+    def _last_picture(self) -> None:
+        self.sleep(END_S)
+        try:
+            every = self.desk.tops()
+            tops = [t for t in every if may_use(t.window)]
+            self._follow(tops)
+            here = self._here(tops)
+            if here is not None:
+                self._look(here, every)
+                self._picture()
+        except ScreenError:
+            return
+
+    def _look(self, here: Top, tops: list[Top]) -> list[_Spot]:
+        """What the window and its dialogs and menus show, the dialogs first. `tops` are all
+        windows: a dialog Hugo may not use must stop the task."""
         if here.minimized:
             self.desk.show(here.window)
+            tops = self.desk.tops()
         family, more = {here.window.handle}, True
-        tops = self.desk.tops()  # every one: a dialog Hugo may not use must stop the task
         while more:
             found = {t.window.handle for t in tops if t.owner in family} - family
             family |= found
             more = bool(found)
         spots: dict[tuple[int, ...], _Spot] = {}
+        allowed: list[Window] = []
         for top in sorted(
             (t for t in tops if t.window.handle in family), key=lambda t: t.owner == 0
         ):
@@ -198,10 +275,12 @@ class _Work:
                 )
             ):
                 raise _EndError(TaskStatus.BLOCKED)
+            allowed.insert(0, window)
             says = (window.title, *inside.said) if is_dialog else None
             for control in usable(inside.controls, window):
                 if control.can:
                     spots.setdefault(control.id, _Spot(window, control, says))
+        self.seen = allowed
         return list(spots.values())[:MAX_CONTROLS]
 
     # --- choosing -------------------------------------------------------------------------
@@ -298,11 +377,10 @@ class _Work:
         here: Top | None,
         spots: list[_Spot],
         mains: list[Top],
-        before: set[int],
     ) -> None:
         action, number, text = step["action"], int(step["number"]), str(step["text"])
         if action == "open":
-            self._open(text.strip(), before)
+            self._open(text.strip())
         elif action == "window":
             top = mains[number - 1]
             self.handle = top.window.handle
@@ -316,9 +394,9 @@ class _Work:
         elif action == "digits":
             self._enter(text.strip(), self._keys(text, spots))
         else:
-            self._touch(spots[number - 1], action, text, before)
+            self._touch(spots[number - 1], action, text)
 
-    def _touch(self, spot: _Spot, action: str, text: str, before: set[int]) -> None:
+    def _touch(self, spot: _Spot, action: str, text: str) -> None:
         name = spot.control.name
         self.row = self.row + 1 if spot.control.id == self.last else 1
         self.last = spot.control.id
@@ -333,19 +411,17 @@ class _Work:
             if full:
                 doing = f'Replace everything in "{name}" with "{words}"'
             did = f'typed "{words}" into "{name}"'
+        self.show.point(spot.control.box)
         if needs_yes(spot.window, spot.control, dialog=spot.dialog):
             where = f"{doing} in {spot.window.title[:80] or spot.window.process}"
             says = " ".join(" ".join(spot.dialog[1:]).split()) if spot.dialog else ""
             self._wait_for_yes(f"{where}, which says: {says}" if says else where)
         self._tell(doing)
+        self.show.click()
         worked = self.desk.act(spot.window, what, spot.control, words)
         self.done.append(did if worked else f'could not use "{name}"')
         self.sleep(SETTLE_S)
-        for top in self.desk.tops():  # a window the program just opened is where the work goes on
-            window = top.window
-            fresh = window.handle not in before and not top.owner and window.title
-            if fresh and window.process == spot.window.process and may_use(window):
-                self.handle = window.handle
+        self.pressed = spot.window.process
 
     def _enter(self, number: str, keys: list[_Spot]) -> None:
         """Code presses the digits, because the model loses count of the zeros in 1000."""
@@ -354,12 +430,14 @@ class _Work:
             self._wait_for_yes(f"{doing} in {keys[0].window.title[:80]}")
         for key in keys:
             self._tell(doing)
+            self.show.point(key.control.box)
+            self.show.click()
             if not self.desk.act(key.window, PRESS, key.control):
                 raise _EndError(TaskStatus.STUCK)  # half a number is entered
         self.row = 0
         self.done.append(f"entered {number}")
 
-    def _open(self, text: str, before: set[int]) -> None:
+    def _open(self, text: str) -> None:
         place = self._place(text)
         assert place is not None  # _problems checked it
         where, site = place
@@ -372,7 +450,7 @@ class _Work:
                 for t in self.desk.tops()
                 if may_use(t.window) and not t.owner and t.window.title
             ]
-            new = [w for w in tops if w.handle not in before]
+            new = [w for w in tops if w.handle not in self.before]
             named = [w for w in tops if text.lower() in w.title.lower()]
             if site:  # a new tab opens in the browser window that is there
                 front = self.desk.front()
@@ -380,7 +458,7 @@ class _Work:
                 named = [w for w in named if w.process.lower() in BROWSERS]
             found = new or named
             if found:
-                self.handle = found[0].handle
+                self.handle, self.process = found[0].handle, found[0].process
                 self.sleep(SETTLE_S)
                 self.done.append(f"opened {text}")
                 return

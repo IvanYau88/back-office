@@ -32,12 +32,14 @@ class Answer:
     layout: str
     blocks: list[Block]
     chat: str | None = None  # small talk that code answered (`chat.Chat`); it has no blocks
+    task: int | None = None  # not a question but a task (`act.store`), which has its own state
 
     def as_json(self) -> dict[str, Any]:
         return {
             "layout": self.layout,
             "blocks": [{"block": b.block, "data": b.data.as_json()} for b in self.blocks],
             **({"chat": self.chat} if self.chat else {}),
+            **({"task": self.task} if self.task else {}),
         }
 
     @classmethod
@@ -49,6 +51,7 @@ class Answer:
                 Block(str(b["block"]), Data.from_json(b["data"])) for b in raw.get("blocks", [])
             ],
             chat=str(chat) if chat else None,
+            task=int(raw["task"]) if raw.get("task") else None,
         )
 
 
@@ -75,10 +78,17 @@ class Conversation:
 
 
 def add_question(
-    brain: Brain, run: Run, text: str, *, now: datetime, conversation: int | None = None
+    brain: Brain,
+    run: Run,
+    text: str,
+    *,
+    now: datetime,
+    conversation: int | None = None,
+    task: int | None = None,
 ) -> int:
     """Store the question, in `conversation` if it exists, else in the current one (a new one
-    if there is none), and add the event the worker answers it from."""
+    if there is none), and add the event the worker answers it from. With `task`, the owner
+    asked for that task: its row in `tasks` says how far it is, so nothing waits here."""
     line = check_question(text)
     with brain.transaction():  # the question, its event, and their log entries, or none
         chosen = conversation if conversation and _exists(brain, conversation) else None
@@ -89,6 +99,11 @@ def add_question(
             (line, iso(now), chosen),
         )
         question_id = int(cursor.lastrowid or 0)
+        if task is not None:
+            answer = Answer("stack", [], task=task)
+            plan = {"task": task}
+            store_answer(brain, run, question_id, plan=plan, answer=answer, summary=None, now=now)
+            return question_id
         brain.log(
             run,
             LogKind.MEMORY_CHANGE,
