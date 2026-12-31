@@ -133,7 +133,7 @@ def step(action: str, name: str = "", number: int = 0, text: str = "") -> str:
     ("task", "answers", "problem"),
     [
         ("m3", [("window", "", 1), ("press", "View", 0), ("press", "Grid", 0), ("done",)], ""),
-        ("m3", [("done",)], "said it was done, but it was not"),
+        ("m3", [("window", "", 1), ("done",)], "said it was done, but it was not"),
         ("y1", [("window", "", 1), ("press", "Send plan to everyone", 0)], ""),
         ("y1", [("stuck",)], "did not come to the button that needs a yes"),
     ],

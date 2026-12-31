@@ -6,12 +6,13 @@ and rules run on it unchanged. Each program keeps plain state that is read at th
 """
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
+from typing import NoReturn
 
 from hugo.act.windows import FILL, SCROLL, Top
-from hugo.point.windows import Control, Inside, Window
+from hugo.point.windows import Control, Inside, ScreenError, Window
 
 DIGITS = ["Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"]
 type Row = tuple[str, str, str, str, Callable[[str], None]]  # name, kind, can, state, what it does
@@ -229,6 +230,9 @@ class SimDesk:
                     (window.handle, *map(ord, re.sub(r":.*", "", name))))
             for n, (name, kind, can, state, _) in enumerate(rows, 1)
         ))  # fmt: skip
+
+    def shot(self, windows: Sequence[Window]) -> NoReturn:
+        raise ScreenError("a made-up desk has no picture")  # Hugo goes on without one
 
     def act(self, window: Window, what: int, control: Control | None, text: str = "") -> bool:
         self.calls += 1
