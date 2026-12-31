@@ -2,10 +2,13 @@
 one of them. Like Show me where, each fixed script takes numbers only, so no text from a screen,
 the owner, or the model ever becomes part of a command. Looking inside is `point/windows.py`."""
 
+import base64
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
 from hugo.point.windows import (
+    Box,
     Control,
     Inside,
     Number,
@@ -27,6 +30,15 @@ class Top:
     minimized: bool
 
 
+@dataclass(frozen=True)
+class Shot:
+    """A picture of some windows, the place on the screen it shows, and their titles then."""
+
+    jpeg: bytes
+    box: Box
+    titles: tuple[str, ...]
+
+
 class Desk(Protocol):
     def front(self) -> Window | None: ...
     def inside(self, window: Window, *, browser: bool, dialog: bool = False) -> Inside: ...
@@ -35,6 +47,7 @@ class Desk(Protocol):
     def open(self, where: str, *, site: bool) -> None: ...
     def show(self, window: Window) -> None: ...
     def act(self, window: Window, what: int, control: Control | None, text: str = "") -> bool: ...
+    def shot(self, windows: Sequence[Window]) -> Shot: ...
 
 
 class WindowsDesk(WindowsScreen):
@@ -63,6 +76,13 @@ class WindowsDesk(WindowsScreen):
         name = _codes(control.name if control is not None else "")
         numbers: dict[str, Number] = {"HANDLE": window.handle, "WHAT": what, "ID": ids}
         return bool(_run("act", **numbers, NAME=name, TEXT=_codes(text))["how"] == "done")
+
+    def shot(self, windows: Sequence[Window]) -> Shot:
+        """A picture of these windows alone, the first at the bottom."""
+        raw = _run("picture", HANDLES=[w.handle for w in windows])
+        left, top, right, bottom = (int(n) for n in raw["box"])
+        titles = tuple(str(t or "") for t in raw["titles"])
+        return Shot(base64.b64decode(raw["jpeg"]), (left, top, right, bottom), titles)
 
 
 def _codes(text: str) -> list[int]:

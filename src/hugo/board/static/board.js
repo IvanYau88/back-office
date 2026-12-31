@@ -415,8 +415,16 @@
         const old = document.getElementById(id), now = fresh.getElementById(id);
         // The card shown before its reply stays as the owner left it: closed, or scrolled.
         const cards = [old, now].map((slot) => slot?.querySelector("#rcard"));
-        const [had, has] = cards.map((c) => c && c.dataset.q + c.querySelector(".screen")?.innerHTML);
+        const [had, has] = cards.map(
+          (c) => c && c.dataset.q + c.dataset.state + c.querySelector(".screen")?.innerHTML,
+        );
         if (had && had === has) continue;
+        // A task's card for its next state keeps the picture and the pointer on screen.
+        const [shot, next] = cards.map((c) => c?.querySelector("#live-shot"));
+        if (shot?.querySelector("img") && cards[0].dataset.task === cards[1]?.dataset.task) {
+          if (!next.querySelector(".ptr")) shot.querySelector(".ptr")?.remove();
+          next.replaceWith(shot);
+        }
         if (old && now) old.replaceWith(document.adoptNode(now));
       }
       if (!fresh.querySelector(".hello-ask")) document.querySelector(".hv .hello-ask")?.remove();
@@ -441,6 +449,7 @@
     history.replaceState(null, "", `/ask?id=${id}`);
     wireCard();
     if (was && !document.getElementById("strip")?.dataset.pending) reveal(was);
+    watchTask();
   };
   // On Hugo's page a question is asked in place, so Hugo stays on screen rather than the page
   // reloading: the same form, posted by fetch, and the page the board answers with shown. A
@@ -464,6 +473,7 @@
         const said = fresh.querySelector(".flash");
         document.querySelector("#main > .flash")?.remove();
         if (said) document.getElementById("main")?.prepend(document.adoptNode(said));
+        else form.reset(); // a typed "stop": its task's card says the rest
         return;
       }
       document.querySelector("#main > .flash")?.remove();
@@ -514,6 +524,91 @@
     const mine = () => document.getElementById("strip")?.dataset.pending === id;
     const show = () => refreshHugo(id);
     if ((await finished(id, mine, show)) && mine()) await show();
+  };
+
+  // A task on the owner's PC: its card shows the newest picture of the window Hugo works in,
+  // with Hugo's pointer moving to each control. The board only says which picture is newest and
+  // where the pointer is; when the task ends or waits for a yes, the page fetches its new card.
+  let watched = null;
+  const watchTask = async () => {
+    const card = document.getElementById("rcard");
+    if (!card?.dataset.task || card.dataset.state === "ended" || watched === card) return;
+    watched = card;
+    const { task, state, q } = card.dataset;
+    const mine = () => watched === card && card.isConnected;
+    let frame = 0, clicks = -1;
+    const act = async (e) => {
+      e.preventDefault();
+      card.querySelectorAll(".task-do button").forEach((b) => (b.disabled = true));
+      try {
+        const body = new URLSearchParams(new FormData(e.target));
+        const what = e.target.action.endsWith("answer") ? "answer" : "stop";
+        const r = await fetch(`/do/${what}`, {
+          method: "POST", body, credentials: "same-origin",
+        });
+        if (!r.ok) throw new Error();
+      } catch {
+        card.querySelectorAll(".task-do button").forEach((b) => (b.disabled = false));
+        document.getElementById("live-line").textContent = "That did not reach me. Try again.";
+      }
+    };
+    card.querySelectorAll(".task-do form").forEach((f) => f.addEventListener("submit", act));
+    while (mine()) {
+      try {
+        const r = await fetch(`/do/live?task=${task}`, { credentials: "same-origin" });
+        if (r.status === 401) location.reload(); // signed out: to the sign-in page
+        const now = r.ok ? await r.json() : null;
+        if (now && mine()) {
+          if (now.frame && now.frame !== frame) {
+            frame = now.frame;
+            await showShot(task, frame);
+          }
+          movePointer(now, clicks >= 0 && now.clicks > clicks);
+          clicks = now.clicks ?? 0;
+          if (now.state !== state) {
+            const page = new URL(location.href).searchParams.get("id") ?? q;
+            await refreshHugo(page);
+            if (!mine()) return;
+          } else document.getElementById("live-line").textContent = now.doing;
+        }
+      } catch {
+        // the board restarting: look again
+      }
+      await pause(250);
+    }
+  };
+  // The next picture is loaded before it takes the last one's place, so nothing flickers.
+  const showShot = async (task, frame) => {
+    const shot = document.getElementById("live-shot");
+    if (!shot) return;
+    const img = new Image();
+    img.id = "live-img";
+    img.alt = "The window I work in on your PC";
+    img.src = `/do/picture?task=${task}&n=${frame}`;
+    await img.decode();
+    let link = shot.querySelector("a");
+    if (!link) {
+      link = document.createElement("a");
+      Object.assign(link, { target: "_blank", rel: "noopener", title: "Open it in full size" });
+      link.href = `/do/picture?task=${task}`;
+      shot.prepend(link);
+    }
+    link.replaceChildren(img);
+    document.querySelector(".live-none")?.remove();
+  };
+  const movePointer = (now, clicked) => {
+    const ptr = document.getElementById("live-ptr");
+    if (!ptr || now.x === undefined) return;
+    ptr.style.left = `${now.x / 10}%`;
+    ptr.style.top = `${now.y / 10}%`;
+    ptr.classList.add("on");
+    if (!clicked || reduced.matches) return;
+    const ring = document.createElement("i");
+    ring.className = "tap";
+    ring.style.left = ptr.style.left;
+    ring.style.top = ptr.style.top;
+    ring.addEventListener("animationend", () => ring.remove());
+    ptr.after(ring);
   };
 
   // A call with Hugo on Ask Hugo. One question at a time: the microphone is recorded until a
@@ -1110,5 +1205,6 @@
     if (call) wireCall(call);
     toNewest(document.querySelector(".convo"));
     watchHugo();
+    watchTask();
   });
 })();

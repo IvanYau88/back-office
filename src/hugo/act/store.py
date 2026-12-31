@@ -16,6 +16,7 @@ from hugo.runtime.store import EventKind, add_event
 ACT_SKILL = "act-step"
 MAX_TASK = 500
 MAX_DOING = 300
+LATE_S = 120  # a task the worker comes to later than this is dropped
 
 
 class TaskStatus(StrEnum):
@@ -46,6 +47,7 @@ class Task:
     stop: bool
     steps: int
     created_at: str
+    done_at: str | None = None
 
 
 def add_task(brain: Brain, run: Run, goal: str, *, now: datetime) -> int:
@@ -144,4 +146,5 @@ def _task(r: sqlite3.Row) -> Task:
         bool(r["stop"]),
         r["steps"],
         r["created_at"],
+        r["done_at"],
     )

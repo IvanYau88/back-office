@@ -5,13 +5,14 @@ The page loads only `/board.css` and `/board.js` from this server: no inline scr
 no font, image, or anything else from another origin. Icons are inline SVG symbols.
 """
 
-from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from html import escape
 from zoneinfo import ZoneInfo
 
 from hugo.board import money
+from hugo.board.doing import Doing, task_card, task_picture, task_says
 from hugo.board.hugo_mark import LIGHTS, hugo_mark
 from hugo.board.views import (
     JOB_NAMES,
@@ -776,6 +777,12 @@ class AskView:
     history: Sequence[Conversation] = ()
     full: bool = False
     owner: str | None = None  # the owner's name, for the greeting; None until `hugo setup`
+    tasks: Mapping[int, Doing] = field(default_factory=dict)  # what it asked for on the PC
+
+    def doing(self, asked: Question) -> Doing | None:
+        """The task this question is, if it is one."""
+        task = asked.answer.task if asked.answer is not None else None
+        return self.tasks.get(task) if task else None
 
 
 def ask_page(data: Hub, ctx: Context, *, question: str | None, view: AskView) -> str:
@@ -796,7 +803,7 @@ def _thread_page(data: Hub, ctx: Context, *, question: str | None, view: AskView
             f"{_e(ctx.now.astimezone(ctx.zone).strftime('%H:%M'))}</span></div></div>"
         )
     elif view.thread:
-        convo, refresh = _thread(view.thread, data, ctx)
+        convo, refresh = _thread(view, data, ctx)
     else:
         convo = _stage(data)
     chips = "".join(
@@ -863,6 +870,8 @@ def _hugo_page(data: Hub, ctx: Context, view: AskView) -> str:
     its figures (with scripts off, the page reloads instead). A call (board.js,
     `data-call`) keeps the same layout; it only asks."""
     last = view.thread[-1] if view.thread else None
+    # A task under way keeps its card while the owner asks something else.
+    live = next((q for q in view.thread if (d := view.doing(q)) is not None and d.open), None)
     working = last is not None and last.status == "pending" and last.event_status != "needs_owner"
     mood = ""
     if working and not data.worker_alive:
@@ -870,12 +879,19 @@ def _hugo_page(data: Hub, ctx: Context, view: AskView) -> str:
     elif working:
         data = replace(data, running=max(data.running, 1))
         words, mood = "thinking · writing the reply", ' data-mood="thinking"'
+    elif live is not None:
+        data = replace(data, running=max(data.running, 1))
+        words = "working on your PC"
     else:
         words = hugo_words(data)
     pending = f' data-pending="{last.id}"' if working and last is not None else ""
     shown = view.thread[-2:]
-    strip = "".join(_exchange(q, ctx, old=n < len(shown) - 1) for n, q in enumerate(shown))
-    card = _result_card(last, ctx) if last is not None else ""
+    shows = live or last  # whose card it is
+    strip = "".join(
+        _exchange(q, ctx, view.doing(q), old=n < len(shown) - 1, card=q is shows)
+        for n, q in enumerate(shown)
+    )
+    card = _result_card(shows, ctx, view.doing(shows)) if shows is not None else ""
     waiting = len(data.waiting)
     main = (
         f'<div class="hv" id="hv" data-mode="{"talk" if view.thread else "idle"}">'
@@ -897,7 +913,7 @@ def _hugo_page(data: Hub, ctx: Context, view: AskView) -> str:
         data,
         ctx,
         main,
-        refresh=ASK_REFRESH if working else None,
+        refresh=ASK_REFRESH if working or live is not None else None,
         scripted=True,
     )
 
@@ -957,7 +973,7 @@ def _hugo_tools(view: AskView, ctx: Context) -> str:
     )
 
 
-def _exchange(asked: Question, ctx: Context, *, old: bool) -> str:
+def _exchange(asked: Question, ctx: Context, doing: Doing | None, *, old: bool, card: bool) -> str:
     """One question and Hugo's reply line. Only a stored reply shows: checked by code, or
     written by it. While the worker answers, the line says so, and nothing the model wrote is
     shown until its checks pass."""
@@ -973,12 +989,16 @@ def _exchange(asked: Question, ctx: Context, *, old: bool) -> str:
         )
         work = "" if failed else " work"
         when = ""
+    elif doing is not None:
+        said, work = task_says(doing), " work" if doing.open else ""
+        ended = doing.task.done_at
+        when = f' <span class="tm">{_e(clock(ended, ctx))}</span>' if ended else ""
     else:
         said = reply_text(asked)
         when = f' <span class="tm">{_e(clock(asked.answered_at or asked.created_at, ctx))}</span>'
     more = (
         '<button class="show-card" type="button" aria-controls="rcard">Show the card</button>'
-        if not old and card_html(asked) is not None
+        if card and _result_card(asked, ctx, doing)
         else ""
     )
     face = hugo_mark("working" if work else "idle", cls="mk")
@@ -989,9 +1009,12 @@ def _exchange(asked: Question, ctx: Context, *, old: bool) -> str:
     )
 
 
-def _result_card(asked: Question, ctx: Context) -> str:
+def _result_card(asked: Question, ctx: Context, doing: Doing | None) -> str:
     """The newest answer's blocks on a card under its reply, there as soon as code has fetched
-    them; an answer without blocks has none. Its line says where the figures came from."""
+    them; an answer without blocks has none. Its line says where the figures came from. For a
+    task, the window Hugo works in."""
+    if doing is not None:
+        return task_card(doing, question=asked.id, csrf=ctx.csrf, close=_icon("x"))
     blocks = card_html(asked)
     if blocks is None:
         return ""
@@ -1051,14 +1074,15 @@ CALL_BAR = (
 )
 
 
-def _thread(thread: Sequence[Question], data: Hub, ctx: Context) -> tuple[str, int | None]:
+def _thread(view: AskView, data: Hub, ctx: Context) -> tuple[str, int | None]:
     """The conversation, oldest first. While the worker answers the newest question, Hugo is
     at work under it and the page looks again shortly."""
-    *earlier, last = thread
+    *earlier, last = view.thread
     working = last.status == "pending" and last.event_status != "needs_owner"
-    turns = "".join(_turn(q, ctx, first=n == 0) for n, q in enumerate(earlier))
+    turns = "".join(_turn(q, ctx, view.doing(q), first=n == 0) for n, q in enumerate(earlier))
     if not working:
-        return f'<div class="msgs">{turns}{_turn(last, ctx, first=not earlier)}</div>', None
+        newest = _turn(last, ctx, view.doing(last), first=not earlier)
+        return f'<div class="msgs">{turns}{newest}</div>', None
     ask = f'<div class="ask">{_e(last.text)}</div>'
     if not data.worker_alive:
         words = "waiting for the worker, which is not running"
@@ -1071,7 +1095,7 @@ def _thread(thread: Sequence[Question], data: Hub, ctx: Context) -> tuple[str, i
     return f'<div class="msgs">{turns}{ask}</div>{stage}', ASK_REFRESH
 
 
-def _turn(asked: Question, ctx: Context, *, first: bool) -> str:
+def _turn(asked: Question, ctx: Context, doing: Doing | None, *, first: bool) -> str:
     """One question and its answer; `first` when it opens the conversation."""
     ask = f'<div class="ask">{_e(asked.text)}</div>'
     if asked.status == "pending":
@@ -1082,11 +1106,16 @@ def _turn(asked: Question, ctx: Context, *, first: bool) -> str:
             if failed
             else "<p>Still working on this one.</p>"
         )
+    elif doing is not None:
+        shot = f'<p class="did">{task_picture(doing.task)}</p>' if doing.picture else ""
+        body = f"<p>{_e(task_says(doing))}</p>{shot}"
     else:
         body = answer_html(asked, first=first)
     when = clock(asked.answered_at or asked.created_at, ctx)
     if asked.answer is not None and asked.answer.chat:
         source = "a reply written by code"
+    elif doing is not None:
+        source = "done on your PC"
     elif asked.status == "answered":
         source = "planned by the local model, figures from state.db on this PC"
     else:
