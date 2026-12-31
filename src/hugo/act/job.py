@@ -574,6 +574,7 @@ class _Work:
             self._tell("Paging down")
             worked = self.desk.act(here.window, SCROLL, None)
             self.done.append("paged down" if worked else "could not page down: nothing scrolls")
+            self.ahead = []  # the plan was made without seeing what this brings into view
             self.sleep(SETTLE_S)
         elif action == "digits":
             self._enter(text.strip(), self._keys(text, spots))

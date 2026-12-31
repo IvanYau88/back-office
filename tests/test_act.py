@@ -547,6 +547,12 @@ def test_a_plan_is_dropped_when_the_window_is_not_as_the_model_saw_it(
     assert len(ollama.chats) == 3
 
 
+def test_a_plan_ends_at_a_scroll(world: tuple[Brain, AppConfig]) -> None:
+    desk = plant()
+    status, ollama = do(world, desk, [GO_TO, step("scroll", then=PLANNED), step("stuck")])
+    assert (status, len(desk.did), len(ollama.chats)) == (TaskStatus.STUCK, 1, 3)
+
+
 def test_a_switch_is_never_pressed_from_a_plan(world: tuple[Brain, AppConfig]) -> None:
     """It may be right already: gemma4 planned to press Reminders, which were on."""
     desk = plant()
