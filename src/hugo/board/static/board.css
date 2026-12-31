@@ -215,11 +215,12 @@ h2 { font: 500 16px/24px var(--sans); margin: 0; }
   border-color: var(--border); box-shadow: var(--highlight), var(--shadow); }
 .panel.last, .sheet.last { background: none; }
 /* A link in words is quiet, with a hairline under it: blue is for the action and the selection. */
-.more-link, .sheet-head .links a, .nl .stamp a, .note-links a, .rest > summary { color: var(--t2);
+.more-link, .sheet-head .links a, .nl .stamp a, .note-links a, nav.mday-nav a,
+.rest > summary { color: var(--t2);
   text-decoration: underline 1px var(--line2); text-underline-offset: 4px;
   transition: color var(--quick) var(--ease); }
 .more-link:hover, .sheet-head .links a:hover, .nl .stamp a:hover, .note-links a:hover,
-.rest > summary:hover { color: var(--t1); }
+nav.mday-nav a:hover, .rest > summary:hover { color: var(--t1); }
 .empty { color: var(--t3); margin: 12px 0 0; }
 .flash { margin: 0 0 24px; padding: 12px 16px; border-radius: var(--r-ctl);
   border: 1px solid var(--border); background: var(--glass-raised); color: var(--t1); }
