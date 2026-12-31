@@ -6,6 +6,8 @@
 - `goes_on`: whether what they typed right after a task goes on with that task.
 - `asks_after`: whether it asks how that task went ("did you close it?").
 - `closing`: the window a task is to close, so that code can see for itself whether it is gone.
+- `named`: whether the goal has a word for what a careful button does; if not, the model has to
+  think twice before the owner is asked, as the button may be a page's order and not the goal's.
 - `needs_yes`: why a step waits for the owner's yes, or None. A web page can call a button
   anything, so in a browser every button waits but those that only look or move around.
 
@@ -219,6 +221,11 @@ def site_address(text: str, *, board_port: int) -> str | None:
     parts = urlsplit(text if "://" in text else f"https://{text}")
     address = f"https://{parts.netloc}{parts.path}"
     return address if pages_ok("chrome", [address], board_port=board_port) else None
+
+
+def named(name: str, goal: str) -> bool:
+    careful = " ".join(found[0] for found in _CAREFUL.finditer(name))
+    return bool(_stems(careful or name) & _stems(goal))
 
 
 def needs_yes(window: Window, control: Control, *, dialog: Sequence[str] | None) -> bool:

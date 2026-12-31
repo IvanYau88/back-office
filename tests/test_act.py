@@ -251,7 +251,9 @@ def test_a_careful_step_waits_for_the_owner(
     world: tuple[Brain, AppConfig], say: str | None, ended: TaskStatus, pressed: int
 ) -> None:
     desk = FakeDesk()
-    status, _ = do(world, desk, [GO_TO, press("Send to everyone"), DONE], say=say)
+    status, _ = do(
+        world, desk, [GO_TO, press("Send to everyone"), DONE], say=say, goal="Send it to everyone"
+    )
     assert (status, len(desk.did)) == (ended, pressed)
 
 
@@ -281,7 +283,7 @@ def test_a_dialog_that_deletes_waits_even_when_its_button_says_ok(
     desk = FakeDesk(windows=[Top(PLAN, 0, False), Top(ASK, 7, False)])
     ok = Control("OK", "Button", (110, 110, 190, 130), "press", "", (42, 9))
     desk.shows[8] = Inside((), False, (ok,), ("This will delete the plan.",))
-    status, _ = do(world, desk, [GO_TO, press("OK")], say="no")
+    status, _ = do(world, desk, [GO_TO, press("OK"), press("OK")], say="no", retries=1)
     assert (status, desk.did) == (TaskStatus.STOPPED, [])
 
 
@@ -483,11 +485,12 @@ def test_the_skills_load() -> None:
     assert load_skill(REPO / "skills", CHECK_SKILL).output_schema["required"] == ["answer"]
 
 
-PLANNED = [later("press", "Reminders"), later("press", "Water")]
+STIR = control("Stir", 6)
+PLANNED = [later("press", "Stir"), later("press", "Water")]
 
 
 def plant(*more: Control) -> FakeDesk:
-    controls = (REMIND, control("Water", 4), control("Light", 5), *more)
+    controls = (REMIND, STIR, control("Water", 4), control("Light", 5), *more)
     return FakeDesk(shows={7: Inside((), False, controls)})
 
 
@@ -500,7 +503,7 @@ def test_a_plan_runs_without_asking_the_model_again(world: tuple[Brain, AppConfi
     plan = press("Light", then=[*PLANNED, later("done")])
     status, ollama = do(world, desk, [GO_TO, plan, checked("done")], end=None)
     assert status is TaskStatus.FINISHED
-    assert names(desk) == ["Light", "Reminders", "Water"]
+    assert names(desk) == ["Light", "Stir", "Water"]
     assert len(ollama.chats) == 3
 
 
@@ -510,7 +513,7 @@ def test_a_careful_step_in_a_plan_waits_for_the_owner_too(
 ) -> None:
     desk = plant(SEND)
     plan = press("Light", then=[later("press", "Send to everyone")])
-    status, _ = do(world, desk, [GO_TO, plan, DONE], say=say)
+    status, _ = do(world, desk, [GO_TO, plan, DONE], say=say, goal="Light it and send it")
     assert status is (TaskStatus.FINISHED if say == "yes" else TaskStatus.STOPPED)
     assert len(desk.did) == pressed
 
@@ -524,24 +527,48 @@ def test_a_plan_is_dropped_when_the_window_is_not_as_the_model_saw_it(
             worked = super().act(*args, **kwargs)
             if what == "dialog":
                 self.windows.append(Top(ASK, 7, False))
-                self.shows[8] = Inside((), False, (control("Reminders", 9),))
+                self.shows[8] = Inside((), False, (control("Stir", 9),))
             elif what == "title":
                 self.windows = [Top(replace(PLAN, title="Another plan"), 0, False)]
             elif what == "control":  # another control of that name
-                other = control("Reminders", 9, "CheckBox", state="off")
+                other = control("Stir", 9)
                 self.shows[7] = Inside((), False, (other,), ("new",))
             elif what == "state":
-                self.shows[7] = Inside((), False, (replace(REMIND, state="on"),), ("new",))
+                self.shows[7] = Inside((), False, (replace(STIR, state="chosen"),), ("new",))
             return worked and what != "refused"
 
     desk = Turns(shows=plant().shows)
     if what == "opens":  # the plan was made without seeing what is in it
         shut = control("Light", 5, "ComboBox", state="closed")
-        desk.shows[7] = Inside((), False, (*desk.shows[7].controls[:2], shut))
+        desk.shows[7] = Inside((), False, (*desk.shows[7].controls[:3], shut))
     plan = press("Light", then=PLANNED)
     status, ollama = do(world, desk, [GO_TO, plan, step("stuck")])
     assert (status, names(desk)) == (TaskStatus.STUCK, ["Light"])
     assert len(ollama.chats) == 3
+
+
+def test_a_switch_is_never_pressed_from_a_plan(world: tuple[Brain, AppConfig]) -> None:
+    """It may be right already: gemma4 planned to press Reminders, which were on."""
+    desk = plant()
+    plan = press("Light", then=[later("press", "Reminders")])
+    status, _ = do(world, desk, [GO_TO, plan, step("stuck")])
+    assert (status, names(desk)) == (TaskStatus.STUCK, ["Light"])
+
+
+def test_a_careful_button_the_goal_does_not_name_is_thought_over_once(
+    world: tuple[Brain, AppConfig],
+) -> None:
+    send, light = press("Send to everyone"), press("Light")
+    # A plan that holds it is dropped, and the first pick of it is sent back, not shown.
+    desk = plant(SEND)
+    plan = press("Light", then=[later("press", "Send to everyone")])
+    status, ollama = do(world, desk, [GO_TO, plan, send, light, DONE], retries=1)
+    assert (status, names(desk)) == (TaskStatus.FINISHED, ["Light", "Light"])
+    assert "does not ask for" in json.dumps(ollama.chats[3])
+    # Picked again, it waits for the owner's yes, as ever.
+    desk = plant(SEND)
+    status, _ = do(world, desk, [GO_TO, send, send], retries=1, say="no")
+    assert (status, names(desk)) == (TaskStatus.STOPPED, [])
 
 
 def test_a_press_that_shows_nothing_new_is_not_called_in_question(

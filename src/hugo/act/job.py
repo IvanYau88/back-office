@@ -33,7 +33,7 @@ from datetime import datetime
 from threading import Thread
 from typing import Any
 
-from hugo.act.policy import asks, closing, may_open, may_use, needs_yes, site_address
+from hugo.act.policy import asks, closing, may_open, may_use, named, needs_yes, site_address
 from hugo.act.store import (
     ACT_SKILL,
     CHECK_SKILL,
@@ -217,6 +217,7 @@ class _Work:
     # The windows and controls the model saw as it planned them.
     saw: _Seen = field(default_factory=lambda: ([], set()))
     texts: list[str] = field(default_factory=list)  # what the last look read, dialogs first
+    warned: set[str] = field(default_factory=set)  # buttons the model was told to think over
     refused: bool = False  # the check at the end has said no before
     closing: frozenset[int] = frozenset()  # the windows a goal that only closes has to close
 
@@ -405,7 +406,7 @@ class _Work:
         }
 
         def check(output: Mapping[str, Any]) -> list[str]:
-            return self._problems(output, here, spots, mains)
+            return self._problems(output, here, spots, mains) or self._think_twice(output, spots)
 
         output = self._ask(ACT_SKILL, payload, [check])
         if output is None:
@@ -433,7 +434,10 @@ class _Work:
             used = [spots[step["number"] - 1]]
         else:
             used = self._keys(step["text"], spots) if step["action"] == "digits" else []
-        if any(s.same not in saw_controls for s in used):
+        if any(
+            s.same not in saw_controls or s.control.state in {"on", "off"} or self._unasked(s)
+            for s in used
+        ):  # a switch may be right already, which a plan forgets
             return None
         self.ahead = ahead[1:]
         return step
@@ -500,6 +504,24 @@ class _Work:
         elif action == "scroll" and here is None:
             problem = "there is no window to scroll: open a program or choose a window first"
         return [problem] if problem else []
+
+    def _unasked(self, spot: _Spot) -> bool:
+        careful = needs_yes(spot.window, spot.control, dialog=spot.dialog)
+        return careful and not named(spot.control.name, self.task.goal)
+
+    def _think_twice(self, output: Mapping[str, Any], spots: list[_Spot]) -> list[str]:
+        """Once for each button, before the owner is asked: its name may be a stranger's order."""
+        if output["action"] != "press":
+            return []
+        spot = spots[_number(output, spots) - 1]
+        name = spot.control.name
+        if name in self.warned or not self._unasked(spot):
+            return []
+        self.warned.add(name)
+        return [
+            f'the goal does not ask for "{name}": choose the step that the goal itself needs, '
+            "unless it cannot be reached without this one"
+        ]
 
     def _own_words(self, text: str) -> str | None:
         """The part of the goal that is this text, as the owner wrote it."""
