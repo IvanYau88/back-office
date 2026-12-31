@@ -105,16 +105,16 @@ class ActJob:
             return TaskStatus.FAILED
         if (started - parse_iso(task.created_at)).total_seconds() > LATE_S:
             return TaskStatus.FAILED
+        show = Showing(self._view, task.id)
         try:
             model = self._open_model(brain)
-            show = Showing(self._view, task.id)
             work = _Work(
                 self._config, self._desk, brain, run, task, model, self._clock, self._sleep, show
             )
             return work.go(started)
         except _EndError as end:
             if end.status is TaskStatus.BLOCKED:
-                self._view.drop(task.id)  # it would pass for how the task ended
+                show.drop()  # it would pass for how the task ended
             return end.status
         except ScreenError, ModelError:
             return TaskStatus.FAILED
@@ -238,9 +238,11 @@ class _Work:
             tops = [t for t in every if may_use(t.window)]
             self._follow(tops)
             here = self._here(tops)
-            if here is not None:
-                self._look(here, every)
-                self._picture()
+            if here is None:
+                self.show.drop()  # its window is closed
+                return
+            self._look(here, every)
+            self._picture()
         except ScreenError:
             return
 
@@ -338,6 +340,8 @@ class _Work:
             problem = (
                 "text must be a whole number from the goal, and need digit buttons in controls"
             )
+        elif action == "done" and here is None and not self.steps:
+            problem = "nothing is done yet: open the program or choose its window first"
         elif action == "scroll" and here is None:
             problem = "there is no window to scroll: open a program or choose a window first"
         return [problem] if problem else []
@@ -383,6 +387,7 @@ class _Work:
             self._open(text.strip())
         elif action == "window":
             top = mains[number - 1]
+            self._tell(f"Go to {top.window.title}")
             self.handle = top.window.handle
             self.done.append(f"went to the window {top.window.title[:80]}")
         elif action == "scroll":

@@ -1353,7 +1353,9 @@ table.lots td.mono { font-family: var(--mono); }
    pointer over it, and under it the step and the owner's answer. */
 .rcard.live { width: min(1080px, 100%); height: 100%; display: flex; flex-direction: column;
   gap: 12px; padding: 16px 18px; overflow: hidden; background: #10161d; }
-.hv:has(.rcard.live:not([hidden])) .hv-tools { visibility: hidden; }  /* it needs their room */
+/* While Hugo works the card takes the room of the links above; then they come back. */
+.hv:has(.rcard.live:not([hidden], [data-state="ended"])) .hv-tools { visibility: hidden; }
+@media (min-width: 821px) { .rslot:has(.live[data-state="ended"]) { top: 64px; } }
 .rcard.live[hidden] { display: none; }
 .rcard.live h2 { flex: none; font-size: 16px; line-height: 24px; margin: 0 40px 0 0;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

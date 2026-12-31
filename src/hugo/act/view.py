@@ -113,6 +113,9 @@ class Showing:
         self._now["clicks"] += 1
         self._tell()
 
+    def drop(self) -> None:
+        self._view.drop(self._task)
+
     def _tell(self) -> None:
         if self._box is not None:
             self._view.save(self._task, "json", json.dumps(self._now).encode())
