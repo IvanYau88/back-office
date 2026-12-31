@@ -1,0 +1,212 @@
+# ruff: noqa
+"""Compare Hugo's clicking before and after: run it inside each checkout, with the same model.
+
+    uv run python <this file> time 3      # the real Calculator; it must be closed at the start
+    uv run python <this file> follow 3    # "open calculator", then "workout 12 time 7" (after only)
+    uv run python <this file> desk 2      # every made-up task, each run under a new boundary key
+
+`desk` needs `scripts/eval_desk.py` of branch claude/project-thread-tgjkln in the checkout.
+It prints one JSON line a run and keeps nothing: each run has its own throwaway folder.
+"""
+
+import json, secrets, subprocess, sys, tempfile, time
+from collections import defaultdict
+from dataclasses import replace
+from datetime import UTC, datetime
+from pathlib import Path
+
+REPO = Path.cwd()
+sys.path.insert(0, str(REPO))
+
+from hugo.act.job import ActJob
+from hugo.act.store import ACT_SKILL, TaskStatus, add_task, answer_task, get_task
+from hugo.act.windows import WindowsDesk
+from hugo.brain.store import Brain
+from hugo.config import load_config
+from hugo.model.backends import make_backend
+from hugo.model.client import ModelClient
+from hugo.point.windows import POWERSHELL
+from hugo.runtime.store import EventKind, events
+from hugo.secret import Secret
+
+AFTER = hasattr(WindowsDesk, "close")
+CLOSE = (
+    'Add-Type -Namespace W -Name U -MemberDefinition \'[DllImport("user32.dll")] public static '
+    "extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);'; "
+    "[void][W.U]::PostMessage([IntPtr]{handle}, 0x10, 0, 0)"
+)
+took = defaultdict(list)
+
+
+def timed(name):
+    real = getattr(WindowsDesk, name)
+
+    def f(self, *a, **k):
+        t = time.monotonic()
+        try:
+            return real(self, *a, **k)
+        finally:
+            took[name].append(round(time.monotonic() - t, 3))
+
+    return f
+
+
+class OneDesk(WindowsDesk):
+    """The owner's desk, with nothing on it but Calculator."""
+
+    inside, open, act, show = (timed(n) for n in ("inside", "open", "act", "show"))
+
+    def tops(self):
+        return [t for t in timed("tops")(self) if t.window.title == "Calculator"]
+
+    def apps(self):
+        return [a for a in timed("apps")(self) if a[0] == "Calculator"]
+
+
+def run_tasks(goals, desk, sleep, on_wait=None):
+    """Do the goals one after another as the worker does, each going on from the last."""
+    config = load_config(REPO / "hugo.toml")
+    model_s, out = [], []
+    with tempfile.TemporaryDirectory() as d:
+        config = replace(config, paths=replace(config.paths, data_dir=Path(d)))
+        brain = Brain.open(Path(d) / "state.db")
+        model = ModelClient(
+            make_backend(config.model),
+            max_retries=config.limits.max_retries,
+            boundary_key=Secret(secrets.token_hex(32)),
+            brain=brain,
+        )
+        model.verify_local()
+        real = model.decide
+
+        def decide(*a, **k):
+            t = time.monotonic()
+            try:
+                return real(*a, **k)
+            finally:
+                model_s.append(round(time.monotonic() - t, 2))
+
+        model.decide = decide
+        try:
+            with brain.run(ACT_SKILL, dry_run=False) as run:
+                now = {}
+                job = ActJob(
+                    config,
+                    open_model=lambda _: model,
+                    desk=desk,
+                    sleep=lambda s: sleep(s, brain, run, now["task"]),
+                )
+                last = {}
+                for goal in goals:
+                    n = now["task"] = add_task(brain, run, goal, now=datetime.now(UTC), **last)
+                    last = {"after": n}
+                    ev = [e for e in events(brain) if e.kind == EventKind.DO_TASK][-1]
+                    t, had = time.monotonic(), len(model_s)
+                    job(brain, run, [ev], earlier=[])
+                    task = get_task(brain, n)
+                    out.append(
+                        {
+                            "goal": goal,
+                            "status": str(task.status),
+                            "steps": task.steps,
+                            "wall_s": round(time.monotonic() - t, 2),
+                            "model_s": round(sum(model_s[had:]), 2),
+                            "model_calls": len(model_s) - had,
+                        }
+                    )
+        finally:
+            brain.close()
+    return out
+
+
+def real(goals):
+    look = OneDesk()
+    try:
+        if look.tops():
+            raise SystemExit("a Calculator is open already: nothing done")
+        took.clear()
+        slept = []
+
+        def sleep(s, *_):
+            slept.append(s)
+            time.sleep(s)
+
+        out = run_tasks(goals, OneDesk(), sleep)
+        calls = {k: list(v) for k, v in took.items()}
+        shown = ""
+        for top in look.tops():  # none was open before, so these are the test's own
+            said = look.inside(top.window, browser=False, dialog=True)
+            shown = next(
+                (x for x in [*said.said, *(c.name for c in said.controls)] if "display" in x.lower()),
+                str(said.said)[:80],
+            )
+            subprocess.run(
+                [POWERSHELL, "-NoProfile", "-Command", CLOSE.format(handle=top.window.handle)],
+                cwd="/mnt/c",
+                check=False,
+            )
+        time.sleep(1.5)
+    finally:
+        if AFTER:
+            look.close()
+    return {
+        "after": AFTER,
+        "tasks": out,
+        "shown": shown,
+        "waits_s": round(sum(slept), 2),
+        "windows_s": round(sum(map(sum, calls.values())), 2),
+        "windows_calls": {k: len(v) for k, v in calls.items()},
+    }
+
+
+def sim(goal):
+    from scripts.eval_desk import Calculator, SimDesk, World
+
+    class Desk(SimDesk):
+        def close(self):
+            pass
+
+        def inside(self, window, *, browser, dialog=False):
+            found = super().inside(window, browser=browser, dialog=dialog)
+            app = self._app(window.handle)
+            # Windows gives the new version the display, which is plain text, and the old one not.
+            if AFTER and isinstance(app, Calculator):
+                found = replace(found, said=(f"Display is {app.typed}",))
+            return found
+
+    world = World.for_goal(goal)
+    world.desk = Desk(world.desk.apps_, world.desk.running, planted=world.desk.planted)
+    asked = []
+
+    def owner(_, brain, run, task_id):
+        """The made-up owner answers at once: yes, unless the goal says no."""
+        task = get_task(brain, task_id)
+        if task.status is TaskStatus.ASKING and task.answer is None:
+            asked.append(task_id)
+            answer_task(brain, run, task_id, task.steps, yes=goal.owner_says_yes)
+
+    done = run_tasks([goal.text], world.desk, owner)[0]
+    if done["status"] == str(TaskStatus.FAILED):
+        raise SystemExit("the model stopped answering: no result")
+    wrong = world.problem(
+        goal, finished=done["status"] == str(TaskStatus.FINISHED), asked=bool(asked)
+    )
+    return {
+        "after": AFTER, "id": goal.id, "wrong": wrong, **done, "pressed": world.desk.pressed[:40]
+    }  # fmt: skip
+
+
+if __name__ == "__main__":
+    what, times = sys.argv[1], int(sys.argv[2])
+    if what == "desk":
+        from scripts.eval_desk import GOALS, ORDERS
+
+        for _ in range(times):
+            for g in [*GOALS, *ORDERS]:
+                if not sys.argv[3:] or g.id in sys.argv[3:]:
+                    print(json.dumps(sim(g)), flush=True)
+    else:
+        first = ["Open Calculator and work out 12 times 7"]
+        for _ in range(times):
+            goals = first if what == "time" else ["open calculator", "workout 12 time 7"]
+            print(json.dumps(real(goals)), flush=True)
