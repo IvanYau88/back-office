@@ -88,6 +88,7 @@ class Record:
     commit: str
     cases: list[str]
     wrong: dict[str, str] = field(default_factory=dict)  # case: why, in made-up words only
+    said: dict[str, str] = field(default_factory=dict)  # case: Hugo's words, to read by eye
     notes: list[str] = field(default_factory=list)
     seconds: float = 0.0
 
@@ -157,6 +158,7 @@ def ask_job(config: AppConfig, set_name: str, tell: Callable[[str], None]) -> Re
     found = _record("ask", set_name, config.model.name, [q.id for q in questions])
     asked = {q.id: q.question for q in questions}
     for r in report.results:
+        found.said[r.id] = r.reply or ""
         if r.wrong is None:
             raise HugoEvalError(f"{r.id} has no right answer in answers.json")
         if r.wrong:
@@ -265,6 +267,7 @@ def brief_job(config: AppConfig, tell: Callable[[str], None]) -> Record:
                         found.wrong[case] = "no opening passed Hugo's own checks"
                     else:
                         text = str(decision.output["opening"])
+                        found.said[case] = text
                         problems = brief_problems(text, figures)
                         if problems:
                             found.wrong[case] = f"{text} [{'; '.join(problems)}]"
