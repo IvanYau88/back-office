@@ -17,6 +17,7 @@ from hugo.act.job import SAME, ActJob
 from hugo.act.policy import may_open, may_use, needs_yes, site_address, wants_doing
 from hugo.act.store import (
     ACT_SKILL,
+    CHECK_SKILL,
     LATE_S,
     TaskOpenError,
     TaskStatus,
@@ -59,16 +60,33 @@ REMIND = control("Reminders", 2, "CheckBox", state="off")
 SEND = control("Send to everyone", 3)
 
 
-def step(action: str, name: str = "", number: int = 0, text: str = "") -> dict[str, Any]:
-    return {"left": "", "action": action, "name": name, "number": number, "text": text}
+def step(
+    action: str,
+    name: str = "",
+    number: int = 0,
+    text: str = "",
+    then: Sequence[dict[str, str]] = (),
+) -> dict[str, Any]:
+    now = {"action": action, "name": name, "number": number, "text": text}
+    return {"left": "", **now, "next": list(then)}
 
 
-def press(name: str, number: int = 0) -> dict[str, Any]:
-    return step("press", name, number)
+def press(name: str, number: int = 0, then: Sequence[dict[str, str]] = ()) -> dict[str, Any]:
+    return step("press", name, number, then=then)
+
+
+def later(action: str, name: str = "", text: str = "") -> dict[str, str]:
+    """A step that was planned ahead."""
+    return {"action": action, "name": name, "text": text}
 
 
 GO_TO = step("window", number=1)
 DONE = step("done")
+
+
+def checked(answer: str) -> dict[str, str]:
+    """What the look at the end says."""
+    return {"answer": answer}
 
 
 @dataclass
@@ -85,6 +103,7 @@ class FakeDesk:
     shown: list[int] = field(default_factory=list)
     comes: Top | None = None  # the window that opens
     shots: list[tuple[int, ...]] = field(default_factory=list)
+    closed: int = 0  # how often the desk was put away
     title_then: str | None = None  # the title a picture finds, when it is not the same any more
 
     def front(self) -> Window | None:
@@ -116,6 +135,9 @@ class FakeDesk:
         self.did.append((window.handle, what, control.name if control else "", text))
         return True
 
+    def close(self) -> None:
+        self.closed += 1
+
 
 @pytest.fixture
 def world(
@@ -137,9 +159,13 @@ def do(
     say: str | None = None,
     late: float = 0,
     retries: int = 0,
+    end: str | None = "done",
 ) -> tuple[TaskStatus, FakeOllama]:
-    """Run one task. While a step waits, the owner says `say`: yes, no, stop, or nothing."""
+    """Run one task. While a step waits, the owner says `say`: yes, no, stop, or nothing. The
+    look at the end says `end` after each DONE, or what is in `answers` when it is None."""
     brain, config = world
+    if end is not None:
+        answers = [x for a in answers for x in ([a, checked(end)] if a == DONE else [a])]
     ollama = FakeOllama(answers=[a if "error" in a else json.dumps(a) for a in answers])
     client = ModelClient(
         make_backend(model_config(ollama, name=ollama.name)),
@@ -161,6 +187,7 @@ def do(
                 else:
                     answer_task(brain, run, task, now.steps, yes=say == "yes")
 
+    closed = desk.closed
     job = ActJob(
         config,
         open_model=lambda _: client,
@@ -174,6 +201,7 @@ def do(
     found = get_task(brain, task)
     assert found is not None
     assert found.doing is None
+    assert desk.closed == closed + (late == 0)
     return found.status, ollama
 
 
@@ -187,7 +215,7 @@ def test_it_works_through_the_steps_and_keeps_nothing_it_saw(
     assert status is TaskStatus.FINISHED
     # The words are typed as the owner wrote them.
     assert desk.did == [(7, FILL, "Bed name", "North corner"), (7, PRESS, "Reminders", "")]
-    assert "pressed" in ollama.chats[-1]["messages"][-1]["content"]
+    assert "pressed" in ollama.chats[-2]["messages"][-1]["content"]
     kept = "".join(brain.conn.iterdump())
     traces = [p for p in (config.paths.data_dir / "traces").rglob("*") if p.is_file()]
     assert traces
@@ -440,8 +468,139 @@ def test_the_scripts_use_no_mouse_no_keys_and_no_focus() -> None:
         assert acts not in code
 
 
-def test_the_skill_loads() -> None:
+def test_the_skills_load() -> None:
     assert load_skill(REPO / "skills", ACT_SKILL).output_schema["required"][1] == "action"
+    assert load_skill(REPO / "skills", CHECK_SKILL).output_schema["required"] == ["answer"]
+
+
+PLANNED = [later("press", "Reminders"), later("press", "Water")]
+
+
+class Changing(FakeDesk):
+    """A window whose text counts the presses, as a program that answers them does."""
+
+    def act(self, window: Window, what: int, control: Control | None, text: str = "") -> bool:
+        now = self.shows[7]
+        self.shows = {**self.shows, 7: replace(now, said=(f"{len(self.did)} presses",))}
+        return super().act(window, what, control, text)
+
+
+def plant(*more: Control) -> Changing:
+    controls = (REMIND, control("Water", 4), control("Light", 5), *more)
+    return Changing(shows={7: Inside((), False, controls)})
+
+
+def names(desk: FakeDesk) -> list[str]:
+    return [name for _, _, name, _ in desk.did]
+
+
+def test_a_plan_runs_without_asking_the_model_again(world: tuple[Brain, AppConfig]) -> None:
+    desk = plant()
+    plan = press("Light", then=[*PLANNED, later("done")])
+    status, ollama = do(world, desk, [GO_TO, plan, checked("done")], end=None)
+    assert status is TaskStatus.FINISHED
+    assert names(desk) == ["Light", "Reminders", "Water"]
+    assert len(ollama.chats) == 3
+
+
+@pytest.mark.parametrize(("say", "pressed"), [("yes", 2), ("no", 1), (None, 1)])
+def test_a_careful_step_in_a_plan_waits_for_the_owner_too(
+    world: tuple[Brain, AppConfig], say: str | None, pressed: int
+) -> None:
+    desk = plant(SEND)
+    plan = press("Light", then=[later("press", "Send to everyone")])
+    status, _ = do(world, desk, [GO_TO, plan, DONE], say=say)
+    assert status is (TaskStatus.FINISHED if say == "yes" else TaskStatus.STOPPED)
+    assert len(desk.did) == pressed
+
+
+@pytest.mark.parametrize("what", ["dialog", "title", "control", "state", "refused", "no change"])
+def test_a_plan_is_dropped_when_the_window_is_not_as_the_model_saw_it(
+    world: tuple[Brain, AppConfig], what: str
+) -> None:
+    class Turns(Changing):
+        def act(self, *args: Any, **kwargs: Any) -> bool:
+            before = self.shows
+            worked = super().act(*args, **kwargs)
+            if what == "dialog":
+                self.windows.append(Top(ASK, 7, False))
+                self.shows[8] = Inside((), False, (control("Reminders", 9),))
+            elif what == "title":
+                self.windows = [Top(replace(PLAN, title="Another plan"), 0, False)]
+            elif what == "control":  # another control of that name
+                other = control("Reminders", 9, "CheckBox", state="off")
+                self.shows[7] = Inside((), False, (other,), ("new",))
+            elif what == "state":
+                self.shows[7] = Inside((), False, (replace(REMIND, state="on"),), ("new",))
+            elif what == "no change":
+                self.shows = before
+            return worked and what != "refused"
+
+    desk = Turns(shows=plant().shows)
+    plan = press("Light", then=PLANNED)
+    status, ollama = do(world, desk, [GO_TO, plan, step("stuck")])
+    assert (status, names(desk)) == (TaskStatus.STUCK, ["Light"])
+    assert len(ollama.chats) == 3
+    asked = ollama.chats[-1]["messages"][-1]["content"]
+    assert ("but saw no change" in asked) == (what == "no change")
+
+
+def test_a_plan_is_checked_like_any_step(world: tuple[Brain, AppConfig]) -> None:
+    for bad in (
+        later("type", "Bed name", "my password"),
+        later("press", "Bed name"),
+        later("press", "Grid"),  # never on the screen
+        later("digits", text="12"),
+    ):
+        desk = plant(NAME)
+        status, _ = do(world, desk, [GO_TO, press("Light", then=[bad]), step("stuck")])
+        assert (status, names(desk)) == (TaskStatus.STUCK, ["Light"])
+
+
+def test_the_owners_stop_ends_a_plan(world: tuple[Brain, AppConfig]) -> None:
+    brain, _ = world
+
+    class Stopped(Changing):
+        def act(self, *args: Any, **kwargs: Any) -> bool:
+            with brain.run(ACT_SKILL, dry_run=False) as run:
+                stop_task(brain, run, 1, now=NOW)
+            return super().act(*args, **kwargs)
+
+    desk = Stopped(shows=plant().shows)
+    status, _ = do(world, desk, [GO_TO, press("Light", then=PLANNED)])
+    assert (status, names(desk)) == (TaskStatus.STOPPED, ["Light"])
+
+
+def test_it_is_finished_only_when_the_window_does_not_say_otherwise(
+    world: tuple[Brain, AppConfig],
+) -> None:
+    no = checked("not_done")
+    desk = plant()
+    answers = [GO_TO, DONE, no, press("Reminders"), DONE, checked("done")]
+    status, ollama = do(world, desk, answers, end=None)
+    assert (status, names(desk)) == (TaskStatus.FINISHED, ["Reminders"])
+    assert "looked again" in ollama.chats[3]["messages"][-1]["content"]
+    assert do(world, plant(), [GO_TO, DONE, no, DONE, no], end=None)[0] is TaskStatus.STUCK
+    # A picture or a tune shows no words: the model's own done counts, a planned one does not.
+    unsure = checked("cannot_tell")
+    assert do(world, plant(), [GO_TO, DONE, unsure], end=None)[0] is TaskStatus.FINISHED
+    ahead = press("Light", then=[later("done")])
+    answers = [GO_TO, ahead, unsure, step("stuck")]
+    assert do(world, plant(), answers, end=None)[0] is TaskStatus.STUCK
+
+
+def test_the_text_of_a_window_reaches_only_the_look_at_the_end(
+    world: tuple[Brain, AppConfig],
+) -> None:
+    _, config = world
+    desk = FakeDesk(shows={7: Inside((), False, (REMIND,), ("Dear   gnome",))})
+    status, ollama = do(world, desk, [GO_TO, DONE])
+    assert status is TaskStatus.FINISHED
+    assert ["Dear gnome" in json.dumps(c) for c in ollama.chats] == [False, False, True]
+    kept = "".join(world[0].conn.iterdump())
+    for path in config.paths.data_dir.rglob("*"):
+        kept += path.read_text(encoding="utf-8", errors="ignore") if path.is_file() else ""
+    assert "Dear gnome" not in kept
 
 
 def test_the_tasks_migration_keeps_every_event(tmp_path: Path) -> None:

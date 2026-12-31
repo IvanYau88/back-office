@@ -536,6 +536,13 @@ The worker waits in the background and starts a task only when the owner asks, f
 - Each step is one choice by the local model: press or fill a control, enter a number, open a program or a site, change window, page down, or end.
   Code checks it first: the control exists, a typed text is copied from the owner's own task, and a program is in the Start menu.
   Code presses the digits of a number, because the model loses count of the zeros in 1000.
+- The model may plan up to six more steps on the controls it can see, so a sum does not need a model call for every button.
+  Hugo still looks at the window before each planned step, and each one goes through the same checks, the same yes, and the same stop.
+  The rest of a plan is dropped when a window or a control is not as the model saw it, or when a step changed nothing Hugo can read.
+- Before a task counts as finished, Hugo looks at the window again, and a second skill (`skills/act-check.md`) reads its controls and its visible text and says whether they show the goal.
+  If they show something else, Hugo goes on once more, and then says that it got stuck.
+  For a picture or a tune, which show no words, the model's own "done" still counts.
+- One PowerShell stays open for a whole task and runs every script in it.
 - Code decides what waits for the owner's yes on the page (`act/policy.py`): a press that sends, buys, deletes, saves, installs, signs in, or closes, a field that already has text, a dialog about one of those, and in a browser every button that does not only look or move around.
   With no answer in three minutes the task stops.
 - Never used: everything Show me where refuses, and File Explorer, terminals, code editors, Task Manager, the registry, Windows Security, and other assistants.

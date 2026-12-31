@@ -1,5 +1,6 @@
 # The named controls a person can see in window HANDLE, what each can do and its state, and the
 # addresses of the pages in it. What a field holds is never sent, only whether it is empty.
+# SAID adds its plain text: 1 for all of it, 2 for what is in view.
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, UIAutomationClientsideProviders
 Load-Proxies
 $A = [System.Windows.Automation.AutomationElement]
@@ -32,9 +33,13 @@ $addresses = @(foreach ($d in $pages) {
   })
 $secret = $null -ne $root.FindFirst($Tree::Descendants, (Is $A::IsPasswordProperty $true))
 $said = @()
-if (SAID) { $said = @(foreach ($d in $root.FindAll($Tree::Descendants, (Is $A::ControlTypeProperty $T::Text))) { $d.Current.Name }) }
+$text = Is $A::ControlTypeProperty $T::Text
+if (SAID -eq 2) { $text = New-Object System.Windows.Automation.AndCondition $text, (Is $A::IsOffscreenProperty $false) }
 $scope = $cache.Activate()
-try { $found = $root.FindAll($Tree::Descendants, $seen) } finally { $scope.Dispose() }
+try {
+  if (SAID) { $said = @(foreach ($d in $root.FindAll($Tree::Descendants, $text)) { $d.Cached.Name }) }
+  $found = $root.FindAll($Tree::Descendants, $seen)
+} finally { $scope.Dispose() }
 $controls = @(foreach ($e in $found) {
     $r = $e.Cached.BoundingRectangle
     if ($e.Cached.Name -and -not $r.IsEmpty -and $r.Width -gt 2 -and $r.Height -gt 2) {

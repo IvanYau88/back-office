@@ -14,6 +14,7 @@ from hugo.runtime.clock import iso
 from hugo.runtime.store import EventKind, add_event
 
 ACT_SKILL = "act-step"
+CHECK_SKILL = "act-check"
 MAX_TASK = 500
 MAX_DOING = 300
 LATE_S = 120  # a task the worker comes to later than this is dropped

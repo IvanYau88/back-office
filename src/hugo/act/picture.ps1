@@ -34,4 +34,5 @@ $codec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Obj
 $how = New-Object System.Drawing.Imaging.EncoderParameters 1
 $how.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality), ([long]85)
 $all.Save($out, $codec, $how)
+@($all) + @($shots | ForEach-Object { $_.full }) | ForEach-Object { $_.Dispose() }  # this PowerShell stays open
 ConvertTo-Json -Compress @{ jpeg = [Convert]::ToBase64String($out.ToArray()); box = @($l, $t, $r, $m); titles = @($shots | ForEach-Object { $_.title }) }

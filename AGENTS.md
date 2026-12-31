@@ -68,6 +68,9 @@ This file is the project's committed home for project-intrinsic agent knowledge:
 - Do it for me (`src/hugo/act/`, approved by the owner on 2026-12-29) works through a task the owner typed on The Hub, and starts from nothing else: no email, timer, voice call, or model may start one.
   `act/policy.py` decides in code which programs are never used and which presses wait for the owner's yes; `job.py` lets the model type only words that are in the goal.
   It presses through Windows' accessibility interface on the control itself: never add code that moves the mouse, sends keys, or takes the focus (`tests/test_act.py` checks).
+  A step planned ahead (`next` in `skills/act-step.md`) is a full round without the model: a new look, `_problems`, `needs_yes`, and the stop; never run a plan as one batch.
+  A window's plain text goes only to `skills/act-check.md`, which can answer nothing but done, not done, or cannot tell; never give it to the step skill.
+  All scripts of a task share one PowerShell (`point/windows.py` `Session`), so a script never uses `exit` and disposes the pictures it makes.
   A task that a dead worker left is ended, never run again.
   Typed to Ask Hugo, a task starts by its first verb (`wants_doing`, code, never the planner), and its question's answer holds only the task's id (`Answer.task`).
   `act/view.py` hands the board pictures of the working window through `$XDG_RUNTIME_DIR`, which is memory: take one only of windows `_look` just allowed, and never put one in `data/`, a log, a trace, or a model call.
