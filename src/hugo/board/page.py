@@ -837,7 +837,8 @@ def _hugo_page(data: Hub, ctx: Context, view: AskView) -> str:
         words = hugo_words(data)
     pending = f' data-pending="{last.id}"' if working and last is not None else ""
     shown = view.thread[-2:]
-    shows = live or last  # whose card it is
+    # Whose card it is: a question asked meanwhile does not hide how the task ended.
+    shows = live or next((q for q in shown if _ended_after(view.doing(q), last)), last)
     strip = "".join(
         _exchange(q, ctx, view.doing(q), old=n < len(shown) - 1, card=q is shows)
         for n, q in enumerate(shown)
@@ -867,6 +868,11 @@ def _hugo_page(data: Hub, ctx: Context, view: AskView) -> str:
         refresh=ASK_REFRESH if working or live is not None else None,
         scripted=True,
     )
+
+
+def _ended_after(doing: Doing | None, last: Question | None) -> bool:
+    done = doing.task.done_at if doing is not None and doing.picture else None
+    return done is not None and last is not None and last.created_at <= done
 
 
 def _hello(view: AskView, ctx: Context) -> str:
