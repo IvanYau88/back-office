@@ -1,8 +1,9 @@
 """The two model calls of a screen plan, run only by the worker.
 
-1. The plan: the model sees the owner's question and the catalog in the skill, never stored
-   data. Its answer is checked by the schema and then by `catalog.plan_problems`, retried with
-   the exact problems, and after that the question is refused, never guessed.
+1. The plan: the model sees the owner's question, the ones just before it when it leans on them
+   (`follow.py`), and the catalog in the skill, never stored data. Its answer is checked by the
+   schema and then by `catalog.plan_problems`, retried with the exact problems, and after that
+   the question is refused, never guessed.
 2. The reply, for every answered plan: the model sees the question and what the plan's tools
    fetched, as data (figures, and the first few rows, such as an email's sender, subject,
    label, and stored excerpt, never its body), and answers in one to three first-person
@@ -140,19 +141,22 @@ def plan_question(
     *,
     item_ref: str,
     think: bool | None = None,
+    before: Sequence[str] = (),
 ) -> Planned:
+    # An argument may be copied from any of the owner's own lines the model sees.
+    asked = " | ".join([question, *before])
     decision = model.decide(
         run,
         skill,
-        {"question": question},
-        checks=[lambda output: plan_problems(output, question)],
+        {"question": question, **({"before": list(before)} if before else {})},
+        checks=[lambda output: plan_problems(output, asked)],
         item_ref=item_ref,
         think=think,
         log_output=False,  # a plan may quote the question, and a summary its figures
     )
     if decision.status is not DecisionStatus.OK or decision.output is None:
         return Planned(decision, None)
-    if plan_problems(decision.output, question):  # checked again: a plan runs only if clean
+    if plan_problems(decision.output, asked):  # checked again: a plan runs only if clean
         return Planned(decision, None)
     return Planned(decision, parse_plan(decision.output))
 

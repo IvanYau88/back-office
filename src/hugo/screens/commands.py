@@ -26,7 +26,7 @@ from hugo.voice.speech import load_speech
 from hugo.wiring import model_client
 
 QUESTIONS = Path(__file__).resolve().parents[3] / "evals" / "screen-questions"
-SETS = ("dev", "test")
+SETS = ("dev", "test", "follow")
 
 
 def add_screens_commands(groups: Any) -> None:

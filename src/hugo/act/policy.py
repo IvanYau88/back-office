@@ -3,6 +3,11 @@
 - `may_use`: the windows Show me where refuses (`point/policy.py`), and also the programs that
   can run commands, manage files, or change Windows itself, or that are another assistant.
 - `wants_doing`: whether what the owner typed to Ask Hugo is a task for their PC, not a question.
+- `goes_on`: whether what they typed right after a task goes on with that task.
+- `asks_after`: whether it asks how that task went ("did you close it?").
+- `closing`: the window a task is to close, so that code can see for itself whether it is gone.
+- `named`: whether the goal has a word for what a careful button does; if not, the model has to
+  think twice before the owner is asked, as the button may be a page's order and not the goal's.
 - `needs_yes`: why a step waits for the owner's yes, or None. A web page can call a button
   anything, so in a browser every button waits but those that only look or move around.
 
@@ -105,6 +110,97 @@ def wants_doing(text: str) -> bool:
     return _DO.match(text.strip()) is not None and _ASKS.search(text) is None
 
 
+# After a task, what goes on with it: another thing to do, or a sum. Not enough on its own.
+_MORE = re.compile(
+    _BEFORE + r"(?:and |also |next )*(?:please )?"
+    r"(?:work ?out|calculate|compute|add|subtract|multiply|divide|do(?! (?:i|we|you|they|my)\b)"
+    r"|put|write|draw|set|make|change|clear|save|send|search|pick|try|zoom|undo|times|plus|minus"
+    r"|divided by)\b[\s:,]*\S",
+    re.IGNORECASE,
+)
+_SUM = re.compile(
+    r"\d\s*(?:x|\*|\+|times?|plus|minus|divided by|multiplied by)\s*\d|\d\s[-/]\s\d", re.IGNORECASE
+)
+_OPENS = re.compile(_BEFORE + r"(?:re)?(?:open|launch)\b", re.IGNORECASE)
+
+
+def goes_on(text: str) -> bool:
+    """Whether what the owner typed right after a task goes on in the window it used. Opening a
+    program starts afresh, and what Ask Hugo answers itself stays a question."""
+    line = text.strip()
+    if _OPENS.match(line) or _ASKS.search(line):
+        return False
+    return wants_doing(line) or _MORE.match(line) is not None or _SUM.search(line) is not None
+
+
+_CLOSES = re.compile(
+    _BEFORE + r"(?:close|quit|exit)\s+(?:the |my )?(.+?)(?:\s+(?:app|window|program))?"
+    r"(?:\s+(?:please|now|again))*[\s.!?]*",
+    re.IGNORECASE,
+)
+_ASKED = re.compile(
+    r"\s*(?:(?:so|and|ok|okay|wait|hey|hugo)[\s,]+)*(?:did|have|has|is|was|are|were)\b",
+    re.IGNORECASE,
+)
+_ABOUT = frozenset(
+    [
+        "so",
+        "and",
+        "ok",
+        "okay",
+        "wait",
+        "hey",
+        "hugo",
+        "did",
+        "have",
+        "has",
+        "is",
+        "was",
+        "are",
+        "were",
+        "you",
+        "it",
+        "that",
+        "this",
+        "the",
+        "my",
+        "do",
+        "done",
+        "work",
+        "finish",
+        "yet",
+        "now",
+        "already",
+        "really",
+        "actually",
+    ]
+)
+
+
+def closing(goal: str) -> str | None:
+    """What a goal that only closes one thing closes: a name, or "" for "it"."""
+    found = _CLOSES.fullmatch(goal)
+    if found is None or re.search(r",|\b(?:and|then)\b", found[1], re.IGNORECASE):
+        return None
+    name = found[1].lower()
+    return "" if name in {"it", "that", "this", "window", "app", "program"} else name
+
+
+def asks(text: str) -> bool:
+    return _ASKED.match(text) is not None
+
+
+def asks_after(text: str, goal: str) -> bool:
+    """Whether a question right after a task is about it: it has no word that is not in the goal,
+    so "did you get my mail?" stays a question for Ask Hugo."""
+    words = _stems(text)
+    return asks(text) and len(words) > 1 and words <= _stems(goal) | _stems(" ".join(_ABOUT))
+
+
+def _stems(text: str) -> set[str]:
+    return {re.sub(r"(?:ed|e)$", "", w) for w in re.findall(r"[a-z0-9]+", text.lower())}
+
+
 def may_use(window: Window) -> bool:
     return (
         window.process.lower() not in _NOT_FOR_HUGO
@@ -125,6 +221,11 @@ def site_address(text: str, *, board_port: int) -> str | None:
     parts = urlsplit(text if "://" in text else f"https://{text}")
     address = f"https://{parts.netloc}{parts.path}"
     return address if pages_ok("chrome", [address], board_port=board_port) else None
+
+
+def named(name: str, goal: str) -> bool:
+    careful = " ".join(found[0] for found in _CAREFUL.finditer(name))
+    return bool(_stems(careful or name) & _stems(goal))
 
 
 def needs_yes(window: Window, control: Control, *, dialog: Sequence[str] | None) -> bool:

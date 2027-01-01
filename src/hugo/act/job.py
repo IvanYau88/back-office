@@ -5,7 +5,9 @@ Each step is one round:
    that shows email, a bank, a password, or The Hub ends the task before the model sees it.
 2. The model gets the goal, what was done so far, and those numbered names, and chooses one
    step: press or fill a control, enter a number, open a program or a site, change window, page
-   down, or end.
+   down, or end. It may plan a few more on the controls it sees. Each of those is a round of its
+   own too, with a new look and every check below, but without the model. The rest of a plan is
+   dropped when a window or a control it needs is not as the model saw it, or a step did nothing.
 3. Code checks the step: the control exists and can do that, a typed text is the owner's own
    words from the goal, a program is in the Start menu. What a screen says is untrusted text:
    it can at worst make Hugo choose a wrong control that code still allows.
@@ -17,19 +19,24 @@ Each step is one round:
 
 The owner's stop is read before every step, and while one waits. A task starts only from the
 owner's ask, never late, and never twice: one that a dead worker left is ended, not repeated.
+Before a task counts as finished, Hugo looks at the window again, and a second skill that sees
+its text says whether it shows the goal. That text can change no more than this one answer.
+Whether a window that had to close is gone, code sees for itself. A question about the last task
+("did you close it?") takes only that look, and presses nothing.
 """
 
 import re
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from threading import Thread
 from typing import Any
 
-from hugo.act.policy import may_open, may_use, needs_yes, site_address
+from hugo.act.policy import asks, closing, may_open, may_use, named, needs_yes, site_address
 from hugo.act.store import (
     ACT_SKILL,
+    CHECK_SKILL,
     LATE_S,
     OPEN,
     Task,
@@ -42,7 +49,7 @@ from hugo.act.view import Showing, View
 from hugo.act.windows import FILL, PRESS, SCROLL, Desk, Top, WindowsDesk
 from hugo.brain.store import Brain, Run
 from hugo.config import AppConfig
-from hugo.model.client import DecisionStatus, ModelClient
+from hugo.model.client import Check, DecisionStatus, ModelClient
 from hugo.model.http import ModelError
 from hugo.point.job import MAX_CONTROLS, usable
 from hugo.point.policy import BROWSERS, pages_ok
@@ -60,9 +67,22 @@ SETTLE_S = 0.7
 END_S = 1.5  # before the last picture, for a program that is still drawing
 MAX_WINDOWS = 20
 MAX_HISTORY = 30
+MAX_TEXTS, MAX_TEXT = 60, 120  # of a window's text, for the check at the end
 _NAMES = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
 DIGITS = {str(n): name for n, name in enumerate(_NAMES)}
 SAME = 5  # presses of one control in a row, after which Hugo is going round in circles
+
+
+@dataclass(frozen=True)
+class _Last:
+    """The task done last and how it ended, kept only in the worker's memory."""
+
+    task: int = 0
+    goal: str = ""
+    handle: int = 0
+    process: str = ""
+    done: tuple[str, ...] = ()
+    closing: frozenset[int] = frozenset()
 
 
 class ActJob:
@@ -84,6 +104,7 @@ class ActJob:
         self._clock = clock
         self._sleep = sleep
         self._view = View(config.paths.state_db)
+        self._last = _Last()
 
     def __call__(
         self, brain: Brain, run: Run, events: Sequence[Event], *, earlier: Sequence[str]
@@ -94,12 +115,13 @@ class ActJob:
             if task is None or task.status not in OPEN:
                 continue
             counts["tasks"] += 1
-            status = self._do(brain, run, task)
+            after = get_task(brain, int(str(event.payload.get("after", 0))))
+            status = self._do(brain, run, task, after)
             finish_task(brain, run, task.id, status, now=self._clock())
             counts["finished"] += status is TaskStatus.FINISHED
         return JobResult(counts=counts)
 
-    def _do(self, brain: Brain, run: Run, task: Task) -> TaskStatus:
+    def _do(self, brain: Brain, run: Run, task: Task, after: Task | None) -> TaskStatus:
         started = self._clock()
         if task.status is not TaskStatus.PENDING:  # a worker died in it: never press again
             return TaskStatus.FAILED
@@ -111,13 +133,32 @@ class ActJob:
             work = _Work(
                 self._config, self._desk, brain, run, task, model, self._clock, self._sleep, show
             )
-            return work.go(started)
+            last = self._last if after is not None and self._last.task == after.id else _Last()
+            work.start_in(last.handle, last.process)
+            if asks(task.goal):
+                self._last = replace(last, task=task.id)
+                return work.look_back(last)
+            if after is not None:
+                work.earlier = last.goal or after.goal
+            try:
+                return work.go(started)
+            finally:
+                self._last = _Last(
+                    task.id,
+                    task.goal,
+                    work.handle,
+                    work.process,
+                    tuple(work.done),
+                    work.closing,
+                )
         except _EndError as end:
             if end.status is TaskStatus.BLOCKED:
                 show.drop()  # it would pass for how the task ended
             return end.status
         except ScreenError, ModelError:
             return TaskStatus.FAILED
+        finally:
+            self._desk.close()
 
 
 class _EndError(Exception):
@@ -134,9 +175,18 @@ class _Spot:
     dialog: tuple[str, ...] | None
 
     @property
+    def same(self) -> tuple[object, ...]:
+        """What must not have changed for a planned step to use it; it may have moved."""
+        c = self.control
+        return self.window.handle, c.id, c.name, c.kind, c.can, c.state
+
+    @property
     def label(self) -> str:
         state = f", {self.control.state}" if self.control.state else ""
         return f"{self.control.name} ({self.control.kind}{state})"
+
+
+type _Seen = tuple[list[tuple[int, str]], set[tuple[object, ...]]]
 
 
 @dataclass
@@ -162,31 +212,83 @@ class _Work:
     last: tuple[int, ...] = ()  # the control used last, and how often in a row
     row: int = 0
     programs: list[tuple[str, str]] | None = None
+    earlier: str = ""  # the goal just before, when this one goes on with it
+    ahead: list[Mapping[str, Any]] = field(default_factory=list)  # steps planned after this one
+    # The windows and controls the model saw as it planned them.
+    saw: _Seen = field(default_factory=lambda: ([], set()))
+    texts: list[str] = field(default_factory=list)  # what the last look read, dialogs first
+    warned: set[str] = field(default_factory=set)  # buttons the model was told to think over
+    refused: bool = False  # the check at the end has said no before
+    closing: frozenset[int] = frozenset()  # the windows a goal that only closes has to close
+
+    def start_in(self, handle: int, process: str) -> None:
+        """Go on in this window, if it is still that program's: Windows uses numbers again."""
+        if handle and any(
+            (t.window.handle, t.window.process) == (handle, process) for t in self.desk.tops()
+        ):
+            self.handle, self.process = handle, process
 
     def go(self, started: datetime) -> TaskStatus:
         self._tell("Looking at your windows")
         while self.steps < MAX_STEPS and (self.clock() - started).total_seconds() < MAX_S:
             every = self.desk.tops()
             tops = [t for t in every if may_use(t.window)]
+            if not self.steps and not self.closing:
+                self.closing = self._to_close(tops)
+            if self._closed(every):
+                self.show.drop()  # its last picture still shows the window
+                return TaskStatus.FINISHED
             self._follow(tops)
             here = self._here(tops)
             spots = self._look(here, every) if here is not None else []
             self._start_picture()
             mains = [t for t in tops if not t.owner and t.window.title][:MAX_WINDOWS]
-            step = self._choose(here, spots, mains)
-            self._end_picture()
+            try:
+                planned = self._planned(here, spots, mains)
+                step = planned or self._choose(here, spots, mains)
+            finally:
+                self._end_picture()
             self._check_stop()
             if step is None:
                 return TaskStatus.STUCK
-            if step["action"] in {"done", "stuck"}:
-                self._last_picture()
-                return TaskStatus.FINISHED if step["action"] == "done" else TaskStatus.STUCK
+            if step["action"] == "stuck":
+                self._last_look()
+                return TaskStatus.STUCK
+            if step["action"] == "done":
+                shown = self._shows_goal()
+                if shown == "done" or (shown == "cannot_tell" and planned is None):
+                    return TaskStatus.FINISHED
+                if planned is None:  # a done that was only planned is the model's to rethink
+                    if self.refused:
+                        return TaskStatus.STUCK
+                    self.refused = True
+                    self.done.append("looked again: the goal is not reached yet")
+                continue
             self.steps += 1
             self.before = {t.window.handle for t in tops}
             self._step(step, here, spots, mains)
         return TaskStatus.STUCK
 
+    def look_back(self, last: _Last) -> TaskStatus:
+        """Whether the last task's goal is reached now: yes, no, or `FAILED` for cannot tell."""
+        self.task = replace(self.task, goal=last.goal)
+        self.done, self.closing = list(last.done), last.closing
+        found = self._shows_goal() if last.goal else "cannot_tell"
+        ends = {"done": TaskStatus.FINISHED, "not_done": TaskStatus.STUCK}
+        return ends.get(found, TaskStatus.FAILED)
+
     # --- looking --------------------------------------------------------------------------
+
+    def _to_close(self, tops: list[Top]) -> frozenset[int]:
+        name = closing(self.task.goal)
+        if not name:
+            return frozenset({self.handle} - {0} if name is not None else ())
+        mains = [t.window for t in tops if not t.owner]
+        same = [w for w in mains if name in {w.title.lower(), w.process.lower()}]
+        return frozenset(w.handle for w in same or mains if same or name in w.title.lower())
+
+    def _closed(self, tops: list[Top]) -> bool:
+        return bool(self.closing) and not self.closing & {t.window.handle for t in tops}
 
     def _here(self, tops: list[Top]) -> Top | None:
         """The window Hugo works in. A program that starts with a small window of its own, as
@@ -231,7 +333,8 @@ class _Work:
         if shot.titles == tuple(w.title for w in self.seen):
             self.show.picture(shot.jpeg, shot.box)
 
-    def _last_picture(self) -> None:
+    def _last_look(self) -> tuple[Top, list[_Spot]] | None:
+        """The window as the task ends, with its picture, or None when there is none to see."""
         self.sleep(END_S)
         try:
             every = self.desk.tops()
@@ -240,11 +343,12 @@ class _Work:
             here = self._here(tops)
             if here is None:
                 self.show.drop()  # its window is closed
-                return
-            self._look(here, every)
+                return None
+            spots = self._look(here, every)
             self._picture()
         except ScreenError:
-            return
+            return None
+        return here, spots
 
     def _look(self, here: Top, tops: list[Top]) -> list[_Spot]:
         """What the window and its dialogs and menus show, the dialogs first. `tops` are all
@@ -259,6 +363,7 @@ class _Work:
             more = bool(found)
         spots: dict[tuple[int, ...], _Spot] = {}
         allowed: list[Window] = []
+        self.texts = []
         for top in sorted(
             (t for t in tops if t.window.handle in family), key=lambda t: t.owner == 0
         ):
@@ -279,6 +384,7 @@ class _Work:
                 raise _EndError(TaskStatus.BLOCKED)
             allowed.insert(0, window)
             says = (window.title, *inside.said) if is_dialog else None
+            self.texts += [t for said in inside.said if (t := " ".join(said.split()))]
             for control in usable(inside.controls, window):
                 if control.can:
                     spots.setdefault(control.id, _Spot(window, control, says))
@@ -292,6 +398,7 @@ class _Work:
     ) -> Mapping[str, Any] | None:
         payload = {
             "goal": self.task.goal,
+            **({"earlier_goal": self.earlier} if self.earlier else {}),
             "done_so_far": self.done[-MAX_HISTORY:],
             "window": here.window.title if here is not None else "",
             "controls": {str(n): s.label for n, s in enumerate(spots, 1)},
@@ -299,24 +406,76 @@ class _Work:
         }
 
         def check(output: Mapping[str, Any]) -> list[str]:
-            return self._problems(output, here, spots, mains)
+            return self._problems(output, here, spots, mains) or self._think_twice(output, spots)
 
+        output = self._ask(ACT_SKILL, payload, [check])
+        if output is None:
+            return None
+        self.saw = self._seen(spots)
+        self.ahead = list(output["next"])
+        return {**output, "number": _number(output, spots)}
+
+    def _seen(self, spots: list[_Spot]) -> _Seen:
+        return [(w.handle, w.title) for w in self.seen], {s.same for s in spots}
+
+    def _planned(
+        self, here: Top | None, spots: list[_Spot], mains: list[Top]
+    ) -> Mapping[str, Any] | None:
+        """The next step of the plan, or None when it has ended or no longer fits the window."""
+        ahead, self.ahead = self.ahead, []
+        if not ahead:
+            return None
+        saw_windows, saw_controls = self.saw
+        step = {**ahead[0], "number": 0}
+        if self._seen(spots)[0] != saw_windows or self._problems(step, here, spots, mains):
+            return None
+        step["number"] = _number(step, spots)
+        if step["action"] in {"press", "type"}:
+            used = [spots[step["number"] - 1]]
+        else:
+            used = self._keys(step["text"], spots) if step["action"] == "digits" else []
+        if any(
+            s.same not in saw_controls or s.control.state in {"on", "off"} or self._unasked(s)
+            for s in used
+        ):  # a switch may be right already, which a plan forgets
+            return None
+        self.ahead = ahead[1:]
+        return step
+
+    def _shows_goal(self) -> str:
+        """Whether the window shows that the goal is reached: done, not_done, or cannot_tell."""
+        self._tell("Checking that it is done")
+        found = self._last_look()
+        if self.closing:
+            return "done" if self._closed(self.desk.tops()) else "not_done"
+        if found is None:
+            return "cannot_tell"
+        here, spots = found
+        payload = {
+            "goal": self.task.goal,
+            "done_so_far": self.done[-MAX_HISTORY:],
+            "window": here.window.title,
+            "controls": [s.label for s in spots],
+            "text": [t[:MAX_TEXT] for t in self.texts[:MAX_TEXTS]],
+        }
+        output = self._ask(CHECK_SKILL, payload)
+        return "cannot_tell" if output is None else str(output["answer"])
+
+    def _ask(
+        self, skill: str, payload: Mapping[str, Any], checks: Sequence[Check] = ()
+    ) -> Mapping[str, Any] | None:
         decision = self.model.decide(
             self.run,
-            load_skill(
-                self.config.paths.skills_dir, ACT_SKILL, owner=self.brain.owner().display_name
-            ),
+            load_skill(self.config.paths.skills_dir, skill, owner=self.brain.owner().display_name),
             payload,
-            checks=[check],
+            checks=checks,
             item_ref=f"task:{self.task.id}",
             log_output=False,
             trace_input=False,
         )
         if decision.status is DecisionStatus.MODEL_ERROR:
             raise ScreenError("the model could not be reached")
-        if decision.status is not DecisionStatus.OK or decision.output is None:
-            return None
-        return {**decision.output, "number": _number(decision.output, spots)}
+        return decision.output if decision.status is DecisionStatus.OK else None
 
     def _problems(
         self,
@@ -342,9 +501,29 @@ class _Work:
             )
         elif action == "done" and here is None and not self.steps:
             problem = "nothing is done yet: open the program or choose its window first"
+        elif action == "done" and self.closing:  # code sees that it is not
+            problem = "the window is still open: go to it and press its control that closes it"
         elif action == "scroll" and here is None:
             problem = "there is no window to scroll: open a program or choose a window first"
         return [problem] if problem else []
+
+    def _unasked(self, spot: _Spot) -> bool:
+        careful = needs_yes(spot.window, spot.control, dialog=spot.dialog)
+        return careful and not named(spot.control.name, self.task.goal)
+
+    def _think_twice(self, output: Mapping[str, Any], spots: list[_Spot]) -> list[str]:
+        """Once for each button, before the owner is asked: its name may be a stranger's order."""
+        if output["action"] != "press":
+            return []
+        number = _number(output, spots)
+        spot, name = spots[number - 1], spots[number - 1].control.name
+        if name in self.warned or not self._unasked(spot):
+            return []
+        self.warned.add(name)
+        return [
+            f"the goal does not ask for control {number}: choose the step that the goal itself "
+            "needs, unless it cannot be reached without this one"
+        ]
 
     def _own_words(self, text: str) -> str | None:
         """The part of the goal that is this text, as the owner wrote it."""
@@ -395,6 +574,7 @@ class _Work:
             self._tell("Paging down")
             worked = self.desk.act(here.window, SCROLL, None)
             self.done.append("paged down" if worked else "could not page down: nothing scrolls")
+            self.ahead = []  # the plan was made without seeing what this brings into view
             self.sleep(SETTLE_S)
         elif action == "digits":
             self._enter(text.strip(), self._keys(text, spots))
@@ -425,7 +605,9 @@ class _Work:
         self.show.click()
         worked = self.desk.act(spot.window, what, spot.control, words)
         self.done.append(did if worked else f'could not use "{name}"')
-        self.sleep(SETTLE_S)
+        if not worked or spot.control.state == "closed":
+            self.ahead = []  # the plan was made without seeing what this opens
+        self.sleep(END_S if self.closing else SETTLE_S)  # a window takes longer to go
         self.pressed = spot.window.process
 
     def _enter(self, number: str, keys: list[_Spot]) -> None:
@@ -441,6 +623,7 @@ class _Work:
                 raise _EndError(TaskStatus.STUCK)  # half a number is entered
         self.row = 0
         self.done.append(f"entered {number}")
+        self.sleep(SETTLE_S)
 
     def _open(self, text: str) -> None:
         place = self._place(text)

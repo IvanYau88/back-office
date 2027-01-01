@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from html import escape
 
+from hugo.act.policy import asks
 from hugo.act.store import LATE_S, OPEN, Task, TaskStatus
 from hugo.runtime.clock import parse_iso
 
@@ -28,6 +29,12 @@ _NOWHERE = (
     "I couldn't start on that: I found no program I may use for it. "
     "I leave email, banks, passwords, files, and terminals alone."
 )
+_LOOKED = {  # what a question about the last task gets
+    TaskStatus.WORKING: "I'm looking at your PC again…",
+    TaskStatus.FINISHED: "Yes. I looked again, and it's done.",
+    TaskStatus.STUCK: "No. I looked again, and it isn't done yet.",
+    TaskStatus.FAILED: "I looked again, but I can't tell whether it's done.",
+}
 _PICTURE = " This is how the window looks now."
 _POINTER = (
     '<svg class="ptr" id="live-ptr" viewBox="0 0 24 24" aria-hidden="true">'
@@ -67,9 +74,10 @@ def task_says(doing: Doing) -> str:
         waited = parse_iso(task.done_at) - parse_iso(task.created_at)
         if waited > timedelta(seconds=LATE_S):
             return _LATE
-    if task.status is TaskStatus.STUCK and not task.steps:
+    looked = _LOOKED.get(task.status) if asks(task.goal) else None
+    if task.status is TaskStatus.STUCK and not task.steps and looked is None:
         return _NOWHERE
-    said = _SAYS[task.status].format(steps=steps(task.steps))
+    said = looked or _SAYS[task.status].format(steps=steps(task.steps))
     return said + (_PICTURE if doing.picture and not doing.open else "")
 
 

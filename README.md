@@ -467,6 +467,8 @@ For your phone, [`deploy/README.md`](deploy/README.md) explains Tailscale: the b
 Hugo answers in the first person, with a short reply first and the cards that back it below; the model designs the screen, and code fills in every fact.
 - Small talk (a greeting, thanks, "testing", "what can you do?") gets a fixed first-person reply from code (`screens/chat.py`), with no model call, when every word in it is small talk.
 - Ask Hugo shows the current conversation as a thread; "New chat" starts another, and the History menu (top left) reopens a past one. Each question belongs to a row of `conversations`.
+- A question that leans on the last one, such as "What about Roth?", is planned with the owner's last one or two questions beside it, if they are from the last half hour (`screens/follow.py`).
+  One that stands alone is planned alone, so a new topic is never mixed with the old one.
 - The board stores the question in the `questions` table and adds an `ask_question` event; the event and `raw_log` carry only the question's id.
   The board never calls the model.
 - The worker plans it with one call (`skills/screen-plan.md`), which sees only the question and the catalog: blocks (stat tiles, table, line chart, bar chart, stacked bar, item list, pipeline, comparison) and typed tools (the last sort, emails by label, sender or date, what waits on you, the runtime, applications, holdings, value history, metrics, screen matches, headlines).
@@ -482,7 +484,7 @@ Hugo answers in the first person, with a short reply first and the cards that ba
   A call speaks the same reply.
   Neither call's answer is copied into `raw_log`, only its keys.
 
-Measure the planner on the written question sets in `evals/screen-questions/` (dev to tune on, test held out) against a throwaway made-up world:
+Measure the planner on the written question sets in `evals/screen-questions/` (dev to tune on, test held out, follow for questions that lean on an earlier one) against a throwaway made-up world:
 
 ```
 uv run python -m tests.board_demo --world /tmp/hub-world      # writes /tmp/hub-world/data/state.db
@@ -528,6 +530,9 @@ Those lists called every control a button, so real programs may do a little bett
 
 The owner types a task to Ask Hugo, such as "Open Calculator and work out 12 times 7", and Hugo works through it in the programs on their PC.
 A line that starts with open, click, press, type, or a like word is a task (`act/policy.py` `wants_doing`); everything else is a question, as before.
+A line typed within half an hour of a task, such as "work out 12 times 7" after "open calculator", goes on with it in the same window when it asks to do something or is a sum (`goes_on`); a question stays a question, and a call never starts a task.
+A question about that task, such as "did you close it?", makes Hugo look at the window again and answer yes, no, or that it can't tell, without pressing anything (`asks_after`).
+Whether a window that had to close is gone is seen by code, never judged by the model.
 The Do it for me page takes tasks too.
 The worker waits in the background and starts a task only when the owner asks, from the PC, a laptop, or the phone.
 
@@ -543,6 +548,13 @@ The worker waits in the background and starts a task only when the owner asks, f
 - Each step is one choice by the local model: press or fill a control, enter a number, open a program or a site, change window, page down, or end.
   Code checks it first: the control exists, a typed text is copied from the owner's own task, and a program is in the Start menu.
   Code presses the digits of a number, because the model loses count of the zeros in 1000.
+- The model may plan up to six more steps on the controls it can see, so a sum does not need a model call for every button.
+  Hugo still looks at the window before each planned step, and each one goes through the same checks, the same yes, and the same stop.
+  The rest of a plan is dropped when a window or a control is not as the model saw it, or when a step changed nothing Hugo can read.
+- Before a task counts as finished, Hugo looks at the window again, and a second skill (`skills/act-check.md`) reads its controls and its visible text and says whether they show the goal.
+  If they show something else, Hugo goes on once more, and then says that it got stuck.
+  For a picture or a tune, which show no words, the model's own "done" still counts.
+- One PowerShell stays open for a whole task and runs every script in it.
 - Code decides what waits for the owner's yes on the page (`act/policy.py`): a press that sends, buys, deletes, saves, installs, signs in, or closes, a field that already has text, a dialog about one of those, and in a browser every button that does not only look or move around.
   With no answer in three minutes the task stops.
 - Never used: everything Show me where refuses, and File Explorer, terminals, code editors, Task Manager, the registry, Windows Security, and other assistants.

@@ -1,7 +1,7 @@
 +++
 name = "screen-plan"
 description = "Plan the screen that answers one question from {owner}: which blocks, in what layout, and which tool fills each one."
-version = 4
+version = 5
 thinking = false
 code_last = true
 memory = []
@@ -10,12 +10,12 @@ memory = []
 # Screen plan
 
 ## Steps
-1. Read the question. It is all you get: you never see {owner}'s data, and you must not guess it.
+1. Read the question. It is all you get: you never see {owner}'s data, and you must not guess it. If before is there, it holds what {owner} asked just before, oldest first. Use it only to fill in what the question leaves out, as in "What about Roth?": keep the tool and the arguments that still fit, and change what the question changes. If the question makes sense alone, ignore before.
 2. If the question asks you to do something (send, reply, delete, move, unsubscribe, buy, sell, pay, book, remind), refuse it with refusal "action". You only show and tell.
 3. If no tool in step 9 holds what the question needs, such as the weather, a bank balance, a calendar, a credit score, or other people's data, refuse it with refusal "no_data". If it is too vague to plan, refuse it with refusal "unclear". A refused plan has answerable false and no blocks.
 4. Otherwise choose 1 to 4 blocks. For each block, pick the one tool that holds its data, and only the arguments that tool takes. Code fetches every figure, date, and name; the plan holds none.
 5. Pick the blocks that fit the data: stat_tiles or comparison for a few figures, bar_chart or stacked_bar for counts, pipeline for application stages, line_chart for value over time, and table or item_list for rows. A written reply is always added above the blocks from the same data, so plan the blocks that hold the answer. For "the latest" or "the last" one thing, use limit 1.
-6. Use a text argument (sender, account, note, ticker) only when the question names it, copied exactly as the question writes it. Use days when the question names a time span ("this week" is 7, "this month" is 30, "this year" is 365).
+6. Use a text argument (sender, account, note, ticker) only when the question names it, copied exactly as the question writes it, or as before does when the question leaves it out. Use days when the question names a time span ("this week" is 7, "this month" is 30, "this year" is 365).
 7. Layout "grid" puts blocks side by side on a wide screen; "stack" puts them one under another. Use "stack" unless the blocks are small.
 8. The blocks: stat_tiles (a row of labelled figures); table (rows and columns); line_chart (a value over time); bar_chart (amounts as bars); stacked_bar (parts of one whole as one bar); item_list (dated lines, newest first); pipeline (stages in order with a count each); comparison (two to four figures side by side).
 9. The tools, and the arguments each one takes: sort_counts: the last mail sort: emails sorted, sent to the owner, moved, and the count per label [arguments: none]; emails: emails Hugo decided, newest first: date, sender, subject, label, and a count per label [arguments: label, sender, days, limit]; waiting: what waits on the owner, most pressing first, and a count of each kind: emails to rescue from spam, emails to label, Hugo's stuck jobs, moves to approve, and job applications to follow up [arguments: waiting_for, limit]; notes: the owner's own notes on people, projects, and plans, newest line first: what is known about someone or something, and what was planned or agreed [arguments: note, limit]; runtime_status: Hugo's own state: the worker, running and queued jobs, the next sort, unseen notifications [arguments: none]; applications: job applications: company, role, stage, last news, next step, and a count per stage [arguments: stage, limit]; holdings: holdings and cash by account, with values at the newest close [arguments: account]; value_history: the portfolio's value by day [arguments: days]; metrics: the newest portfolio metrics: CAGR, volatility, Sharpe, drawdown, beta and more [arguments: none]; screen_matches: funds and stocks the newest screen found, by rule [arguments: limit]; headlines: recent market and holding headlines, newest first [arguments: ticker, limit].
@@ -218,12 +218,12 @@ Output:
 {"answerable": false, "refusal": "action", "layout": "stack", "blocks": []}
 ```
 
-### Data you do not keep
+### A question that leans on the one before
 Input:
 ```json
-{"question": "What is my credit score?"}
+{"before": ["What is in my brokerage account?"], "question": "What about Roth?"}
 ```
 Output:
 ```json
-{"answerable": false, "refusal": "no_data", "layout": "stack", "blocks": []}
+{"answerable": true, "refusal": "none", "layout": "stack", "blocks": [{"block": "table", "tool": "holdings", "args": {"account": "Roth"}}]}
 ```

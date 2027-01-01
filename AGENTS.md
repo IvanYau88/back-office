@@ -58,6 +58,7 @@ This file is the project's committed home for project-intrinsic agent knowledge:
   A reply line shows only a stored reply, so nothing the model wrote appears before its checks pass.
   The card shows sooner: `questions.found` holds what code fetched while the reply is written, and never the model's words.
   `catalog`, `tools`, `render`, and `store` are the board's side and never import `hugo.model`; the skill's schema must equal `catalog.plan_schema()`.
+  A question that leans on the last one (`screens/follow.py` `leans`, code) also shows the planner the owner's last one or two questions, never an answer; one that stands alone is planned alone.
   The skill loader keeps only numbered lines of a Steps section, so anything the model must read there, such as the catalog, is a numbered step.
   `hugo screens eval` measures the planner on `evals/screen-questions/` against a made-up world (`uv run python -m tests.board_demo --world DIR`), never the real `state.db`.
 - Moving an application (`board/jobs.py`, `screens/jobmove.py`) is the owner's edit, through `jobsearch/store.py` `owner_edit` and `undo_stage`, from the Jobs page or from words typed to Ask Hugo.
@@ -75,8 +76,12 @@ This file is the project's committed home for project-intrinsic agent knowledge:
 - Do it for me (`src/hugo/act/`, approved by the owner on 2026-12-29) works through a task the owner typed on The Hub, and starts from nothing else: no email, timer, voice call, or model may start one.
   `act/policy.py` decides in code which programs are never used and which presses wait for the owner's yes; `job.py` lets the model type only words that are in the goal.
   It presses through Windows' accessibility interface on the control itself: never add code that moves the mouse, sends keys, or takes the focus (`tests/test_act.py` checks).
+  A step planned ahead (`next` in `skills/act-step.md`) is a full round without the model: a new look, `_problems`, `needs_yes`, and the stop; never run a plan as one batch, and never press a switch from one.
+  Never tell the model that a press changed nothing: it then presses the same button again and again.
+  A window's plain text goes only to `skills/act-check.md`, of whose output code uses nothing but `answer` (done, not done, or cannot tell); never give the text, or `found`, to the step skill, the owner, or a log.
+  All scripts of a task share one PowerShell (`point/windows.py` `Session`), so a script never uses `exit` and disposes the pictures it makes.
   A task that a dead worker left is ended, never run again.
-  Typed to Ask Hugo, a task starts by its first verb (`wants_doing`, code, never the planner), and its question's answer holds only the task's id (`Answer.task`).
+  Typed to Ask Hugo, a task starts by its first verb (`wants_doing`, code, never the planner), or because it goes on with the task just before it in the chat (`goes_on`, code) or asks how it went (`asks_after`, code: a look that presses nothing), and its question's answer holds only the task's id (`Answer.task`).
   `act/view.py` hands the board pictures of the working window through `$XDG_RUNTIME_DIR`, which is memory: take one only of windows `_look` just allowed, and never put one in `data/`, a log, a trace, or a model call.
   Try it only on your own test windows, with a `Desk` whose `tops` returns nothing else.
 - The worker reads `skills/*.md` fresh on each run but keeps its Python in memory, and the board reads `static/` live: after changing a skill together with code, restart the services at once.

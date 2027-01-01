@@ -8,14 +8,15 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from hugo.point.windows import (
+    HERE,
     Box,
     Control,
     Inside,
     Number,
     ScreenError,
+    Session,
     Window,
     WindowsScreen,
-    run_script,
 )
 
 PRESS, FILL, SCROLL = 1, 2, 3
@@ -48,9 +49,29 @@ class Desk(Protocol):
     def show(self, window: Window) -> None: ...
     def act(self, window: Window, what: int, control: Control | None, text: str = "") -> bool: ...
     def shot(self, windows: Sequence[Window]) -> Shot: ...
+    def close(self) -> None: ...
 
 
 class WindowsDesk(WindowsScreen):
+    """One PowerShell runs every script, from the first until `close`."""
+
+    said = 2
+
+    def __init__(self) -> None:
+        self._session = Session()
+
+    def close(self) -> None:
+        self._session.close()
+
+    def _run(self, name: str, *, package: str = HERE, **numbers: Number) -> dict[str, Any] | None:
+        return self._session.run(name, package=package, **numbers)
+
+    def _act(self, name: str, **numbers: Number) -> dict[str, Any]:
+        raw = self._run(name, package="hugo.act", **numbers)
+        if raw is None:
+            raise ScreenError(f"the {name} script gave no answer")
+        return raw
+
     def tops(self) -> list[Top]:
         return [
             Top(
@@ -58,28 +79,28 @@ class WindowsDesk(WindowsScreen):
                 int(w[1]),
                 bool(w[8]),
             )
-            for w in _run("windows")["windows"]
+            for w in self._act("windows")["windows"]
         ]
 
     def apps(self) -> list[tuple[str, str]]:
-        return [(str(name), str(where)) for name, where in _run("apps")["apps"]]
+        return [(str(name), str(where)) for name, where in self._act("apps")["apps"]]
 
     def open(self, where: str, *, site: bool) -> None:
-        _run("open", WHERE=_codes(where), SITE=int(site))
+        self._act("open", WHERE=_codes(where), SITE=int(site))
 
     def show(self, window: Window) -> None:
-        _run("show", HANDLE=window.handle)
+        self._act("show", HANDLE=window.handle)
 
     def act(self, window: Window, what: int, control: Control | None, text: str = "") -> bool:
         """Do one step, and say whether it was done. False: the control is gone or refused it."""
         ids = control.id if control is not None else ()
         name = _codes(control.name if control is not None else "")
         numbers: dict[str, Number] = {"HANDLE": window.handle, "WHAT": what, "ID": ids}
-        return bool(_run("act", **numbers, NAME=name, TEXT=_codes(text))["how"] == "done")
+        return bool(self._act("act", **numbers, NAME=name, TEXT=_codes(text))["how"] == "done")
 
     def shot(self, windows: Sequence[Window]) -> Shot:
         """A picture of these windows alone, the first at the bottom."""
-        raw = _run("picture", HANDLES=[w.handle for w in windows])
+        raw = self._act("picture", HANDLES=[w.handle for w in windows])
         left, top, right, bottom = (int(n) for n in raw["box"])
         titles = tuple(str(t or "") for t in raw["titles"])
         return Shot(base64.b64decode(raw["jpeg"]), (left, top, right, bottom), titles)
@@ -88,10 +109,3 @@ class WindowsDesk(WindowsScreen):
 def _codes(text: str) -> list[int]:
     raw = text.encode("utf-16-le")
     return [int.from_bytes(raw[i : i + 2], "little") for i in range(0, len(raw), 2)]
-
-
-def _run(name: str, **numbers: Number) -> dict[str, Any]:
-    raw = run_script(name, package="hugo.act", **numbers)
-    if raw is None:
-        raise ScreenError(f"the {name} script gave no answer")
-    return raw

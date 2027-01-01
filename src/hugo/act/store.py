@@ -14,6 +14,7 @@ from hugo.runtime.clock import iso
 from hugo.runtime.store import EventKind, add_event
 
 ACT_SKILL = "act-step"
+CHECK_SKILL = "act-check"
 MAX_TASK = 500
 MAX_DOING = 300
 LATE_S = 120  # a task the worker comes to later than this is dropped
@@ -50,8 +51,8 @@ class Task:
     done_at: str | None = None
 
 
-def add_task(brain: Brain, run: Run, goal: str, *, now: datetime) -> int:
-    """Store the goal and the event the worker starts from."""
+def add_task(brain: Brain, run: Run, goal: str, *, now: datetime, after: int | None = None) -> int:
+    """Store the goal and the event the worker starts from. `after` is the task it goes on with."""
     line = clean_goal(goal, MAX_TASK)
     with brain.transaction():
         try:
@@ -69,7 +70,7 @@ def add_task(brain: Brain, run: Run, goal: str, *, now: datetime) -> int:
             source="owner",
             source_id=f"task:{task}",
             kind=EventKind.DO_TASK,
-            payload={"task": task},
+            payload={"task": task} if after is None else {"task": task, "after": after},
             now=now,
         )
     return task

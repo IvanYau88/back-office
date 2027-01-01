@@ -3,6 +3,7 @@ yes, and can stop it at any time. The worker does the steps; the board only asks
 
 from collections.abc import Sequence
 
+from hugo.act.policy import asks
 from hugo.act.store import MAX_TASK, OPEN, Task, TaskStatus
 from hugo.board.page import Context, _e, clock, shell
 from hugo.board.views import Hub
@@ -26,7 +27,7 @@ def task_page(data: Hub, ctx: Context, asked: Sequence[Task]) -> str:
         f'<span class="stamp">{_e(ENDED[t.status])} · {_steps(t.steps)} · '
         f"{_e(clock(t.created_at, ctx))}</span></div></li>"
         for t in asked
-        if t is not current
+        if t is not current and not asks(t.goal)  # a question about a task is no task
     )
     main = (
         "<h1>Do it for me</h1>"

@@ -9,7 +9,7 @@
    kept only if every number, date, and name in it is in that data.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 from hugo.brain.store import Brain, Run
@@ -54,12 +54,15 @@ def answer_question(
     item_ref: str,
     think: bool | None = None,
     on_found: Callable[[Plan, list[Data]], None] | None = None,
+    before: Sequence[str] = (),  # what it leans on (`follow.just_before`)
 ) -> Outcome:
     chat = small_talk(question)
     if chat is not None:
         return Outcome(chat=chat)
     client = model()
-    planned = plan_question(client, run, skills.plan, question, item_ref=item_ref, think=think)
+    planned = plan_question(
+        client, run, skills.plan, question, item_ref=item_ref, think=think, before=before
+    )
     plan = planned.plan
     if planned.model_error or plan is None or not plan.answerable:
         return Outcome(planned=planned)

@@ -8,7 +8,7 @@ import subprocess
 import sys
 from collections.abc import Iterator
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from html import escape, unescape
 from pathlib import Path
 from typing import Any
@@ -25,6 +25,8 @@ from hugo.runtime.worker import Worker
 from hugo.screens import tools as screen_tools
 from hugo.screens.catalog import LABELS, TOOLS, Plan, Step, plan_problems, plan_schema
 from hugo.screens.chat import REPLIES, Chat, small_talk
+from hugo.screens.evals import load_questions
+from hugo.screens.follow import just_before, leans
 from hugo.screens.job import AskJob
 from hugo.screens.planner import PLAN_SKILL, REPLY_SKILL, reply_problems
 from hugo.screens.render import answer_html
@@ -1019,3 +1021,72 @@ def test_each_of_the_last_two_exchanges_shows_its_own_reply(board: Board) -> Non
             text = next(t for t, i in asked.items() if i == int(qid))
             assert f"<span>{escape(text)}</span>" in body, path
             assert f'<span class="rl">Reply {qid}.</span>' in body, path
+
+
+# --- follow-ups --------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "before"),
+    [
+        ("What about Roth?", ["What is in my brokerage account?"]),
+        ("What needs me today?", []),  # a new topic is planned alone
+    ],
+)
+def test_only_a_question_that_leans_is_planned_with_the_one_before(
+    world: Brain, screens_config: AppConfig, tmp_path: Path, text: str, before: list[str]
+) -> None:
+    with world.run("screen-plan", dry_run=False) as run:
+        first = add_question(world, run, "What is in my brokerage account?", now=NOW)
+        store_answer(
+            world, run, first, plan={}, answer=Answer("stack", []), summary="SECRET", now=NOW
+        )
+    said = json.dumps({"reply": "Here it is."})
+    answers: list[str | dict[str, Any]] = [
+        plan(block("table", "holdings", account="brokerage")),
+        said,
+    ]
+    if not before:  # "brokerage" is not in its own words, so it may not be used
+        answers = [answers[0]] * 3
+    asked, ollama = answer_with(world, screens_config, tmp_path, text, answers)
+    sent = ollama.chats[0]["messages"][-1]["content"]
+    assert ("What is in my brokerage account?" in sent) == bool(before)
+    assert "SECRET" not in everything_sent(ollama)
+    found = question(world, asked)
+    assert found is not None
+    assert found.status == ("answered" if before else "refused")
+
+
+def test_what_a_question_leans_on() -> None:
+    for text in ("What about Roth?", "And last month?", "Roth IRA", "Which of those are new?"):
+        assert leans(text), text
+    for text in ("What needs me today?", "How is my portfolio doing?", "What's my latest email?"):
+        assert not leans(text), text
+
+
+def test_a_question_leans_on_questions_only_two_at_most_and_none_old(world: Brain) -> None:
+    def ask(text: str, minutes: int, **extra: Any) -> int:
+        with world.run("screen-plan", dry_run=False) as run:
+            at = NOW + timedelta(minutes=minutes)
+            asked = add_question(world, run, text, now=at)
+            if extra:
+                store_answer(
+                    world, run, asked, plan={}, answer=Answer("stack", [], **extra), summary=None,
+                    now=at,
+                )  # fmt: skip
+        return asked
+
+    for n, text in enumerate(("one", "two", "three")):
+        ask(text, n)
+    ask("hello", 3, chat="greeting")
+    ask("open Paint", 4, task=1)
+    for minutes, before in ((5, ["two", "three"]), (50, [])):
+        found = question(world, ask("What about Roth?", minutes))
+        assert found is not None
+        assert just_before(world, found) == before
+
+
+def test_the_follow_set_loads_and_its_topics_lean_or_not() -> None:
+    found = load_questions(REPO / "evals" / "screen-questions" / "follow.json")
+    assert all(q.before for q in found)
+    assert all(leans(q.question) for q in found if q.group == "leans")

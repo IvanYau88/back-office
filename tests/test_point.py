@@ -3,6 +3,7 @@
 
 import json
 import re
+import sys
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -20,7 +21,7 @@ from hugo.model.trace import TraceWriter
 from hugo.point.job import LATE_S, SWITCH_S, PointJob
 from hugo.point.policy import pages_ok, window_ok
 from hugo.point.store import POINT_SKILL, PointError, PointStatus, add_point, get_point
-from hugo.point.windows import Box, Control, Inside, ScreenError, Window, script
+from hugo.point.windows import Box, Control, Inside, ScreenError, Session, Window, script
 from hugo.runtime.store import EventKind, events
 from tests.fakes import TEST_KEY, FakeLlamaServer, FakeOllama, model_config
 from tests.test_board import Board, board  # noqa: F401  the fixture
@@ -287,3 +288,38 @@ def test_a_goal_is_one_short_line(world: tuple[Brain, AppConfig]) -> None:
         for bad in ("", "x" * 201, "a\N{RIGHT-TO-LEFT OVERRIDE}b"):
             with pytest.raises(PointError):
                 add_point(brain, run, bad, now=NOW)
+
+
+def test_one_powershell_runs_every_script_and_a_new_one_follows_a_hang(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Stands in for PowerShell: each line in is a script, each line out its answer.
+    fake = """
+import base64, json, os, sys, time
+for line in sys.stdin:
+    code = base64.b64decode(line).decode("utf-16-le")
+    if "hang" in code: time.sleep(60)
+    if "die" in code: break
+    print("!" if "fail" in code else json.dumps({"pid": os.getpid(), "code": code}), flush=True)
+"""
+    monkeypatch.setattr("hugo.point.windows._command", lambda _: [sys.executable, "-c", fake])
+    monkeypatch.setattr("hugo.point.windows.script", lambda name, **_: name)
+    monkeypatch.setattr("hugo.point.windows.CWD", tmp_path)
+    monkeypatch.setattr("hugo.point.windows.TIMEOUT_S", 5)
+    session = Session()
+    first = session.run("a") or {}
+    assert first["code"] == "a"
+    with pytest.raises(ScreenError, match="failed"):
+        session.run("fail")
+    assert (session.run("b") or {})["pid"] == first["pid"]
+    for end in ("hang", "die"):
+        monkeypatch.setattr("hugo.point.windows.TIMEOUT_S", 0.5 if end == "hang" else 5)
+        with pytest.raises(ScreenError, match="no answer"):
+            session.run(end)
+        monkeypatch.setattr("hugo.point.windows.TIMEOUT_S", 5)
+        assert (session.run("c") or {})["pid"] != first["pid"]
+    process = session._process
+    assert process is not None
+    session.close()
+    assert process.returncode == 0  # it ended by itself when its input closed
+    session.close()
