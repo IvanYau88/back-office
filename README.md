@@ -441,6 +441,8 @@ To run both as services, and keep WSL awake for them, follow `deploy/README.md`.
   A move is your own edit, as `hugo jobs set` makes, so it wins over Hugo's tracking until a newer email brings news.
   In Ask Hugo, type "move Acme to interviewing" and code moves it, with no model call; if several match, Hugo asks which one, and "undo" takes it back.
   A voice call never moves anything.
+- **CareerOps:** type "ask career ops to find new grad jobs in Houston" and Hugo passes your words on to your own Claude Code chat, shows its answer marked as Claude's, and updates the Jobs board from it, with Undo.
+  It is off until you set it up, and it is the one thing that leaves this PC; [`docs/careerops.md`](docs/careerops.md) says what does and how.
 - **Email:** the last triage run as a table with label filters.
   Today and Yesterday on Email list one day's mail as important, not important, and not sorted yet (`/email?day=YYYY-MM-DD` for any day).
   `uv run hugo mail received --day YYYY-MM-DD` reads the inbox and spam folder read-only and stores that day's senders, subjects, and times in `data/received/`, so mail Hugo has not sorted shows too; it uses no model.
@@ -697,6 +699,7 @@ src/hugo/
   notes/                    the owner's notes: the store, the nightly proposals, the Markdown files
   point/                    Show me where: the window policy, the look, the rings, and the worker's job
   act/                      Do it for me: the policy, the steps, the Windows scripts, and the worker's job
+  careerops/                the owner's Claude chat for job hunting: what goes out, what comes back, the worker's side
   screens/                  Ask Hugo's screen plans: catalog, tools, planner, render, and the worker's job
   voice/                    a call on The Hub: the voice service, speech, the board's client, spoken replies
   wiring.py                 build the model, mail, and Discord clients from the config

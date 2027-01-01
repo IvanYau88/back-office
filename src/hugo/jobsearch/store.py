@@ -8,9 +8,14 @@ The owner wins. A field the owner set is recorded in `owner_set` with when, and 
 the model changes it afterwards, with one exception: the stage, which a newer email may move on,
 because the email is news the owner's edit could not have known. An email the owner linked is
 never moved by tracking, and an email the owner unlinked is never linked again.
+
+CareerOps, the owner's Claude chat, may add an application or move one on (`report_job`), never
+one whose stage the owner set. `lead` is its stage before `applied`: a job found and not applied
+for. No email leads there, so it is not one of `STAGES`, which is what the model may choose.
 """
 
 import json
+import re
 import sqlite3
 import unicodedata
 from collections.abc import Sequence
@@ -23,6 +28,8 @@ from hugo.brain.store import Actor, Brain, LogKind, Run, now_iso
 from hugo.runtime.clock import iso
 
 STAGES = ("applied", "screening", "interviewing", "offer", "rejected", "withdrawn", "closed")
+LEAD = "lead"
+BOARD_STAGES = (LEAD, *STAGES)  # what the owner and CareerOps may set
 OPEN_STAGES = frozenset({"applied", "screening", "interviewing", "offer"})
 OWNER_FIELDS = ("company", "role", "stage", "next_step_due", "notes")
 MAX_COMPANY = 100
@@ -44,7 +51,7 @@ class Application:
     company: str
     role: str
     stage: str
-    source: str  # mail or owner
+    source: str  # mail, owner, or careerops
     first_seen: str
     last_activity: str
     next_step_due: str | None
@@ -84,8 +91,8 @@ def check_text(value: str, limit: int, what: str, *, empty_ok: bool = False) -> 
 
 
 def check_stage(stage: str) -> str:
-    if stage not in STAGES:
-        raise JobsError(f"{stage!r} is not a stage: use one of {', '.join(STAGES)}")
+    if stage not in BOARD_STAGES:
+        raise JobsError(f"{stage!r} is not a stage: use one of {', '.join(BOARD_STAGES)}")
     return stage
 
 
@@ -210,6 +217,7 @@ def create(
     first_seen: str,
     actor: Actor,
     notes: str = "",
+    question: int | None = None,
 ) -> int:
     company = check_text(company, MAX_COMPANY, "a company")
     role = check_text(role, MAX_ROLE, "a role", empty_ok=True)
@@ -246,6 +254,7 @@ def create(
                 "role": role[:MAX_LOGGED],
                 "stage": stage,
                 "source": source,
+                **({"by": "careerops", "question": question} if question else {}),
             },
         )
     return app_id
@@ -460,6 +469,122 @@ def undo_stage(brain: Brain, run: Run, app_id: int) -> Application:
             Actor.OWNER,
             item_ref=f"application:{app.id}",
             data={"change": "stage_undone", "from": app.stage, "to": last["old_stage"]},
+        )
+    return application(brain, app.id)
+
+
+# --- what CareerOps reports ----------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ReportedMove:
+    """The stage change CareerOps last made to an application, while nothing has changed it
+    since: what the board shows as the reason, and what Undo takes back."""
+
+    before: str | None  # None when it added the application
+    question: int  # the owner's question it answered
+
+
+def report_job(
+    brain: Brain, run: Run, *, company: str, role: str, stage: str, question: int
+) -> tuple[Application, str | None, str]:
+    """Bring the board in line with one job CareerOps reported. Returns the application, the
+    stage it was at (None if it is new), and `added`, `moved`, `same`, or `kept`. It only ever
+    moves an application on, and never one whose stage the owner set."""
+    app = _reported(brain, company, role)
+    if app is None:
+        with brain.transaction():
+            app_id = create(
+                brain,
+                run,
+                company=company,
+                role=role,
+                stage=stage,
+                source="careerops",
+                first_seen=now_iso(),
+                actor=Actor.CODE,
+                question=question,
+            )
+        return application(brain, app_id), None, "added"
+    check_stage(stage)
+    if stage == app.stage:
+        return app, app.stage, "same"
+    if "stage" in app.owner_set:
+        return app, app.stage, "kept"
+    ended = app.stage != LEAD and not app.open
+    if ended or BOARD_STAGES.index(stage) < BOARD_STAGES.index(app.stage):
+        return app, app.stage, "same"  # an older picture of it than the board has
+    with brain.transaction():
+        brain.conn.execute(
+            "UPDATE applications SET stage = ?, last_activity = ?, updated_at = ? WHERE id = ?",
+            (stage, now_iso(), now_iso(), app.id),
+        )
+        brain.log(
+            run,
+            LogKind.MEMORY_CHANGE,
+            Actor.CODE,
+            item_ref=f"application:{app.id}",
+            data={
+                "change": "stage_moved",
+                "from": app.stage,
+                "to": stage,
+                "by": "careerops",
+                "question": question,
+            },
+        )
+    return application(brain, app.id), app.stage, "moved"
+
+
+def _reported(brain: Brain, company: str, role: str) -> Application | None:
+    """The application a reported job is: the same company, and one role's words all in the
+    other's, so "Software Engineer" is "Software Engineer, New Grad". None unless exactly one
+    fits best, as moving the wrong one is worse than a second card."""
+    at = [a for a in applications(brain) if _plain(a.company) == _plain(company)]
+    exact = [a for a in at if _plain(a.role) == _plain(role)][:1]
+    said = set(_plain(role).split())
+    near = [a for a in at if said <= (own := set(_plain(a.role).split())) or own <= said]
+    fits = exact or near
+    return fits[0] if len(fits) == 1 else None
+
+
+def _plain(text: str) -> str:
+    return " ".join(re.findall(r"\w+", text.casefold()))
+
+
+def reported_move(brain: Brain, app_id: int) -> ReportedMove | None:
+    row = brain.conn.execute(
+        "SELECT data FROM raw_log WHERE item_ref = ? AND (json_extract(data, '$.change') IN "
+        "('application_added', 'stage_moved', 'stage_undone', 'report_undone') "
+        "OR json_extract(data, '$.new_stage') IS NOT NULL) ORDER BY id DESC LIMIT 1",
+        (f"application:{app_id}",),
+    ).fetchone()
+    last = json.loads(row["data"]) if row else {}
+    if last.get("by") != "careerops":
+        return None
+    return ReportedMove(last.get("from"), int(last["question"]))
+
+
+def undo_report(brain: Brain, run: Run, app_id: int, *, question: int) -> Application:
+    """Take back what CareerOps' answer to `question` did to an application. One it added goes
+    to Closed, so the board remembers it. The stage is the owner's from then on, so no report
+    repeats it."""
+    app = live_application(brain, app_id)
+    with brain.transaction():
+        last = reported_move(brain, app.id)
+        if last is None or last.question != question:
+            raise JobsError("it has changed again since")
+        back = last.before or "closed"
+        owner_set = {**app.owner_set, "stage": now_iso()}
+        brain.conn.execute(
+            "UPDATE applications SET stage = ?, owner_set = ?, updated_at = ? WHERE id = ?",
+            (back, json.dumps(owner_set, sort_keys=True), now_iso(), app.id),
+        )
+        brain.log(
+            run,
+            LogKind.CORRECTION,
+            Actor.OWNER,
+            item_ref=f"application:{app.id}",
+            data={"change": "report_undone", "from": app.stage, "to": back},
         )
     return application(brain, app.id)
 

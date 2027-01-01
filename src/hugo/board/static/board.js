@@ -497,8 +497,9 @@
   const pause = (ms) => new Promise((done) => setTimeout(done, ms));
   // Whether the worker has finished a question: answered, refused, or failed. Only a status
   // word comes back, never text. `onFound` runs once if the figures are ready before the reply.
-  const finished = async (id, still, onFound) => {
-    const until = performance.now() + GIVE_UP;
+  // CareerOps may take an hour, so its answer (`slow`) is looked for less often, and longer.
+  const finished = async (id, still, onFound, slow = false) => {
+    const until = performance.now() + (slow ? 3900000 : GIVE_UP);
     while (still() && performance.now() < until) {
       try {
         const r = await fetch(`/ask/voice/status?id=${id}`, { credentials: "same-origin" });
@@ -514,7 +515,7 @@
       } catch {
         // the board restarting: look again
       }
-      await pause(POLL);
+      await pause(slow ? 3000 : POLL);
     }
     return false;
   };
@@ -524,7 +525,8 @@
     if (!id) return;
     const mine = () => document.getElementById("strip")?.dataset.pending === id;
     const show = () => refreshHugo(id);
-    if ((await finished(id, mine, show)) && mine()) await show();
+    const slow = "slow" in document.getElementById("strip").dataset;
+    if ((await finished(id, mine, slow ? null : show, slow)) && mine()) await show();
   };
 
   // A task on the owner's PC: its card shows the newest picture of the window Hugo works in,

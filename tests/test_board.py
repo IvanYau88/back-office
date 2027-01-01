@@ -121,9 +121,11 @@ class Board:
             brain.close()
 
 
-def start(config: AppConfig, db: Path) -> Iterator[None]:
+def start(config: AppConfig, db: Path, *, careerops: bool = False) -> Iterator[None]:
     """Serve the board in a thread, as the command does."""
-    app = BoardApp(db_path=db, config=config, token=Secret(TOKEN), clock=lambda: NOW)
+    app = BoardApp(
+        db_path=db, config=config, token=Secret(TOKEN), clock=lambda: NOW, careerops=careerops
+    )
     server = serve(app)
     thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
     thread.start()
@@ -133,7 +135,9 @@ def start(config: AppConfig, db: Path) -> Iterator[None]:
     thread.join(5)
 
 
-def make_board(config: AppConfig, tmp_path: Path, *, allow_moves: bool) -> Iterator[Board]:
+def make_board(
+    config: AppConfig, tmp_path: Path, *, allow_moves: bool, careerops: bool = False
+) -> Iterator[Board]:
     port = free_port()
     config = replace(
         config,
@@ -145,7 +149,7 @@ def make_board(config: AppConfig, tmp_path: Path, *, allow_moves: bool) -> Itera
     brain = Brain.open(db)
     ids = seed(brain, now=NOW)
     brain.close()
-    for _ in start(config, db):
+    for _ in start(config, db, careerops=careerops):
         yield Board(config, db, ids, port)
 
 

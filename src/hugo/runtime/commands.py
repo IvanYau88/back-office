@@ -11,6 +11,8 @@ from hugo.act.job import ActJob
 from hugo.brain.db import BrainError
 from hugo.brain.mirror import mirror_after_runs
 from hugo.brain.store import Actor, Brain, LogKind
+from hugo.careerops.client import career_chat
+from hugo.careerops.desk import CareerDesk
 from hugo.config import AppConfig
 from hugo.jobsearch.followup import FollowupJob
 from hugo.money.daily import MoneyBriefJob, MoneyDailyJob
@@ -177,9 +179,14 @@ def _worker(args: argparse.Namespace, config: AppConfig, out: TextIO) -> int:
         how = worker.start()
         print(f"worker {worker.holder} holds the lease ({how})", file=out, flush=True)
         notify = _notifier(brain, config, worker.holder, out)
+        chat = career_chat(config.paths.env_file, config.paths.data_dir)
+        career = CareerDesk(chat, clock=system_clock) if chat else None
+        print(f"careerops {'connected' if chat else 'not connected'}", file=out, flush=True)
 
         def idle() -> None:
             notify()
+            if career is not None:
+                career.tick(brain)
             ask.warm(brain)
 
         def tell(report: BatchReport) -> None:

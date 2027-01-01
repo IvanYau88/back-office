@@ -34,6 +34,7 @@ class Answer:
     chat: str | None = None  # small talk that code answered (`chat.Chat`); it has no blocks
     task: int | None = None  # not a question but a task (`act.store`), which has its own state
     job: dict[str, Any] | None = None  # an application the owner moved (`jobmove`), for its card
+    career: dict[str, Any] | None = None  # CareerOps' answer, or how far it is (`careerops.desk`)
 
     def as_json(self) -> dict[str, Any]:
         return {
@@ -42,6 +43,7 @@ class Answer:
             **({"chat": self.chat} if self.chat else {}),
             **({"task": self.task} if self.task else {}),
             **({"job": self.job} if self.job else {}),
+            **({"career": self.career} if self.career else {}),
         }
 
     @classmethod
@@ -55,6 +57,7 @@ class Answer:
             chat=str(chat) if chat else None,
             task=int(raw["task"]) if raw.get("task") else None,
             job=raw.get("job"),
+            career=raw.get("career"),
         )
 
 
@@ -90,11 +93,13 @@ def add_question(
     task: int | None = None,
     done: Answer | None = None,
     said: str | None = None,
+    waiting: Answer | None = None,
 ) -> int:
     """Store the question, in `conversation` if it exists, else in the current one (a new one
     if there is none), and add the event the worker answers it from. With `task`, the owner
     asked for that task: its row in `tasks` says how far it is, so nothing waits here. With
-    `done`, code has answered already, and `said` is its reply."""
+    `done`, code has answered already, and `said` is its reply. With `waiting`, someone else
+    answers it (`careerops.desk`), so it gets no event."""
     line = check_question(text)
     with brain.transaction():  # the question, its event, and their log entries, or none
         chosen = conversation if conversation and _exists(brain, conversation) else None
@@ -118,6 +123,12 @@ def add_question(
             item_ref=f"question:{question_id}",
             data={"change": "question_asked", "chars": len(line)},
         )
+        if waiting is not None:
+            brain.conn.execute(
+                "UPDATE questions SET found = ? WHERE id = ?",
+                (json.dumps(waiting.as_json()), question_id),
+            )
+            return question_id
         event_id = add_event(
             brain,
             run,

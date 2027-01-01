@@ -12,6 +12,7 @@ This file is the project's committed home for project-intrinsic agent knowledge:
 - Hard rules, enforced in code, never only in prompts:
   - No email content, memory, or credentials leave this machine, and there are no cloud model calls.
     The model URL must be a loopback address (`config.py` `loopback_address`).
+    The one exception, which the owner asked for on 2026-12-30, is CareerOps (below): words the owner typed for it go to their own Claude chat.
   - Secrets live in `.env` and travel as `secret.py` `Secret` values.
     Personal data lives in the gitignored `data/` folder, and old credentials in the gitignored `secrets/` folder; `tests/test_gitignore.py` guards both.
   - Never log credentials or full email bodies.
@@ -61,6 +62,10 @@ This file is the project's committed home for project-intrinsic agent knowledge:
   `hugo screens eval` measures the planner on `evals/screen-questions/` against a made-up world (`uv run python -m tests.board_demo --world DIR`), never the real `state.db`.
 - Moving an application (`board/jobs.py`, `screens/jobmove.py`) is the owner's edit, through `jobsearch/store.py` `owner_edit` and `undo_stage`, from the Jobs page or from words typed to Ask Hugo.
   Code reads the words, in the board's typed `/ask` only: never in the worker, where a call's question would move one too, and never from an email's text.
+- CareerOps (`src/hugo/careerops/`, `docs/careerops.md`) passes the owner's typed words, and nothing else of theirs, to their Claude Code chat in the cloud, and only `client.py` runs `claude`.
+  Nothing but the owner's typing starts it: no email, timer, voice call, or model.
+  Its answer is shown as Claude's and read by no model or job; only the last line's fixed fields, checked by `words.py`, reach the Jobs board, through `jobsearch/store.py` `report_job`, where the owner's own moves win.
+  Tests fake `client._run` and never start `claude` (`tests/conftest.py`).
 - Notes (`src/hugo/notes/`): the job only proposes, and only the owner keeps a line, which the schema enforces for lines from mail.
   An unedited email line is the sender's words, guarded by `provenance.py`; an owner's line or edit is not.
 - Show me where (`src/hugo/point/`) points and never acts: add no code that clicks, types, or moves the mouse or the focus (`tests/test_point.py` checks); clicking lives in `src/hugo/act/` only.
